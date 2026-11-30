@@ -8,6 +8,8 @@ const { contextBridge, ipcRenderer } = require('electron')
 
 contextBridge.exposeInMainWorld('celloDesktop', {
   isDesktop: true,
+  /** Node process.platform — used for macOS traffic-light layout CSS. */
+  platform: process.platform,
   /**
    * Ask the main process to resize the window content area to (width, height)
    * CSS pixels from the renderer layout measurement.

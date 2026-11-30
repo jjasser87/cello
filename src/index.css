@@ -143,8 +143,10 @@ code,
 
 /*
  * Desktop (Electron hidden title bar): full-width drag strip under the native
- * overlay controls. env(titlebar-area-height) is set by Electron; browsers
- * fall back to 0px so web layout is unchanged.
+ * overlay controls. env(titlebar-area-height) is set by Electron WCO on
+ * Windows/Linux; browsers fall back to 0px so web layout is unchanged.
+ * macOS (hiddenInset) does not set that env var — use a fixed band that clears
+ * traffic lights (keep in sync with MAC_TRAFFIC_LIGHT_DRAG_HEIGHT in electron/main.ts).
  */
 .window-chrome-drag {
   height: env(titlebar-area-height, 0px);
@@ -152,6 +154,10 @@ code,
   flex-shrink: 0;
   -webkit-app-region: drag;
   app-region: drag;
+}
+
+html.is-desktop-darwin .window-chrome-drag {
+  height: 38px;
 }
 
 .workspace {

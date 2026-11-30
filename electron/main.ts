@@ -284,6 +284,11 @@ let projectRoot: string | null = null
 const WINDOW_CHROME_BG = '#0c0b0a'
 const WINDOW_CHROME_FG = '#c8c2b8'
 const TITLE_BAR_OVERLAY_HEIGHT = 32
+/**
+ * macOS traffic-light inset inside the renderer drag strip.
+ * Strip height is 38px (`html.is-desktop-darwin .window-chrome-drag` in CSS).
+ */
+const MAC_TRAFFIC_LIGHT_POSITION = { x: 12, y: 12 } as const
 
 /**
  * Default: true frameless window (`frame: false`) + native overlay min/max/close.
@@ -292,6 +297,9 @@ const TITLE_BAR_OVERLAY_HEIGHT = 32
  * `#27` used only `titleBarStyle: 'hidden'`, which still left Windows border
  * chrome for some users — `frame: false` (+ `thickFrame: false` on win32)
  * removes the OS frame. Overlay keeps caption buttons without a custom UI.
+ *
+ * macOS keeps native traffic lights via `hiddenInset` (not `frame: false`) and
+ * pins them inside the renderer drag strip so they do not cover the cell title.
  */
 function nativeFrameRequested(): boolean {
   const raw = String(process.env.CELLO_NATIVE_FRAME ?? '').trim().toLowerCase()
@@ -301,10 +309,14 @@ function nativeFrameRequested(): boolean {
 function windowChromeOptions(): BrowserWindowConstructorOptions {
   if (nativeFrameRequested()) return {}
 
-  // macOS: hidden title bar keeps native traffic lights; do not set frame:false
-  // or the lights disappear unless we rebuild them.
+  // macOS: hiddenInset + trafficLightPosition keep native lights in the
+  // top drag band (renderer `.window-chrome-drag` is 38px on darwin).
+  // Do not set frame:false or the lights disappear.
   if (process.platform === 'darwin') {
-    return { titleBarStyle: 'hidden' }
+    return {
+      titleBarStyle: 'hiddenInset',
+      trafficLightPosition: { ...MAC_TRAFFIC_LIGHT_POSITION },
+    }
   }
 
   // Windows / Linux: true frameless + Window Controls Overlay for min/max/close.
