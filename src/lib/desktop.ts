@@ -6,6 +6,8 @@ import type { DiskEntry } from './projectFs'
 
 export type CelloDesktopApi = {
   isDesktop: true
+  /** Electron process.platform when preload exposes it (`darwin` / `win32` / …). */
+  platform?: string
   setContentSize: (width: number, height: number) => Promise<unknown>
   minimize: () => Promise<unknown>
   maximizeToggle: () => Promise<unknown>
@@ -57,7 +59,15 @@ export function isDesktopShell(): boolean {
 export function markDesktopDocument(): void {
   if (!isDesktopShell()) return
   if (typeof document === 'undefined') return
-  document.documentElement.classList.add('is-desktop')
+  const root = document.documentElement
+  root.classList.add('is-desktop')
+  // macOS traffic lights need a fixed drag band; Windows/Linux use WCO env().
+  const platform = getDesktopApi()?.platform
+  if (platform === 'darwin') {
+    root.classList.add('is-desktop-darwin')
+  } else {
+    root.classList.remove('is-desktop-darwin')
+  }
 }
 
 /**
