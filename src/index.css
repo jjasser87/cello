@@ -1075,6 +1075,7 @@ html.is-desktop .workspace {
   flex-direction: row;
   align-items: stretch;
   width: var(--ribbon-width);
+  min-width: var(--ribbon-width);
   border: none;
   border-left: 1px solid var(--line);
   border-radius: 0 var(--radius) var(--radius) 0;
@@ -1087,6 +1088,7 @@ html.is-desktop .workspace {
 
 .side-shell.is-open {
   width: calc(var(--ribbon-width) + var(--panel-width));
+  min-width: calc(var(--ribbon-width) + var(--panel-width));
   overflow: hidden;
 }
 
@@ -1186,7 +1188,9 @@ html.is-desktop .workspace {
 /* Ribbon sits at the outer edge of the helper cluster (away from the cell). */
 .side-ribbon {
   width: var(--ribbon-width);
+  min-width: var(--ribbon-width);
   flex: 0 0 var(--ribbon-width);
+  flex-shrink: 0;
   align-self: stretch;
   min-height: 0;
   height: 100%;
@@ -1230,14 +1234,16 @@ html.is-desktop .workspace {
   justify-content: center;
   gap: 0.08rem;
   width: 100%;
-  flex: 1 1 var(--ribbon-item-size);
-  min-height: 0;
+  /* Grow into spare track space, but never shrink — label crush looks like CE/Cells overlap. */
+  flex: 1 0 var(--ribbon-item-size);
+  min-height: var(--ribbon-item-size);
   max-height: var(--ribbon-item-size);
   padding: 0.15rem 0.1rem;
   border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
+  overflow: hidden;
 }
 
 .ribbon-item:hover:not(:disabled) {
@@ -1772,15 +1778,41 @@ html.is-desktop .workspace {
   color: var(--ink);
 }
 
-.stage-surface {
-  box-sizing: border-box;
-  width: 100%;
-  height: 100%;
-  padding: var(--cell-pad-y, 1rem) var(--cell-pad-x, 1rem);
-  overflow: auto;
+/*
+ * Stage overview sits in the same fixed frame as the code editor so the side
+ * ribbon keeps its full track height. Extra subcells scroll inside — they must
+ * not collapse the lane or crush CE/Cells-style ribbon labels.
+ */
+.code-surface.is-stage {
   background:
     radial-gradient(120% 80% at 0% 0%, rgba(196, 138, 58, 0.08), transparent 55%),
-    var(--panel, transparent);
+    var(--bg-code);
+}
+
+.stage-surface {
+  box-sizing: content-box;
+  display: block;
+  width: 80ch;
+  max-width: 80ch;
+  /*
+   * Match .code-area metrics exactly so stage ↔ code switches keep the ribbon
+   * pin height (and Electron hug size) stable.
+   */
+  height: max(220px, var(--ribbon-track-min));
+  min-height: max(220px, var(--ribbon-track-min));
+  max-height: max(220px, var(--ribbon-track-min));
+  margin: 0;
+  padding: 1rem var(--cell-pad-x);
+  overflow: auto;
+  overscroll-behavior: contain;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  background: transparent;
+}
+
+.stage-surface::-webkit-scrollbar {
+  width: 0;
+  height: 0;
 }
 
 .stage-summary {

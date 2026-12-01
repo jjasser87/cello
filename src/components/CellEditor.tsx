@@ -101,6 +101,7 @@ export function CellEditor({
 }: CellEditorProps) {
   const viewingGroup = isGroupCell(cell)
   const ref = useRef<HTMLTextAreaElement>(null)
+  const stageRef = useRef<HTMLDivElement>(null)
   const highlightRef = useRef<HTMLPreElement>(null)
   const lintGutterRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLElement>(null)
@@ -123,6 +124,10 @@ export function CellEditor({
     lintHover && lintHover.cellId === cell.id && rLintEnabled ? lintHover : null
   // Shade cues track textarea overflow; contentKey covers value-driven growth.
   const { moreBelow, moreRight } = useOverflowFade(ref, `${cell.id}:${cell.code}`)
+  const stageContentKey = `${cell.id}:${groupSummaryText ?? ''}:${groupChildren
+    .map((child) => child.id)
+    .join(',')}`
+  const { moreBelow: stageMoreBelow } = useOverflowFade(stageRef, stageContentKey)
 
   useEffect(() => {
     // Keep the writing surface focused after jumping cells via nav / shortcuts.
@@ -458,30 +463,36 @@ export function CellEditor({
       <div className="workspace-lane">
         <main className="main-window" ref={frameRef}>
           {viewingGroup ? (
-            <div className="stage-surface" aria-label="Stage contents">
-              <p className="stage-summary">
-                {groupSummaryText ?? 'Empty stage — add subcells for the steps inside.'}
-              </p>
-              {groupChildren.length > 0 ? (
-                <ul className="stage-children">
-                  {groupChildren.map((child) => (
-                    <li key={child.id}>
-                      <button
-                        type="button"
-                        className="stage-child"
-                        onClick={() => onSelectChild?.(child.id)}
-                      >
-                        <span className="mono">#{child.indexLabel}</span>
-                        <span className="stage-child-name">{child.name || 'Untitled'}</span>
-                        <span className={`status-dot status-${child.status}`} />
-                      </button>
-                    </li>
-                  ))}
-                </ul>
-              ) : (
-                <p className="stage-empty">No subcells yet. Use + to add one inside this stage.</p>
-              )}
-              <p className="stage-hint">▶ runs every subcell in order.</p>
+            <div
+              className="code-surface is-stage"
+              data-more-below={stageMoreBelow ? 'true' : 'false'}
+            >
+              <div ref={stageRef} className="stage-surface" aria-label="Stage contents">
+                <p className="stage-summary">
+                  {groupSummaryText ?? 'Empty stage — add subcells for the steps inside.'}
+                </p>
+                {groupChildren.length > 0 ? (
+                  <ul className="stage-children">
+                    {groupChildren.map((child) => (
+                      <li key={child.id}>
+                        <button
+                          type="button"
+                          className="stage-child"
+                          onClick={() => onSelectChild?.(child.id)}
+                        >
+                          <span className="mono">#{child.indexLabel}</span>
+                          <span className="stage-child-name">{child.name || 'Untitled'}</span>
+                          <span className={`status-dot status-${child.status}`} />
+                        </button>
+                      </li>
+                    ))}
+                  </ul>
+                ) : (
+                  <p className="stage-empty">No subcells yet. Use + to add one inside this stage.</p>
+                )}
+                <p className="stage-hint">▶ runs every subcell in order.</p>
+              </div>
+              <div className="code-surface-fade code-surface-fade-y" aria-hidden="true" />
             </div>
           ) : (
           <div
