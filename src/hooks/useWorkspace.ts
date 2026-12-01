@@ -61,7 +61,9 @@ import {
   starterScript,
 } from '../lib/script'
 import {
+  childrenOf,
   codeCellsInOrder,
+  expandAncestors,
   insertCellAfter,
   isGroupCell,
   moveCellAmongSiblings,
@@ -415,13 +417,23 @@ export function useWorkspace() {
 
   const selectCell = useCallback((cellId: string, panel?: PanelId) => {
     setState((prev) => {
-      const cellPlots = prev.plots.filter((plot) => plot.cellId === cellId)
-      const cellTables = prev.tables.filter((table) => table.cellId === cellId)
-      const cellConsole = prev.consoleEntries.filter((entry) => entry.cellId === cellId)
-      const cellHistory = prev.history.filter((entry) => entry.cellId === cellId)
+      const cells = expandAncestors(prev.cells, cellId)
+      const selected = cells.find((cell) => cell.id === cellId)
+      // Stages have no own artifacts — surface the latest child outputs/errors.
+      const artifactIds =
+        selected && isGroupCell(selected)
+          ? new Set(childrenOf(cells, cellId).map((child) => child.id))
+          : new Set([cellId])
+      const cellPlots = prev.plots.filter((plot) => artifactIds.has(plot.cellId))
+      const cellTables = prev.tables.filter((table) => artifactIds.has(table.cellId))
+      const cellConsole = prev.consoleEntries.filter((entry) =>
+        artifactIds.has(entry.cellId),
+      )
+      const cellHistory = prev.history.filter((entry) => artifactIds.has(entry.cellId))
       const latestHistory = cellHistory[cellHistory.length - 1]
       return {
         ...prev,
+        cells,
         activeCellId: cellId,
         activePanel: panel ?? prev.activePanel,
         sidePanelOpen: panel ? true : prev.sidePanelOpen,
@@ -491,7 +503,8 @@ export function useWorkspace() {
         explanation: emptyExplanationTemplate(),
         comments: [],
       }
-      const cells = insertCellAfter(prev.cells, cell, after)
+      const inserted = insertCellAfter(prev.cells, cell, after)
+      const cells = expandAncestors(inserted, cell.id)
       return {
         ...prev,
         cells,
@@ -1005,10 +1018,13 @@ export function useWorkspace() {
       runLock.current = true
       setState((prev) => ({
         ...prev,
-        cells: prev.cells.map((item) =>
-          item.parentId === id || item.id === id
-            ? { ...item, status: 'running' as const, error: undefined }
-            : item,
+        cells: expandAncestors(
+          prev.cells.map((item) =>
+            item.parentId === id || item.id === id
+              ? { ...item, status: 'running' as const, error: undefined }
+              : item,
+          ),
+          kids[0].id,
         ),
       }))
       try {
@@ -1030,17 +1046,32 @@ export function useWorkspace() {
               error: err instanceof Error ? err.message : String(err),
             }
           }
-          setState((prev) =>
-            applyRunToState(prev, {
+          // Select the producing/failing child so Plot/Data/Console/History match.
+          setState((prev) => ({
+            ...applyRunToState(prev, {
               cellId: kid.id,
               cellName: kid.name,
               code: kid.code,
               result,
             }),
-          )
+            activeCellId: kid.id,
+          }))
           if (result.error) break
         }
       } finally {
+        // Skipped siblings stay `running` after an early break — clear them.
+        setState((prev) => ({
+          ...prev,
+          cells: prev.cells.map((item) => {
+            if (item.id === id) {
+              return { ...item, status: 'idle' as const, error: undefined }
+            }
+            if (item.parentId === id && item.status === 'running') {
+              return { ...item, status: 'idle' as const, error: undefined }
+            }
+            return item
+          }),
+        }))
         runLock.current = false
       }
       return

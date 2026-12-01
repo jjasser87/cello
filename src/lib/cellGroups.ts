@@ -285,6 +285,37 @@ export function toggleGroupCollapsed(cells: Cell[], groupId: string): Cell[] {
   )
 }
 
+/**
+ * Cell ids whose Plot / Data / Console / History belong with the selection.
+ * Stages have no own artifacts — return their children's ids instead.
+ */
+export function artifactScopeIds(cells: Cell[], activeCellId: string): string[] {
+  const active = cells.find((cell) => cell.id === activeCellId)
+  if (active && isGroupCell(active)) {
+    return childrenOf(cells, activeCellId).map((child) => child.id)
+  }
+  return [activeCellId]
+}
+
+/**
+ * Expand the parent stage when `cellId` is a hidden subcell so nav / Cells list
+ * can show the active child.
+ */
+export function expandAncestors(cells: Cell[], cellId: string): Cell[] {
+  const cell = cells.find((item) => item.id === cellId)
+  const parentId = cell ? cellParentId(cell) : null
+  if (!parentId) return cells
+  let changed = false
+  const next = cells.map((item) => {
+    if (item.id === parentId && isGroupCell(item) && item.collapsed) {
+      changed = true
+      return { ...item, collapsed: false }
+    }
+    return item
+  })
+  return changed ? next : cells
+}
+
 /** Wrap lean persisted fields onto a live Cell-shaped object. */
 export function withCellKindDefaults<T extends {
   id: string

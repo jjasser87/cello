@@ -2,9 +2,11 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import type { Cell } from '../types.ts'
 import {
+  artifactScopeIds,
   cellIndexLabel,
   childrenOf,
   codeCellsInOrder,
+  expandAncestors,
   groupSummary,
   insertCellAfter,
   moveCellAmongSiblings,
@@ -92,10 +94,28 @@ describe('cell groups', () => {
       visibleCells(collapsed).map((item) => item.id),
       ['g1', 'top'],
     )
+    const expanded = expandAncestors(collapsed, 'a')
+    assert.equal(expanded.find((item) => item.id === 'g1')?.collapsed, false)
+    assert.deepEqual(
+      visibleCells(expanded).map((item) => item.id),
+      ['g1', 'a', 'top'],
+    )
     const removed = removeCellTree(collapsed, 'g1')
     assert.deepEqual(
       codeCellsInOrder(removed).map((item) => item.id),
       ['top'],
     )
+  })
+
+  it('scopes panel artifacts to stage children', () => {
+    const cells = normalizeCellHierarchy([
+      cell({ id: 'g1', name: 'Stage', kind: 'group' }),
+      cell({ id: 'a', name: 'A', parentId: 'g1', code: 'a' }),
+      cell({ id: 'b', name: 'B', parentId: 'g1', code: 'b' }),
+      cell({ id: 'top', name: 'Top', code: 't' }),
+    ])
+    assert.deepEqual(artifactScopeIds(cells, 'g1'), ['a', 'b'])
+    assert.deepEqual(artifactScopeIds(cells, 'a'), ['a'])
+    assert.deepEqual(artifactScopeIds(cells, 'top'), ['top'])
   })
 })

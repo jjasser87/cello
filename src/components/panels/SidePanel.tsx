@@ -10,6 +10,7 @@ import {
 } from '../../lib/envPreview'
 import { formatPanelTimestamp } from '../../lib/formatTimestamp'
 import {
+  artifactScopeIds,
   cellIndexLabel,
   groupStatus,
   groupSummary,
@@ -229,14 +230,15 @@ function CellsPanel({ api }: SidePanelProps) {
 
 function HistoryPanel({ api }: SidePanelProps) {
   const { state, setHistoryIndex, revertCodeHistory } = api
-  const cellHistory = state.history.filter((entry) => entry.cellId === state.activeCellId)
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellHistory = state.history.filter((entry) => scope.has(entry.cellId))
   if (cellHistory.length === 0) {
     return <EmptyState text="No code history for this cell yet. Run it to keep prior source." />
   }
   const current =
     state.historyIndex >= 0 ? state.history[state.historyIndex] : undefined
   let localIndex = cellHistory.length - 1
-  if (current && current.cellId === state.activeCellId) {
+  if (current && scope.has(current.cellId)) {
     const match = cellHistory.findIndex((entry) => entry.id === current.id)
     if (match >= 0) localIndex = match
   }
@@ -383,7 +385,8 @@ function PlotVisual({ plot, large = false }: { plot: PlotSpec; large?: boolean }
 function PlotPanel({ api }: SidePanelProps) {
   const { state, setActivePlotId, revertPlotHistory } = api
   const [expanded, setExpanded] = useState(false)
-  const cellPlots = state.plots.filter((item) => item.cellId === state.activeCellId)
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellPlots = state.plots.filter((item) => scope.has(item.cellId))
   const plot =
     cellPlots.find((item) => item.id === state.activePlotId) ??
     cellPlots[cellPlots.length - 1]
@@ -825,7 +828,8 @@ function DataTableView({ table }: { table: DataTable }) {
 function DataPanel({ api }: SidePanelProps) {
   const { state, setActiveTableId, revertTableHistory } = api
   const [expanded, setExpanded] = useState(false)
-  const cellTables = state.tables.filter((item) => item.cellId === state.activeCellId)
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellTables = state.tables.filter((item) => scope.has(item.cellId))
   const table =
     cellTables.find((item) => item.id === state.activeTableId) ??
     cellTables[cellTables.length - 1]
@@ -1052,7 +1056,8 @@ function AiPanel({ api }: SidePanelProps) {
 
 function ConsolePanel({ api }: SidePanelProps) {
   const { state, setActiveConsoleId, revertConsoleHistory } = api
-  const cellRuns = state.consoleEntries.filter((entry) => entry.cellId === state.activeCellId)
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellRuns = state.consoleEntries.filter((entry) => scope.has(entry.cellId))
   const entry =
     cellRuns.find((item) => item.id === state.activeConsoleId) ??
     cellRuns[cellRuns.length - 1]
