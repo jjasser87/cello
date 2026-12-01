@@ -40,8 +40,8 @@ export default function App() {
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openProjectInputRef = useRef<HTMLInputElement>(null)
 
-  // Electron: hug the editor cluster; grow/shrink when ribbon panels toggle.
-  // Editor content overflow scrolls inside the cell — do not remasure on typing.
+  // Electron: mark desktop chrome. Window size is OS-driven; UI fills it.
+  // Editor stays 80ch and scrolls internally (content never grows the window).
   useDesktopWindowFit({
     sidePanelOpen: state.sidePanelOpen,
     activePanel: state.activePanel,

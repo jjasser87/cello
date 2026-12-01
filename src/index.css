@@ -201,6 +201,9 @@ code,
 
 .app-shell {
   min-height: 100vh;
+  height: 100vh;
+  display: flex;
+  flex-direction: column;
   background:
     radial-gradient(900px 420px at 0% 0%, var(--shell-glow-a), transparent 55%),
     radial-gradient(700px 380px at 100% 100%, var(--shell-glow-b), transparent 50%),
@@ -227,36 +230,45 @@ html.is-desktop-darwin .window-chrome-drag {
 }
 
 .workspace {
-  min-height: 100vh;
-  /* Block formatting context: the lane is inline-flex and cannot stretch to the window edge. */
-  display: block;
+  flex: 1 1 auto;
+  min-height: 0;
+  /* Fill the OS window; page-scroll only when the cluster min-size exceeds it. */
+  display: flex;
+  flex-direction: column;
   padding: 0.75rem 1rem 1rem;
   overflow: auto;
 }
 
 /*
- * Electron hug-content mode: drop 100vh fill so the window can shrink to the
- * cell cluster. Fixed panel width avoids a vw↔window resize feedback loop.
+ * Desktop shell fills the OS window (no content-hug). Editor writing surface
+ * stays 80ch; helpers/ribbon stretch with the taller lane.
  */
 html.is-desktop,
 html.is-desktop body,
 html.is-desktop #root {
-  min-height: 0;
-  height: auto;
+  height: 100%;
+  min-height: 100%;
   overflow: hidden;
 }
 
-html.is-desktop .app-shell,
+html.is-desktop .app-shell {
+  height: 100%;
+  min-height: 100%;
+  width: 100%;
+  max-width: none;
+  overflow: hidden;
+}
+
 html.is-desktop .workspace {
   min-height: 0;
-  height: auto;
-  overflow: hidden;
+  width: 100%;
+  max-width: none;
+  overflow: auto;
 }
 
 /*
- * Pin the cell+helper cluster at every viewport size. Spare window area
- * (maximize / manual resize / narrow browser) stays empty or page-scrolls —
- * never restack, stretch, or compress dock/menu chrome.
+ * Horizontally shrink-wrap to the 80ch cell + ribbon so dock/menu geometry
+ * stays pinned beside the editor. Vertically flex with the window.
  */
 .workspace-cluster,
 .cell-editor,
@@ -264,44 +276,39 @@ html.is-desktop .workspace {
 .main-window {
   width: max-content;
   max-width: none;
-  flex-shrink: 0;
-}
-
-html.is-desktop .app-shell,
-html.is-desktop .workspace {
-  /* Hug shell: cluster owns size; empty space grows outside. */
-  width: max-content;
-  max-width: none;
 }
 
 /*
- * Outer cluster keeps the cell on the 80ch column.
- * Title + compact icons sit outside the lane so the ribbon can match the
- * code-area frame height exactly.
+ * Outer cluster keeps the cell on the 80ch column; height fills leftover
+ * viewport under the drag strip so ribbon/helpers can use the extra space.
  */
 .workspace-cluster {
-  display: inline-flex;
+  display: flex;
   flex-direction: column;
   align-items: flex-start;
+  flex: 1 1 auto;
+  min-height: 0;
+  height: 100%;
   width: max-content;
   max-width: none;
-  vertical-align: top;
 }
 
 /*
- * Code-area frame + ribbon (+ expanded panel) as one shrink-wrapped cluster.
- * Lane height is owned by .main-window → .code-area only. The side shell is
- * absolute so ribbon corners stay flush with the cell frame.
+ * Code-area frame + ribbon (+ expanded panel) as one cluster.
+ * Lane height flexes with the window; side shell is absolute so ribbon
+ * corners stay flush with the cell frame.
  * Dock side (data-dock on .workspace) reserves padding for the helper cluster.
  * Default dock: right (helpers expand rightward).
  */
 .workspace-lane {
   position: relative;
   display: block;
+  flex: 1 1 auto;
   width: max-content;
   max-width: none;
-  height: auto;
-  min-height: 0;
+  /* flex + height:0 → consume remaining cluster height without content grow */
+  height: 0;
+  min-height: max(220px, var(--ribbon-track-min));
   padding-left: 0;
   padding-right: var(--ribbon-width);
   padding-top: 0;
@@ -352,8 +359,9 @@ html.is-desktop .workspace {
 
 .main-window {
   display: block;
-  /* Height comes from the code-area frame alone; ribbon pins to this box. */
-  height: auto;
+  /* Fill the lane height so ribbon/helpers stretch with the OS window. */
+  height: 100%;
+  min-height: max(220px, var(--ribbon-track-min));
   /*
    * Size with the same mono metrics as .code-area so the frame + ribbon
    * sit flush with the 80-column writing surface.
@@ -459,8 +467,9 @@ html.is-desktop .workspace {
   flex-direction: column;
   align-items: flex-start;
   gap: 0.28rem;
-  flex: 0 0 auto;
+  flex: 1 1 auto;
   min-height: 0;
+  height: 100%;
   padding-top: 0;
   width: max-content;
   max-width: none;
@@ -476,6 +485,7 @@ html.is-desktop .workspace {
   align-items: center;
   gap: 0.28rem;
   flex-wrap: nowrap;
+  flex: 0 0 auto;
   box-sizing: border-box;
   width: var(--cell-frame-width);
   min-width: var(--cell-frame-width);
@@ -568,8 +578,8 @@ html.is-desktop .workspace {
   display: block;
   width: max-content;
   max-width: none;
-  /* Frame size comes from the fixed .code-area; overflow scrolls inside it. */
-  height: auto;
+  /* Fill lane height; overflow scrolls inside .code-area / .stage-surface. */
+  height: 100%;
   min-height: max(220px, var(--ribbon-track-min));
   /* Default (right dock): left corners only — right edge meets the ribbon flush. */
   border-radius: var(--radius) 0 0 var(--radius);
@@ -629,12 +639,13 @@ html.is-desktop .workspace {
   width: 80ch;
   max-width: 80ch;
   /*
-   * Fixed height matching the ribbon track. Extra lines and columns scroll
-   * inside the editor — layout and Electron window stay put.
+   * Content-box height must subtract vertical padding (1rem + 1rem) or the
+   * scrollport overflows .code-surface and clips the last line/caret.
+   * Outer .code-surface owns the ribbon-track min-height.
    */
-  height: max(220px, var(--ribbon-track-min));
-  min-height: max(220px, var(--ribbon-track-min));
-  max-height: max(220px, var(--ribbon-track-min));
+  height: calc(100% - 2rem);
+  min-height: 0;
+  max-height: none;
   overflow: auto;
   overscroll-behavior: contain;
   /* Keep chrome clean; edge shades signal overflow instead of a scrollbar. */
@@ -971,6 +982,7 @@ html.is-desktop .workspace {
   display: flex;
   align-items: center;
   gap: 0.35rem;
+  flex: 0 0 auto;
   margin: 0;
   box-sizing: border-box;
   width: var(--cell-frame-width);
@@ -1779,7 +1791,7 @@ html.is-desktop .workspace {
 }
 
 /*
- * Stage overview sits in the same fixed frame as the code editor so the side
+ * Stage overview sits in the same flex frame as the code editor so the side
  * ribbon keeps its full track height. Extra subcells scroll inside — they must
  * not collapse the lane or crush CE/Cells-style ribbon labels.
  */
@@ -1796,11 +1808,12 @@ html.is-desktop .workspace {
   max-width: 80ch;
   /*
    * Match .code-area metrics exactly so stage ↔ code switches keep the ribbon
-   * pin height (and Electron hug size) stable.
+   * pin height stable as the OS window flexes. Subtract vertical padding so
+   * content-box height fits inside .code-surface (min-height lives on the frame).
    */
-  height: max(220px, var(--ribbon-track-min));
-  min-height: max(220px, var(--ribbon-track-min));
-  max-height: max(220px, var(--ribbon-track-min));
+  height: calc(100% - 2rem);
+  min-height: 0;
+  max-height: none;
   margin: 0;
   padding: 1rem var(--cell-pad-x);
   overflow: auto;
@@ -2984,14 +2997,10 @@ html.is-desktop .workspace {
 /*
  * No viewport breakpoints for workspace chrome. Dock side, menus, and helper
  * geometry stay identical at every window size; the page may scroll if the
- * cluster is wider than the viewport. Desktop hug mode keeps overflow hidden.
+ * 80ch cluster is wider/taller than the viewport minimum.
  */
 .workspace {
   overflow: auto;
-}
-
-html.is-desktop .workspace {
-  overflow: hidden;
 }
 
 /* —— Command palette (⌘/Ctrl+Shift+P) —— */
