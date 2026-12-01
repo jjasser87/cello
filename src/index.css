@@ -5,12 +5,14 @@
   initial-value: 0px;
 }
 
-:root {
+:root,
+[data-theme='dark'] {
   /* Charcoal shell + cello wood accents (amber / chestnut / honey) */
   --bg: #0a0a0a;
   --bg-elevated: #121212;
   --bg-panel: #161616;
   --bg-code: #0e0e0e;
+  --bg-deep: #050505;
   --ink: #f2ebe3;
   --ink-soft: #c4b8a8;
   --muted: #8a8074;
@@ -21,11 +23,30 @@
   --wood-deep: #8b5a2b;
   --wood-soft: rgba(196, 138, 58, 0.16);
   --wood-glow: rgba(224, 168, 74, 0.22);
+  /* Foreground accents (text / strokes). Dark theme can match fills. */
+  --wood-text: #c48a3a;
+  --wood-text-bright: #e0a84a;
+  --lint-error-text: #e8a090;
   --danger: #d16b5a;
   --danger-soft: rgba(209, 107, 90, 0.16);
   --ok: #c48a3a;
   --remove: rgba(209, 107, 90, 0.28);
   --add: rgba(196, 138, 58, 0.28);
+  --shell-glow-a: rgba(139, 90, 43, 0.14);
+  --shell-glow-b: rgba(196, 138, 58, 0.08);
+  --fade-mid: color-mix(in srgb, var(--bg-code) 72%, transparent);
+  --fade-mid-panel: color-mix(in srgb, var(--bg-panel) 72%, transparent);
+  --overlay-scrim: rgba(0, 0, 0, 0.72);
+  --shadow-strong: rgba(0, 0, 0, 0.55);
+  /* Syntax — warm cello wood on charcoal */
+  --tok-comment: #6a635b;
+  --tok-string: #e0b07a;
+  --tok-number: #d4c08a;
+  --tok-keyword: #f0b84f;
+  --tok-builtin: #d4923f;
+  --tok-function: #f7f0e6;
+  --tok-operator: #a89888;
+  --tok-punctuation: #7a7168;
   --radius: 10px;
   --ribbon-width: 52px;
   --ribbon-item-size: 36px;
@@ -58,6 +79,51 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background: var(--bg);
+}
+
+/*
+ * Bright / light counterpart — warm parchment shell, darker ink, same wood
+ * accents. Avoid flat purple-on-white; keep brand warmth readable on light.
+ */
+[data-theme='bright'] {
+  --bg: #f3efe6;
+  --bg-elevated: #faf7f0;
+  --bg-panel: #ebe4d8;
+  --bg-code: #fffdf8;
+  --bg-deep: #e0d7c8;
+  --ink: #1c1812;
+  --ink-soft: #4a4136;
+  --muted: #7a7062;
+  --line: rgba(28, 24, 18, 0.12);
+  --line-strong: rgba(28, 24, 18, 0.2);
+  /* Fills / gradients stay mid-wood; text accents go deeper for ≥4.5:1. */
+  --wood: #b47830;
+  --wood-bright: #c9923c;
+  --wood-deep: #7a4a22;
+  --wood-soft: rgba(180, 120, 48, 0.14);
+  --wood-glow: rgba(201, 146, 60, 0.2);
+  --wood-text: #6b4018;
+  --wood-text-bright: #5c3418;
+  --lint-error-text: #9a3528;
+  --danger: #c45a4a;
+  --danger-soft: rgba(196, 90, 74, 0.14);
+  --ok: #b47830;
+  --remove: rgba(196, 90, 74, 0.22);
+  --add: rgba(180, 120, 48, 0.22);
+  --shell-glow-a: rgba(180, 120, 48, 0.12);
+  --shell-glow-b: rgba(122, 74, 34, 0.06);
+  --fade-mid: color-mix(in srgb, var(--bg-code) 78%, transparent);
+  --fade-mid-panel: color-mix(in srgb, var(--bg-panel) 78%, transparent);
+  --overlay-scrim: rgba(28, 24, 18, 0.42);
+  --shadow-strong: rgba(28, 24, 18, 0.22);
+  --tok-comment: #7a7062;
+  --tok-string: #8f5a24;
+  --tok-number: #7a5c28;
+  --tok-keyword: #9a6218;
+  --tok-builtin: #a86a20;
+  --tok-function: #2a2218;
+  --tok-operator: #6a5e50;
+  --tok-punctuation: #8a7e70;
 }
 
 * {
@@ -136,8 +202,8 @@ code,
 .app-shell {
   min-height: 100vh;
   background:
-    radial-gradient(900px 420px at 0% 0%, rgba(139, 90, 43, 0.14), transparent 55%),
-    radial-gradient(700px 380px at 100% 100%, rgba(196, 138, 58, 0.08), transparent 50%),
+    radial-gradient(900px 420px at 0% 0%, var(--shell-glow-a), transparent 55%),
+    radial-gradient(700px 380px at 100% 100%, var(--shell-glow-b), transparent 50%),
     var(--bg);
 }
 
@@ -339,7 +405,7 @@ html.is-desktop .workspace {
 }
 
 .tool-icon:hover:not(:disabled) {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   border-color: rgba(196, 138, 58, 0.35);
   background: var(--wood-soft);
 }
@@ -356,7 +422,7 @@ html.is-desktop .workspace {
 }
 
 .tool-icon.is-active {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   border-color: rgba(196, 138, 58, 0.45);
   background: var(--wood-soft);
 }
@@ -372,7 +438,7 @@ html.is-desktop .workspace {
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   font-family: var(--font-mono);
   font-size: 0.68rem;
   line-height: 1;
@@ -465,7 +531,7 @@ html.is-desktop .workspace {
 
 .cell-index {
   font-family: var(--font-mono);
-  color: var(--wood);
+  color: var(--wood-text);
   font-size: 0.72rem;
   line-height: 1;
 }
@@ -512,15 +578,6 @@ html.is-desktop .workspace {
   background: var(--bg-code);
   box-shadow: inset 0 0 0 1px rgba(196, 138, 58, 0.04);
   overflow: hidden;
-  /* Syntax colors — warm cello wood on charcoal (enough contrast to read) */
-  --tok-comment: #6a635b;
-  --tok-string: #e0b07a;
-  --tok-number: #d4c08a;
-  --tok-keyword: #f0b84f;
-  --tok-builtin: #d4923f;
-  --tok-function: #f7f0e6;
-  --tok-operator: #a89888;
-  --tok-punctuation: #7a7168;
 }
 
 .code-surface:focus-within {
@@ -616,7 +673,7 @@ html.is-desktop .workspace {
   background: linear-gradient(
     to top,
     var(--bg-code) 8%,
-    rgba(14, 14, 14, 0.72) 42%,
+    var(--fade-mid) 42%,
     transparent 100%
   );
 }
@@ -629,7 +686,7 @@ html.is-desktop .workspace {
   background: linear-gradient(
     to left,
     var(--bg-code) 8%,
-    rgba(14, 14, 14, 0.72) 42%,
+    var(--fade-mid) 42%,
     transparent 100%
   );
 }
@@ -700,7 +757,7 @@ html.is-desktop .workspace {
 }
 
 .tok-lint-warning {
-  text-decoration: underline wavy var(--wood-bright);
+  text-decoration: underline wavy var(--wood-text-bright);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 2px;
 }
@@ -801,7 +858,7 @@ html.is-desktop .workspace {
 .cell-lint-summary {
   display: block;
   margin-bottom: 0.25rem;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   font-weight: 500;
   letter-spacing: 0.01em;
 }
@@ -834,7 +891,7 @@ html.is-desktop .workspace {
 }
 
 .cell-lint-item.cell-lint-error .cell-lint-msg {
-  color: #e8a090;
+  color: var(--lint-error-text);
 }
 
 .cell-lint-item.cell-lint-warning .cell-lint-msg {
@@ -906,7 +963,7 @@ html.is-desktop .workspace {
 
 .r-completion-item.is-active .r-completion-kind,
 .r-completion-item:hover .r-completion-kind {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
 
 /* Compact cell nav ribbon — replaces the long footer hint. */
@@ -941,7 +998,7 @@ html.is-desktop .workspace {
 }
 
 .cell-nav-btn:hover:not(:disabled) {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   border-color: rgba(196, 138, 58, 0.35);
   background: var(--wood-soft);
 }
@@ -1138,7 +1195,7 @@ html.is-desktop .workspace {
   gap: var(--ribbon-gap);
   /* Tight inset so CE Cells sits at the cell-frame top corner. */
   padding: var(--ribbon-pad-y) 0.28rem;
-  background: #050505;
+  background: var(--bg-deep);
   border: none;
   z-index: 1;
   /* No inner scrollbar — cell min-height fits the full ribbon track. */
@@ -1184,7 +1241,7 @@ html.is-desktop .workspace {
 }
 
 .ribbon-item:hover:not(:disabled) {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-soft);
   border-color: transparent;
   transform: none;
@@ -1204,7 +1261,7 @@ html.is-desktop .workspace {
 }
 
 .ribbon-item.is-primary:not(.is-active) .ribbon-short {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
 
 .ribbon-short {
@@ -1307,7 +1364,7 @@ html.is-desktop .workspace {
   margin: 0 0 0.2rem;
   font-family: var(--font-display);
   font-size: 1.2rem;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   letter-spacing: -0.02em;
 }
 
@@ -1368,7 +1425,7 @@ html.is-desktop .workspace {
   background: linear-gradient(
     to top,
     var(--bg-panel) 8%,
-    rgba(22, 22, 22, 0.72) 42%,
+    var(--fade-mid-panel) 42%,
     transparent 100%
   );
   z-index: 2;
@@ -1387,7 +1444,7 @@ html.is-desktop .workspace {
   padding: 0.85rem 0.9rem;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink-soft);
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -1452,7 +1509,7 @@ html.is-desktop .workspace {
   box-sizing: border-box;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -1469,7 +1526,7 @@ html.is-desktop .workspace {
 .explain-preview {
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #050505;
+  background: var(--bg-deep);
   padding: 0.7rem 0.85rem;
   min-height: 10rem;
   font-size: 0.82rem;
@@ -1481,7 +1538,7 @@ html.is-desktop .workspace {
   margin: 0.85rem 0 0.35rem;
   font-family: var(--font-display);
   font-size: 0.95rem;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   letter-spacing: -0.02em;
 }
 
@@ -1525,11 +1582,11 @@ html.is-desktop .workspace {
   padding: 0.05em 0.3em;
   border-radius: 4px;
   background: rgba(196, 138, 58, 0.12);
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
 
 .explain-preview .explain-a {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -1600,7 +1657,7 @@ html.is-desktop .workspace {
 }
 
 .explain-comment-author {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   font-family: var(--font-mono);
   text-transform: lowercase;
 }
@@ -1623,7 +1680,7 @@ html.is-desktop .workspace {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #050505;
+  background: var(--bg-deep);
   padding: 0.4rem 0.55rem;
   font-size: 0.8rem;
 }
@@ -1695,7 +1752,7 @@ html.is-desktop .workspace {
 
 .status-ok,
 .status-pill.status-ok {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-soft);
 }
 
@@ -1715,7 +1772,7 @@ html.is-desktop .workspace {
 
 .status-running,
 .status-pill.status-running {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-glow);
 }
 
@@ -1739,7 +1796,7 @@ html.is-desktop .workspace {
   border-radius: 4px;
   border: 1px solid color-mix(in srgb, var(--wood) 55%, transparent);
   background: transparent;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   cursor: pointer;
 }
 
@@ -1848,7 +1905,7 @@ html.is-desktop .workspace {
   margin: 0;
   padding: 0.65rem 0.75rem;
   border-radius: 8px;
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink-soft);
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -1953,12 +2010,12 @@ html.is-desktop .workspace {
 }
 
 .chart-line {
-  stroke: var(--wood-bright);
+  stroke: var(--wood-text-bright);
   stroke-width: 2.5;
 }
 
 .chart-point {
-  fill: var(--wood);
+  fill: var(--wood-text);
 }
 
 .chart-baseline {
@@ -2042,7 +2099,7 @@ html.is-desktop .workspace {
 }
 
 .file-project-name:hover {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
 
 .file-project-name-input,
@@ -2051,7 +2108,7 @@ html.is-desktop .workspace {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 4px;
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.8rem;
@@ -2127,7 +2184,7 @@ html.is-desktop .workspace {
 
 .file-label.is-active,
 .file-node.is-active > .file-row .file-label {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-soft);
 }
 
@@ -2234,7 +2291,7 @@ html.is-desktop .workspace {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   font: inherit;
   font-family: var(--font-mono);
   cursor: pointer;
@@ -2247,7 +2304,7 @@ html.is-desktop .workspace {
 .env-binding-btn:hover,
 .env-binding-btn:focus-visible,
 .env-table tr.is-selected .env-binding-btn {
-  text-decoration-color: var(--wood);
+  text-decoration-color: var(--wood-text);
   outline: none;
 }
 
@@ -2456,7 +2513,7 @@ html.is-desktop .workspace {
   box-sizing: border-box;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.72rem;
@@ -2563,7 +2620,7 @@ html.is-desktop .workspace {
 .flow-mermaid-host g.node.is-flow-current .label-container,
 .flow-mermaid-host g.node.is-flow-current rect,
 .flow-mermaid-host g.node.is-flow-current polygon {
-  stroke: var(--wood-bright) !important;
+  stroke: var(--wood-text-bright) !important;
   stroke-width: 2.25px !important;
   filter: drop-shadow(0 0 4px var(--wood-glow));
 }
@@ -2572,7 +2629,7 @@ html.is-desktop .workspace {
 .flow-mermaid-host .flow-mermaid-node:hover .label-container,
 .flow-mermaid-host .flow-mermaid-node:focus-visible rect,
 .flow-mermaid-host .flow-mermaid-node:hover rect {
-  stroke: var(--wood) !important;
+  stroke: var(--wood-text) !important;
 }
 
 /* Shared larger-window overlay for Plot / Flow / Data (web + Electron). */
@@ -2584,7 +2641,7 @@ html.is-desktop .workspace {
   align-items: center;
   justify-content: center;
   padding: 1.25rem;
-  background: rgba(0, 0, 0, 0.72);
+  background: var(--overlay-scrim);
 }
 
 .panel-expand-panel {
@@ -2597,7 +2654,7 @@ html.is-desktop .workspace {
   border-radius: 10px;
   border: 1px solid var(--line-strong);
   background: var(--bg-panel);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 18px 48px var(--shadow-strong);
 }
 
 .panel-expand-toolbar {
@@ -2801,7 +2858,7 @@ html.is-desktop .workspace {
   align-items: flex-start;
   justify-content: center;
   padding: 12vh 1rem 1rem;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--overlay-scrim);
 }
 
 .palette {
@@ -2815,8 +2872,8 @@ html.is-desktop .workspace {
     linear-gradient(180deg, rgba(196, 138, 58, 0.08), transparent 28%),
     var(--bg-elevated);
   box-shadow:
-    0 0 0 1px rgba(10, 10, 10, 0.6),
-    0 18px 48px rgba(0, 0, 0, 0.55);
+    0 0 0 1px color-mix(in srgb, var(--bg) 60%, transparent),
+    0 18px 48px var(--shadow-strong);
   overflow: hidden;
 }
 
@@ -2870,7 +2927,7 @@ html.is-desktop .workspace {
   font-size: 0.68rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--wood);
+  color: var(--wood-text);
   font-family: var(--font-ui);
 }
 
@@ -2967,7 +3024,7 @@ html.is-desktop .workspace {
 }
 
 .palette-back:hover {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   border-color: rgba(196, 138, 58, 0.35);
   background: var(--wood-soft);
 }
@@ -2993,7 +3050,7 @@ html.is-desktop .workspace {
 
 .palette-pref-action {
   border-color: rgba(196, 138, 58, 0.35);
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-soft);
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -3054,5 +3111,5 @@ html.is-desktop .workspace {
 }
 
 .palette-settings-status.is-warn {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }

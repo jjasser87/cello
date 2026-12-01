@@ -31,6 +31,8 @@ function baseState(over: Partial<WorkspaceState> = {}): WorkspaceState {
     activePanel: 'plot',
     sidePanelOpen: true,
     helperDock: 'right',
+    rLintEnabled: false,
+    theme: 'dark',
     language: 'r',
     kernelStatus: { available: true, version: '4.3', message: null },
     history: [

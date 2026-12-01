@@ -6,7 +6,13 @@ import {
   resetRKernel,
   runAllOnRKernel,
 } from '../lib/kernelClient'
-import { loadSettings, saveSettings, type HelperDock } from '../lib/settings'
+import {
+  applyTheme,
+  loadSettings,
+  saveSettings,
+  type AppTheme,
+  type HelperDock,
+} from '../lib/settings'
 import { createSharedBag, runCellCode, type RunArtifacts } from '../lib/runtime'
 import { createComment, emptyExplanationTemplate } from '../lib/explanation'
 import {
@@ -91,6 +97,7 @@ function buildFromProject(
     sidePanelOpen: extras?.sidePanelOpen ?? false,
     helperDock: loadSettings().helperDock,
     rLintEnabled: loadSettings().rLintEnabled,
+    theme: loadSettings().theme,
     language: project.language,
     kernelStatus: extras?.kernelStatus ?? {
       available: false,
@@ -128,6 +135,7 @@ function buildFresh(language: KernelLanguage = 'r', name = defaultProjectName())
     sidePanelOpen: false,
     helperDock: loadSettings().helperDock,
     rLintEnabled: loadSettings().rLintEnabled,
+    theme: loadSettings().theme,
     language,
     kernelStatus: {
       available: false,
@@ -276,6 +284,7 @@ export function useWorkspace() {
       // satisfies WorkspaceState for saveWorkspace typing.
       helperDock: state.helperDock,
       rLintEnabled: state.rLintEnabled,
+      theme: state.theme,
       language: state.language,
       kernelStatus: state.kernelStatus,
       scriptPath: state.scriptPath,
@@ -308,6 +317,7 @@ export function useWorkspace() {
       state.activePanel,
       state.helperDock,
       state.rLintEnabled,
+      state.theme,
       state.language,
       state.kernelStatus,
       state.scriptPath,
@@ -1646,6 +1656,12 @@ export function useWorkspace() {
     setState((prev) => ({ ...prev, rLintEnabled: saved.rLintEnabled }))
   }, [])
 
+  const setTheme = useCallback((theme: AppTheme) => {
+    const saved = saveSettings({ theme })
+    applyTheme(saved.theme)
+    setState((prev) => ({ ...prev, theme: saved.theme }))
+  }, [])
+
   return {
     state,
     activeCell,
@@ -1665,6 +1681,7 @@ export function useWorkspace() {
     setRscriptPath,
     setHelperDock,
     setRLintEnabled,
+    setTheme,
     newProject,
     openProjectJson,
     openFolder,

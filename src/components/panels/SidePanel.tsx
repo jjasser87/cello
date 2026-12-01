@@ -935,6 +935,7 @@ function StructurePanel({ api }: SidePanelProps) {
         flowMermaid={state.flowMermaid}
         onFlowMermaidChange={setFlowMermaid}
         onSelect={(cellId) => selectCell(cellId, 'structure')}
+        theme={state.theme}
       />
     </div>
   )

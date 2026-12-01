@@ -15,6 +15,9 @@ export type KernelLanguage = 'r' | 'javascript'
 /** Where the ribbon helper cluster sits relative to the main editor. */
 export type HelperDock = 'left' | 'right' | 'top' | 'bottom'
 
+/** App UI theme — dark cello-wood (default) or bright/light counterpart. */
+export type AppTheme = 'dark' | 'bright'
+
 export type CellStatus = 'idle' | 'running' | 'ok' | 'error'
 
 /** Feedback on a cell explanation — shaped for later AI audit loops. */
@@ -147,6 +150,8 @@ export interface WorkspaceState {
   helperDock: HelperDock
   /** Client-side R structural lint (app setting; default off). */
   rLintEnabled: boolean
+  /** UI theme (app setting; default dark cello-wood). */
+  theme: AppTheme
   language: KernelLanguage
   kernelStatus: {
     available: boolean

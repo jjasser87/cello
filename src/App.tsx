@@ -391,11 +391,13 @@ export default function App() {
           kernelMessage={state.kernelStatus.message}
           helperDock={state.helperDock}
           rLintEnabled={state.rLintEnabled}
+          theme={state.theme}
           onClose={closePalette}
           onRun={runPaletteCommand}
           onSetRscriptPath={api.setRscriptPath}
           onSetHelperDock={api.setHelperDock}
           onSetRLintEnabled={api.setRLintEnabled}
+          onSetTheme={api.setTheme}
         />
       ) : null}
     </div>

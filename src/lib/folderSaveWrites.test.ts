@@ -90,6 +90,8 @@ describe('folder Save writes (existing project, no analysis.R yet)', () => {
         flowMermaid: null,
         sidePanelOpen: true,
         helperDock: 'right' as const,
+        rLintEnabled: false,
+        theme: 'dark' as const,
         kernelStatus: {
           available: false,
           version: null,

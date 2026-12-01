@@ -14,7 +14,7 @@ import {
   renderMermaidSvg,
   syncFlowNodeFocusMarks,
 } from '../lib/mermaidRuntime'
-import type { Cell, KernelLanguage } from '../types'
+import type { AppTheme, Cell, KernelLanguage } from '../types'
 import { PanelExpandButton, PanelExpandOverlay } from './PanelExpandOverlay'
 
 interface FlowGraphProps {
@@ -25,6 +25,8 @@ interface FlowGraphProps {
   flowMermaid: FlowMermaidCustom
   onFlowMermaidChange: (next: FlowMermaidCustom) => void
   onSelect: (cellId: string) => void
+  /** Re-render Mermaid when the app theme flips dark ↔ bright. */
+  theme?: AppTheme
 }
 
 type PreviewState =
@@ -39,6 +41,7 @@ export function FlowGraphView({
   flowMermaid,
   onFlowMermaidChange,
   onSelect,
+  theme = 'dark',
 }: FlowGraphProps) {
   const [mode, setMode] = useState<FlowMode>(DEFAULT_FLOW_MODE)
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle' })
@@ -105,7 +108,7 @@ export function FlowGraphView({
     return () => {
       cancelled = true
     }
-  }, [mode, source, autoMermaid, custom, cells.length, renderId])
+  }, [mode, source, autoMermaid, custom, cells.length, renderId, theme])
 
   const onSelectRef = useRef(onSelect)
 
