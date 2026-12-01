@@ -20,6 +20,12 @@ export type AppTheme = 'dark' | 'bright'
 
 export type CellStatus = 'idle' | 'running' | 'ok' | 'error'
 
+/**
+ * `code` — runnable subcell (default / legacy).
+ * `group` — major stage: summarizes children; holds no runnable source.
+ */
+export type CellKind = 'code' | 'group'
+
 /** Feedback on a cell explanation — shaped for later AI audit loops. */
 export interface ExplanationComment {
   id: string
@@ -33,6 +39,15 @@ export interface Cell {
   id: string
   name: string
   code: string
+  /** Container vs runnable; omit/`code` in older saves. */
+  kind: CellKind
+  /**
+   * Parent group id for subcells; `null` for top-level stages and ungrouped code.
+   * Groups always have `parentId: null`.
+   */
+  parentId: string | null
+  /** Groups only: hide children in Cells panel / nav when true. */
+  collapsed: boolean
   status: CellStatus
   error?: string
   lastRunAt?: number

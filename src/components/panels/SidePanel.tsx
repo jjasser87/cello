@@ -9,6 +9,14 @@ import {
   toggleEnvPreview,
 } from '../../lib/envPreview'
 import { formatPanelTimestamp } from '../../lib/formatTimestamp'
+import {
+  artifactScopeIds,
+  cellIndexLabel,
+  groupStatus,
+  groupSummary,
+  isGroupCell,
+  visibleCells,
+} from '../../lib/cellGroups'
 import { useOverflowFade } from '../../hooks/useOverflowFade'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import type { DataTable, EnvBinding, EnvDetail, PanelId, PlotSpec } from '../../types'
@@ -132,43 +140,89 @@ function PanelHeader({ panel, onCollapse }: { panel: PanelId; onCollapse: () => 
 }
 
 function CellsPanel({ api }: SidePanelProps) {
-  const { state, selectCell, renameCell, moveCell, addCell, deleteCell } = api
+  const {
+    state,
+    selectCell,
+    renameCell,
+    moveCell,
+    addCell,
+    addGroup,
+    toggleGroupCollapsed,
+    deleteCell,
+  } = api
+  const shown = visibleCells(state.cells)
+
   return (
     <div className="stack-list">
-      {state.cells.map((cell, index) => (
-        <div
-          key={cell.id}
-          className={`stack-item ${cell.id === state.activeCellId ? 'is-active' : ''}`}
-        >
-          <button type="button" className="stack-main" onClick={() => selectCell(cell.id)}>
-            <span className="mono">#{index + 1}</span>
-            <input
-              value={cell.name}
-              onClick={(event) => event.stopPropagation()}
-              onFocus={() => selectCell(cell.id)}
-              onChange={(event) => renameCell(cell.id, event.target.value)}
-            />
-            <span className={`status-dot status-${cell.status}`} />
-          </button>
-          <div className="stack-ops">
-            <button type="button" onClick={() => moveCell(cell.id, -1)} disabled={index === 0}>
-              ↑
-            </button>
-            <button
-              type="button"
-              onClick={() => moveCell(cell.id, 1)}
-              disabled={index === state.cells.length - 1}
-            >
-              ↓
-            </button>
-            <button type="button" onClick={() => deleteCell(cell.id)} title="Delete cell">
-              ×
-            </button>
+      {shown.map((cell) => {
+        const label = cellIndexLabel(state.cells, cell.id)
+        const nested = Boolean(cell.parentId)
+        const group = isGroupCell(cell)
+        const status = group ? groupStatus(state.cells, cell.id) : cell.status
+        return (
+          <div
+            key={cell.id}
+            className={`stack-item ${cell.id === state.activeCellId ? 'is-active' : ''}${
+              nested ? ' is-nested' : ''
+            }${group ? ' is-group' : ''}`}
+          >
+            <div className="stack-main">
+              {group ? (
+                <button
+                  type="button"
+                  className="stack-collapse"
+                  title={cell.collapsed ? 'Expand stage' : 'Collapse stage'}
+                  aria-label={cell.collapsed ? 'Expand stage' : 'Collapse stage'}
+                  aria-expanded={!cell.collapsed}
+                  onClick={() => toggleGroupCollapsed(cell.id)}
+                >
+                  {cell.collapsed ? '▸' : '▾'}
+                </button>
+              ) : (
+                <span className="stack-nest-spacer" aria-hidden="true" />
+              )}
+              <button
+                type="button"
+                className="stack-select"
+                onClick={() => selectCell(cell.id)}
+              >
+                <span className="mono">#{label}</span>
+              </button>
+              <span className="stack-name-col">
+                <input
+                  value={cell.name}
+                  onFocus={() => selectCell(cell.id)}
+                  onChange={(event) => renameCell(cell.id, event.target.value)}
+                />
+                {group ? (
+                  <span className="stack-group-summary">{groupSummary(state.cells, cell.id)}</span>
+                ) : null}
+              </span>
+              <span className={`status-dot status-${status}`} />
+            </div>
+            <div className="stack-ops">
+              <button type="button" onClick={() => moveCell(cell.id, -1)} title="Move up">
+                ↑
+              </button>
+              <button type="button" onClick={() => moveCell(cell.id, 1)} title="Move down">
+                ↓
+              </button>
+              <button
+                type="button"
+                onClick={() => deleteCell(cell.id)}
+                title={group ? 'Delete stage' : 'Delete cell'}
+              >
+                ×
+              </button>
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
       <button type="button" className="ghost-block" onClick={() => addCell(state.activeCellId)}>
         + Add cell
+      </button>
+      <button type="button" className="ghost-block" onClick={() => addGroup(state.activeCellId)}>
+        + Add stage
       </button>
     </div>
   )
@@ -176,14 +230,15 @@ function CellsPanel({ api }: SidePanelProps) {
 
 function HistoryPanel({ api }: SidePanelProps) {
   const { state, setHistoryIndex, revertCodeHistory } = api
-  const cellHistory = state.history.filter((entry) => entry.cellId === state.activeCellId)
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellHistory = state.history.filter((entry) => scope.has(entry.cellId))
   if (cellHistory.length === 0) {
     return <EmptyState text="No code history for this cell yet. Run it to keep prior source." />
   }
   const current =
     state.historyIndex >= 0 ? state.history[state.historyIndex] : undefined
   let localIndex = cellHistory.length - 1
-  if (current && current.cellId === state.activeCellId) {
+  if (current && scope.has(current.cellId)) {
     const match = cellHistory.findIndex((entry) => entry.id === current.id)
     if (match >= 0) localIndex = match
   }
@@ -330,7 +385,8 @@ function PlotVisual({ plot, large = false }: { plot: PlotSpec; large?: boolean }
 function PlotPanel({ api }: SidePanelProps) {
   const { state, setActivePlotId, revertPlotHistory } = api
   const [expanded, setExpanded] = useState(false)
-  const cellPlots = state.plots.filter((item) => item.cellId === state.activeCellId)
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellPlots = state.plots.filter((item) => scope.has(item.cellId))
   const plot =
     cellPlots.find((item) => item.id === state.activePlotId) ??
     cellPlots[cellPlots.length - 1]
@@ -772,7 +828,8 @@ function DataTableView({ table }: { table: DataTable }) {
 function DataPanel({ api }: SidePanelProps) {
   const { state, setActiveTableId, revertTableHistory } = api
   const [expanded, setExpanded] = useState(false)
-  const cellTables = state.tables.filter((item) => item.cellId === state.activeCellId)
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellTables = state.tables.filter((item) => scope.has(item.cellId))
   const table =
     cellTables.find((item) => item.id === state.activeTableId) ??
     cellTables[cellTables.length - 1]
@@ -999,7 +1056,8 @@ function AiPanel({ api }: SidePanelProps) {
 
 function ConsolePanel({ api }: SidePanelProps) {
   const { state, setActiveConsoleId, revertConsoleHistory } = api
-  const cellRuns = state.consoleEntries.filter((entry) => entry.cellId === state.activeCellId)
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellRuns = state.consoleEntries.filter((entry) => scope.has(entry.cellId))
   const entry =
     cellRuns.find((item) => item.id === state.activeConsoleId) ??
     cellRuns[cellRuns.length - 1]

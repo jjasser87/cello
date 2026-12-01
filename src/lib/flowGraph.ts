@@ -1,4 +1,10 @@
 import type { Cell, CellStatus, KernelLanguage } from '../types'
+import {
+  cellIndexLabel,
+  codeCellsInOrder,
+  isGroupCell,
+  topLevelCells,
+} from './cellGroups.ts'
 
 export type FlowEdgeKind = 'order' | 'depends'
 
@@ -7,6 +13,9 @@ export interface FlowNode {
   label: string
   index: number
   status: CellStatus
+  /** Parent group id when this node is a subcell. */
+  groupId?: string | null
+  groupLabel?: string
 }
 
 export interface FlowEdge {
@@ -260,16 +269,27 @@ function escapeMermaidLabel(label: string): string {
 
 /**
  * Build an auto Flow graph from cell order + lightweight symbol links.
- * Order edges always connect consecutive cells; depends edges appear when a
+ * Group containers become Mermaid subgraphs; only code cells are nodes.
+ * Order edges connect consecutive code cells; depends edges appear when a
  * later cell uses a name defined in an earlier cell.
  */
 export function buildFlowGraph(cells: Cell[], language: KernelLanguage): FlowGraph {
-  const nodes: FlowNode[] = cells.map((cell, index) => ({
-    id: cell.id,
-    label: `${index + 1}. ${cell.name || `Cell ${index + 1}`}`,
-    index,
-    status: cell.status,
-  }))
+  const runnable = codeCellsInOrder(cells)
+  const groupById = new Map(
+    cells.filter(isGroupCell).map((cell) => [cell.id, cell] as const),
+  )
+
+  const nodes: FlowNode[] = runnable.map((cell, index) => {
+    const group = cell.parentId ? groupById.get(cell.parentId) : undefined
+    return {
+      id: cell.id,
+      label: `${cellIndexLabel(cells, cell.id)}. ${cell.name || `Cell ${index + 1}`}`,
+      index,
+      status: cell.status,
+      groupId: cell.parentId,
+      groupLabel: group?.name,
+    }
+  })
 
   const edges: FlowEdge[] = []
   const edgeKey = new Set<string>()
@@ -281,12 +301,12 @@ export function buildFlowGraph(cells: Cell[], language: KernelLanguage): FlowGra
     edges.push(edge)
   }
 
-  for (let i = 0; i < cells.length - 1; i++) {
-    addEdge({ from: cells[i].id, to: cells[i + 1].id, kind: 'order' })
+  for (let i = 0; i < runnable.length - 1; i++) {
+    addEdge({ from: runnable[i].id, to: runnable[i + 1].id, kind: 'order' })
   }
 
-  const defsByCell = cells.map((cell) => extractDefs(cell.code, language))
-  const usesByCell = cells.map((cell) => extractUses(cell.code, language))
+  const defsByCell = runnable.map((cell) => extractDefs(cell.code, language))
+  const usesByCell = runnable.map((cell) => extractUses(cell.code, language))
 
   // Map symbol → earliest defining cell index.
   const definedAt = new Map<string, number>()
@@ -296,36 +316,67 @@ export function buildFlowGraph(cells: Cell[], language: KernelLanguage): FlowGra
     }
   })
 
-  for (let i = 0; i < cells.length; i++) {
+  for (let i = 0; i < runnable.length; i++) {
     const used = usesByCell[i]
     const links = new Map<number, string[]>()
     for (const name of used) {
       const fromIndex = definedAt.get(name)
       if (fromIndex === undefined || fromIndex >= i) continue
-      // Skip if this cell also redefines it as a fresh local (still a use of prior).
       const bucket = links.get(fromIndex) ?? []
       if (!bucket.includes(name)) bucket.push(name)
       links.set(fromIndex, bucket)
     }
     for (const [fromIndex, symbols] of links) {
       addEdge({
-        from: cells[fromIndex].id,
-        to: cells[i].id,
+        from: runnable[fromIndex].id,
+        to: runnable[i].id,
         kind: 'depends',
         symbols: symbols.slice(0, 4),
       })
     }
   }
 
-  return { nodes, edges, mermaid: toMermaid(nodes, edges) }
+  return { nodes, edges, mermaid: toMermaid(nodes, edges, undefined, cells) }
 }
 
-export function toMermaid(nodes: FlowNode[], edges: FlowEdge[], activeCellId?: string): string {
+export function toMermaid(
+  nodes: FlowNode[],
+  edges: FlowEdge[],
+  activeCellId?: string,
+  allCells?: Cell[],
+): string {
   const lines = ['flowchart TD']
+  const grouped = new Map<string, FlowNode[]>()
 
   for (const node of nodes) {
-    const id = nodeKey(node.id)
-    lines.push(`  ${id}["${escapeMermaidLabel(node.label)}"]`)
+    if (node.groupId) {
+      const bucket = grouped.get(node.groupId) ?? []
+      bucket.push(node)
+      grouped.set(node.groupId, bucket)
+    }
+  }
+
+  const emitNode = (node: FlowNode, indent = '  ') => {
+    lines.push(`${indent}${nodeKey(node.id)}["${escapeMermaidLabel(node.label)}"]`)
+  }
+
+  // Preserve top-level document order: groups (as subgraphs) and ungrouped code.
+  if (allCells && allCells.some(isGroupCell)) {
+    for (const top of topLevelCells(allCells)) {
+      if (isGroupCell(top)) {
+        const kids = grouped.get(top.id) ?? []
+        if (kids.length === 0) continue
+        const gid = `g_${top.id.replace(/[^A-Za-z0-9_]/g, '_')}`
+        lines.push(`  subgraph ${gid}["${escapeMermaidLabel(top.name || 'Stage')}"]`)
+        for (const kid of kids) emitNode(kid, '    ')
+        lines.push('  end')
+      } else {
+        const node = nodes.find((item) => item.id === top.id)
+        if (node) emitNode(node)
+      }
+    }
+  } else {
+    for (const node of nodes) emitNode(node)
   }
 
   for (const edge of edges) {
@@ -343,9 +394,16 @@ export function toMermaid(nodes: FlowNode[], edges: FlowEdge[], activeCellId?: s
     }
   }
 
-  if (activeCellId && nodes.some((n) => n.id === activeCellId)) {
+  const highlightId =
+    activeCellId && nodes.some((n) => n.id === activeCellId)
+      ? activeCellId
+      : activeCellId && allCells?.some((c) => c.id === activeCellId && isGroupCell(c))
+        ? nodes.find((n) => n.groupId === activeCellId)?.id
+        : undefined
+
+  if (highlightId) {
     lines.push(`  classDef current stroke:#c48a3a,stroke-width:2px`)
-    lines.push(`  class ${nodeKey(activeCellId)} current`)
+    lines.push(`  class ${nodeKey(highlightId)} current`)
   }
 
   return `${lines.join('\n')}\n`

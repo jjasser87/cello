@@ -13,10 +13,21 @@ import {
   matchDelimiterAt,
   type RDiagnostic,
 } from '../lib/rLint'
-import type { Cell, EnvBinding, KernelLanguage } from '../types'
+import type { Cell, CellStatus, EnvBinding, KernelLanguage } from '../types'
+import { isGroupCell } from '../lib/cellGroups'
+
+interface GroupChildSummary {
+  id: string
+  name: string
+  status: CellStatus
+  indexLabel: string
+}
 
 interface CellEditorProps {
   cell: Cell
+  /** Display index (e.g. `2` or `1.2`). */
+  indexLabel: string
+  /** Position within the visible nav sequence. */
   index: number
   total: number
   language: KernelLanguage
@@ -28,6 +39,11 @@ interface CellEditorProps {
   kernelHint?: string
   /** Optional longer detail for the kernel label tooltip. */
   kernelDetail?: string
+  /** Auto summary + children when viewing a stage group. */
+  groupSummaryText?: string
+  groupChildren?: GroupChildSummary[]
+  groupStatus?: CellStatus
+  onSelectChild?: (cellId: string) => void
   onChange: (code: string) => void
   onRename: (name: string) => void
   onRun: () => void
@@ -63,6 +79,7 @@ const LINT_IDLE_MS = 550
 
 export function CellEditor({
   cell,
+  indexLabel,
   index,
   total,
   language,
@@ -70,6 +87,10 @@ export function CellEditor({
   env = [],
   kernelHint,
   kernelDetail,
+  groupSummaryText,
+  groupChildren = [],
+  groupStatus,
+  onSelectChild,
   onChange,
   onRename,
   onRun,
@@ -78,6 +99,7 @@ export function CellEditor({
   toolbar,
   sidePanel,
 }: CellEditorProps) {
+  const viewingGroup = isGroupCell(cell)
   const ref = useRef<HTMLTextAreaElement>(null)
   const highlightRef = useRef<HTMLPreElement>(null)
   const lintGutterRef = useRef<HTMLDivElement>(null)
@@ -329,9 +351,9 @@ export function CellEditor({
   // Client-side R lint (parens / brackets / indent) — never blocks Run.
   // Soft while typing; full after idle/blur. Off entirely when setting disabled.
   const diagnostics = useMemo(() => {
-    if (language !== 'r' || !rLintEnabled) return [] as RDiagnostic[]
+    if (viewingGroup || language !== 'r' || !rLintEnabled) return [] as RDiagnostic[]
     return lintR(cell.code, { soft: lintMode === 'soft' })
-  }, [language, rLintEnabled, cell.code, lintMode])
+  }, [viewingGroup, language, rLintEnabled, cell.code, lintMode])
 
   // Matching paren highlight at the caret — always on for R (not gated by lint).
   const matchRanges = useMemo(() => {
@@ -413,16 +435,19 @@ export function CellEditor({
   }
 
   return (
-    <section className="cell-editor" aria-label={`Editing ${cell.name}`}>
+    <section
+      className={`cell-editor${viewingGroup ? ' is-group' : ''}`}
+      aria-label={viewingGroup ? `Stage ${cell.name}` : `Editing ${cell.name}`}
+    >
       <div className="cell-header">
-        <span className="cell-index">#{index + 1}</span>
+        <span className="cell-index">#{indexLabel}</span>
         <input
           className="cell-name-input"
           value={cell.name}
           onChange={(event) => onRename(event.target.value)}
-          aria-label="Cell name"
+          aria-label={viewingGroup ? 'Stage name' : 'Cell name'}
         />
-        <StatusPill status={cell.status} />
+        <StatusPill status={groupStatus ?? cell.status} />
         {toolbar}
       </div>
 
@@ -432,6 +457,33 @@ export function CellEditor({
       */}
       <div className="workspace-lane">
         <main className="main-window" ref={frameRef}>
+          {viewingGroup ? (
+            <div className="stage-surface" aria-label="Stage contents">
+              <p className="stage-summary">
+                {groupSummaryText ?? 'Empty stage — add subcells for the steps inside.'}
+              </p>
+              {groupChildren.length > 0 ? (
+                <ul className="stage-children">
+                  {groupChildren.map((child) => (
+                    <li key={child.id}>
+                      <button
+                        type="button"
+                        className="stage-child"
+                        onClick={() => onSelectChild?.(child.id)}
+                      >
+                        <span className="mono">#{child.indexLabel}</span>
+                        <span className="stage-child-name">{child.name || 'Untitled'}</span>
+                        <span className={`status-dot status-${child.status}`} />
+                      </button>
+                    </li>
+                  ))}
+                </ul>
+              ) : (
+                <p className="stage-empty">No subcells yet. Use + to add one inside this stage.</p>
+              )}
+              <p className="stage-hint">▶ runs every subcell in order.</p>
+            </div>
+          ) : (
           <div
             className="code-surface"
             data-more-below={moreBelow ? 'true' : 'false'}
@@ -596,6 +648,7 @@ export function CellEditor({
             <div className="code-surface-fade code-surface-fade-y" aria-hidden="true" />
             <div className="code-surface-fade code-surface-fade-x" aria-hidden="true" />
           </div>
+          )}
           {visibleLintHover ? (
             <div
               className={`code-lint-tooltip code-lint-tooltip-${visibleLintHover.severity}`}

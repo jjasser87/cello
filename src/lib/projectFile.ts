@@ -1,4 +1,5 @@
 import type {
+  CellKind,
   ExplanationComment,
   KernelLanguage,
   PanelId,
@@ -7,6 +8,7 @@ import type {
   WorkspaceState,
 } from '../types.ts'
 import { ensureExplanation } from './explanation.ts'
+import { normalizeCellHierarchy, withCellKindDefaults } from './cellGroups.ts'
 
 export type { ProjectMeta }
 
@@ -26,6 +28,12 @@ export type PersistedCell = {
   id: string
   name: string
   code: string
+  /** Omit or `code` for legacy/runnable cells; `group` for major stages. */
+  kind?: CellKind
+  /** Parent group id for subcells; omit/`null` for top-level. */
+  parentId?: string | null
+  /** Groups only — collapsed in the Cells list. */
+  collapsed?: boolean
   explanation?: string
   comments?: ExplanationComment[]
 }
@@ -126,10 +134,29 @@ function normalizeCell(raw: unknown): PersistedCell | null {
   if (typeof raw.id !== 'string' || typeof raw.name !== 'string' || typeof raw.code !== 'string') {
     return null
   }
-  return {
+  const kind: CellKind | undefined = raw.kind === 'group' ? 'group' : raw.kind === 'code' ? 'code' : undefined
+  const parentId =
+    typeof raw.parentId === 'string' && raw.parentId.length > 0
+      ? raw.parentId
+      : raw.parentId === null
+        ? null
+        : undefined
+  const collapsed = typeof raw.collapsed === 'boolean' ? raw.collapsed : undefined
+  const base = withCellKindDefaults({
     id: raw.id,
     name: raw.name,
-    code: raw.code,
+    code: kind === 'group' ? '' : raw.code,
+    kind,
+    parentId,
+    collapsed,
+  })
+  return {
+    id: base.id,
+    name: base.name,
+    code: base.code,
+    kind: base.kind === 'code' ? undefined : base.kind,
+    parentId: base.parentId,
+    collapsed: base.kind === 'group' ? base.collapsed : undefined,
     explanation: typeof raw.explanation === 'string' ? raw.explanation : undefined,
     comments: normalizeComments(raw.comments),
   }
@@ -147,6 +174,50 @@ function normalizeFileNode(raw: unknown): ProjectFile | null {
     node.children = children
   }
   return node
+}
+
+/** Keep group/child order contiguous after parse (lean PersistedCell shape). */
+function normalizePersistedHierarchy(cells: PersistedCell[]): PersistedCell[] {
+  const live = normalizeCellHierarchy(
+    cells.map((cell) => {
+      const shaped = withCellKindDefaults(cell)
+      return {
+        id: shaped.id,
+        name: shaped.name,
+        code: shaped.code,
+        kind: shaped.kind,
+        parentId: shaped.parentId,
+        collapsed: shaped.collapsed,
+        status: 'idle' as const,
+        explanation: ensureExplanation(cell.explanation),
+        comments: Array.isArray(cell.comments) ? cell.comments : [],
+      }
+    }),
+  )
+  return live.map((cell) => persistCellFields(cell))
+}
+
+function persistCellFields(cell: {
+  id: string
+  name: string
+  code: string
+  kind: CellKind
+  parentId: string | null
+  collapsed: boolean
+  explanation?: string
+  comments?: ExplanationComment[]
+}): PersistedCell {
+  const out: PersistedCell = {
+    id: cell.id,
+    name: cell.name,
+    code: cell.kind === 'group' ? '' : cell.code,
+  }
+  if (cell.kind === 'group') out.kind = 'group'
+  if (cell.parentId) out.parentId = cell.parentId
+  if (cell.kind === 'group' && cell.collapsed) out.collapsed = true
+  if (cell.explanation != null) out.explanation = cell.explanation
+  if (cell.comments != null) out.comments = cell.comments
+  return out
 }
 
 function normalizeMeta(raw: unknown, files: ProjectFile[]): ProjectMeta {
@@ -204,9 +275,10 @@ export function parseProject(
     return { ok: false, error: `Unsupported project version: ${String(data.version)}` }
   }
 
-  const cells = Array.isArray(data.cells)
+  const cellsRaw = Array.isArray(data.cells)
     ? data.cells.map(normalizeCell).filter((c): c is PersistedCell => c !== null)
     : []
+  const cells = normalizePersistedHierarchy(cellsRaw)
   if (cells.length === 0) {
     return { ok: false, error: 'Project must include at least one cell' }
   }
@@ -258,9 +330,11 @@ export function parseProject(
 }
 
 function migrateLegacyPayload(data: Record<string, unknown>): CelloProjectV1 {
-  const cells = Array.isArray(data.cells)
-    ? data.cells.map(normalizeCell).filter((c): c is PersistedCell => c !== null)
-    : []
+  const cells = normalizePersistedHierarchy(
+    Array.isArray(data.cells)
+      ? data.cells.map(normalizeCell).filter((c): c is PersistedCell => c !== null)
+      : [],
+  )
   const scriptPath =
     typeof data.scriptPath === 'string' && data.scriptPath.trim()
       ? data.scriptPath
@@ -326,13 +400,20 @@ export function serializeProject(
     scriptPath: state.scriptPath,
     activeCellId: state.activeCellId,
     activePanel: state.activePanel,
-    cells: state.cells.map(({ id, name, code, explanation, comments }) => ({
-      id,
-      name,
-      code,
-      explanation: explanation ?? ensureExplanation(''),
-      comments: comments ?? [],
-    })),
+    cells: normalizePersistedHierarchy(
+      state.cells.map((cell) =>
+        persistCellFields({
+          id: cell.id,
+          name: cell.name,
+          code: cell.code,
+          kind: cell.kind ?? 'code',
+          parentId: cell.parentId ?? null,
+          collapsed: Boolean(cell.collapsed),
+          explanation: cell.explanation ?? ensureExplanation(''),
+          comments: cell.comments ?? [],
+        }),
+      ),
+    ),
     files,
   }
 }
@@ -345,14 +426,21 @@ export function hydratePersistedCell(cell: PersistedCell): {
   id: string
   name: string
   code: string
+  kind: CellKind
+  parentId: string | null
+  collapsed: boolean
   explanation: string
   comments: ExplanationComment[]
   status: 'idle'
 } {
+  const shaped = withCellKindDefaults(cell)
   return {
-    id: cell.id,
-    name: cell.name,
-    code: cell.code,
+    id: shaped.id,
+    name: shaped.name,
+    code: shaped.code,
+    kind: shaped.kind,
+    parentId: shaped.parentId,
+    collapsed: shaped.collapsed,
     explanation: ensureExplanation(cell.explanation),
     comments: Array.isArray(cell.comments) ? cell.comments : [],
     status: 'idle',

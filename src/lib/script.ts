@@ -1,5 +1,6 @@
 import type { Cell, KernelLanguage } from '../types.ts'
 import { emptyExplanationTemplate } from './explanation.ts'
+import { codeCellsInOrder, isCodeCell } from './cellGroups.ts'
 
 /** Accept both `// %%` (valid JS) and `# %%` (R / Python-style) markers. */
 const CELL_RE = /^(?:\/\/|#)\s*%%\s*(.*)$/
@@ -12,13 +13,33 @@ export function cellMarker(language: KernelLanguage, name = ''): string {
   return label ? `// %% ${label}` : '// %%'
 }
 
+function scriptCellLabel(cell: {
+  name: string
+  kind?: string
+  parentId?: string | null
+}, cells: { id?: string; name: string; kind?: string; parentId?: string | null }[]): string {
+  const name = cell.name.trim()
+  if (!cell.parentId) return name
+  const parent = cells.find((item) => item.id === cell.parentId)
+  const groupName = parent?.name?.trim()
+  if (!groupName) return name
+  return name ? `${groupName} / ${name}` : groupName
+}
+
 export function cellsToScript(
-  cells: { name: string; code: string }[],
+  cells: {
+    id?: string
+    name: string
+    code: string
+    kind?: string
+    parentId?: string | null
+  }[],
   language: KernelLanguage = 'javascript',
 ): string {
-  return cells
+  const runnable = cells.filter((cell) => cell.kind !== 'group')
+  return runnable
     .map((cell) => {
-      const header = cellMarker(language, cell.name)
+      const header = cellMarker(language, scriptCellLabel(cell, cells))
       return `${header}\n${cell.code.replace(/\s+$/, '')}`
     })
     .join('\n\n')
@@ -48,13 +69,19 @@ export function scriptToCells(script: string, existing?: Cell[]): Cell[] {
     blocks.push({ name: 'Cell 1', code: [''] })
   }
 
+  // Flat script import stays ungrouped code cells (hierarchy lives in cello.json).
+  const priorCode = existing ? codeCellsInOrder(existing) : []
+
   return blocks.map((block, index) => {
-    const prev = existing?.[index]
+    const prev = priorCode[index]
     const code = block.code.join('\n').replace(/^\n+/, '').replace(/\n+$/, '')
     return {
       id: prev?.id ?? createId('cell'),
       name: block.name || `Cell ${index + 1}`,
       code,
+      kind: 'code' as const,
+      parentId: null,
+      collapsed: false,
       status: prev?.status ?? 'idle',
       error: prev?.error,
       lastRunAt: prev?.lastRunAt,
@@ -64,6 +91,11 @@ export function scriptToCells(script: string, existing?: Cell[]): Cell[] {
       consoleLines: prev?.consoleLines,
     }
   })
+}
+
+/** @deprecated Prefer isCodeCell from cellGroups — kept for local script filters. */
+export function scriptRunnableCells(cells: Cell[]): Cell[] {
+  return cells.filter(isCodeCell)
 }
 
 export function createId(prefix: string): string {

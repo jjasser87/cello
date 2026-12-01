@@ -87,6 +87,65 @@ describe('cello-project v1', () => {
     assert.equal(projectFileName('My Analysis!'), 'My-Analysis.cello')
     assert.equal(projectFileName('   '), 'project.cello')
   })
+
+  it('round-trips hierarchical stage groups', () => {
+    const files = defaultProjectFiles('stages', 'r')
+    const doc = serializeProject({
+      cells: [
+        {
+          id: 'g1',
+          name: 'Data Cleaning',
+          code: '',
+          kind: 'group',
+          parentId: null,
+          collapsed: true,
+          status: 'idle',
+          explanation: '## Purpose\n\nClean\n',
+          comments: [],
+        },
+        {
+          id: 'c1',
+          name: 'Remove NAs',
+          code: 'df <- na.omit(df)',
+          kind: 'code',
+          parentId: 'g1',
+          collapsed: false,
+          status: 'idle',
+          explanation: '## Purpose\n\nNA\n',
+          comments: [],
+        },
+        {
+          id: 'c2',
+          name: 'Fill dates',
+          code: '# fill',
+          kind: 'code',
+          parentId: 'g1',
+          collapsed: false,
+          status: 'idle',
+          explanation: '## Purpose\n\nDates\n',
+          comments: [],
+        },
+      ],
+      activeCellId: 'g1',
+      activePanel: 'cells',
+      language: 'r',
+      scriptPath: 'analysis.R',
+      files,
+      meta: { name: 'stages', createdAt: 1, updatedAt: 1 },
+    }, 2)
+
+    assert.equal(doc.cells[0].kind, 'group')
+    assert.equal(doc.cells[0].collapsed, true)
+    assert.equal(doc.cells[1].parentId, 'g1')
+    assert.equal(doc.cells[1].kind, undefined)
+
+    const parsed = parseProject(stringifyProject(doc))
+    assert.equal(parsed.ok, true)
+    if (!parsed.ok) return
+    assert.equal(parsed.project.cells[0].kind, 'group')
+    assert.equal(parsed.project.cells[1].parentId, 'g1')
+    assert.equal(parsed.project.cells[2].name, 'Fill dates')
+  })
 })
 
 describe('file tree helpers', () => {

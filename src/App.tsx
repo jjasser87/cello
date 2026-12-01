@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type ChangeEvent } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { CellEditor } from './components/CellEditor'
 import { CommandPalette, type CommandId } from './components/CommandPalette'
 import { SidePanel } from './components/panels/SidePanel'
@@ -6,14 +6,37 @@ import { useDesktopWindowFit } from './hooks/useDesktopWindowFit'
 import { useWorkspace } from './hooks/useWorkspace'
 import { exportProjectJson } from './lib/storage'
 import { projectFileName } from './lib/projectFile'
+import {
+  cellIndexLabel,
+  childrenOf,
+  groupStatus,
+  groupSummary,
+  isGroupCell,
+  visibleCells,
+} from './lib/cellGroups'
 import type { PanelId } from './types'
 
 export default function App() {
   const api = useWorkspace()
   const { state, activeCell, runCell } = api
-  const activeIndex = state.cells.findIndex((cell) => cell.id === activeCell.id)
+  const navCells = useMemo(() => visibleCells(state.cells), [state.cells])
+  const activeIndex = navCells.findIndex((cell) => cell.id === activeCell.id)
   const index = Math.max(0, activeIndex)
-  const total = state.cells.length
+  const total = navCells.length
+  const indexLabel = cellIndexLabel(state.cells, activeCell.id)
+  const activeIsGroup = isGroupCell(activeCell)
+  const activeGroupChildren = useMemo(
+    () =>
+      activeIsGroup
+        ? childrenOf(state.cells, activeCell.id).map((child) => ({
+            id: child.id,
+            name: child.name,
+            status: child.status,
+            indexLabel: cellIndexLabel(state.cells, child.id),
+          }))
+        : [],
+    [activeIsGroup, activeCell.id, state.cells],
+  )
   const [paletteOpen, setPaletteOpen] = useState(false)
   const openProjectInputRef = useRef<HTMLInputElement>(null)
 
@@ -30,13 +53,13 @@ export default function App() {
 
   const goPrevCell = useCallback(() => {
     if (index <= 0) return
-    api.selectCell(state.cells[index - 1].id)
-  }, [api, index, state.cells])
+    api.selectCell(navCells[index - 1].id)
+  }, [api, index, navCells])
 
   const goNextCell = useCallback(() => {
     if (index >= total - 1) return
-    api.selectCell(state.cells[index + 1].id)
-  }, [api, index, total, state.cells])
+    api.selectCell(navCells[index + 1].id)
+  }, [api, index, total, navCells])
 
   const saveProject = useCallback(() => {
     if (state.projectRoot && state.filesSource === 'disk') {
@@ -245,6 +268,7 @@ export default function App() {
         <div className="workspace-cluster">
           <CellEditor
             cell={activeCell}
+            indexLabel={indexLabel}
             index={index}
             total={total}
             language={state.language}
@@ -262,6 +286,14 @@ export default function App() {
                 ? (state.kernelStatus.message ?? undefined)
                 : undefined
             }
+            groupSummaryText={
+              activeIsGroup ? groupSummary(state.cells, activeCell.id) : undefined
+            }
+            groupChildren={activeGroupChildren}
+            groupStatus={
+              activeIsGroup ? groupStatus(state.cells, activeCell.id) : undefined
+            }
+            onSelectChild={(cellId) => api.selectCell(cellId)}
             onChange={api.updateActiveCode}
             onRename={(name) => api.renameCell(activeCell.id, name)}
             onRun={() => void api.runCell(activeCell.id)}
@@ -286,8 +318,12 @@ export default function App() {
                   type="button"
                   className="tool-icon primary"
                   onClick={() => void api.runCell(activeCell.id)}
-                  title="Run cell (⌘/Ctrl+Enter)"
-                  aria-label="Run cell"
+                  title={
+                    activeIsGroup
+                      ? 'Run stage (all subcells)'
+                      : 'Run cell (⌘/Ctrl+Enter)'
+                  }
+                  aria-label={activeIsGroup ? 'Run stage' : 'Run cell'}
                 >
                   ▶
                 </button>
@@ -304,7 +340,6 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => api.moveCell(activeCell.id, -1)}
-                  disabled={index === 0}
                   title="Move up"
                   aria-label="Move cell up"
                 >
@@ -314,7 +349,6 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => api.moveCell(activeCell.id, 1)}
-                  disabled={index === total - 1}
                   title="Move down"
                   aria-label="Move cell down"
                 >
@@ -324,7 +358,7 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => api.addCell(activeCell.id)}
-                  title="Add cell below"
+                  title={activeIsGroup ? 'Add subcell' : 'Add cell below'}
                   aria-label="Add cell"
                 >
                   +
@@ -332,8 +366,17 @@ export default function App() {
                 <button
                   type="button"
                   className="tool-icon"
+                  onClick={() => api.addGroup(activeCell.id)}
+                  title="Add stage (group)"
+                  aria-label="Add stage"
+                >
+                  ▤
+                </button>
+                <button
+                  type="button"
+                  className="tool-icon"
                   onClick={() => api.deleteCell(activeCell.id)}
-                  title="Delete cell"
+                  title={activeIsGroup ? 'Delete stage' : 'Delete cell'}
                   aria-label="Delete cell"
                 >
                   ×

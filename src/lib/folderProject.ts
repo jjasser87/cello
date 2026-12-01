@@ -19,6 +19,7 @@ import {
 } from './projectFile.ts'
 import { ensureExplanation } from './explanation.ts'
 import { cellsToScript } from './script.ts'
+import { normalizeCellHierarchy, withCellKindDefaults } from './cellGroups.ts'
 
 function createId(prefix: string): string {
   return `${prefix}_${Math.random().toString(36).slice(2, 9)}`
@@ -142,15 +143,52 @@ export function serializeFolderManifest(
     scriptPath: state.scriptPath,
     activeCellId: state.activeCellId,
     activePanel: state.activePanel,
-    cells: state.cells.map(({ id, name, code, explanation, comments }) => ({
-      id,
-      name,
-      code,
-      explanation: explanation ?? ensureExplanation(''),
-      comments: comments ?? [],
-    })),
+    cells: persistFolderCells(state.cells),
     artifactsDir: ARTIFACTS_DIR,
   }
+}
+
+function persistFolderCells(
+  cells: {
+    id: string
+    name: string
+    code: string
+    kind?: PersistedCell['kind']
+    parentId?: string | null
+    collapsed?: boolean
+    explanation?: string
+    comments?: PersistedCell['comments']
+  }[],
+): PersistedCell[] {
+  const live = normalizeCellHierarchy(
+    cells.map((cell) => {
+      const shaped = withCellKindDefaults(cell)
+      return {
+        id: shaped.id,
+        name: shaped.name,
+        code: shaped.code,
+        kind: shaped.kind,
+        parentId: shaped.parentId,
+        collapsed: shaped.collapsed,
+        status: 'idle' as const,
+        explanation: ensureExplanation(cell.explanation),
+        comments: Array.isArray(cell.comments) ? cell.comments : [],
+      }
+    }),
+  )
+  return live.map((cell) => {
+    const out: PersistedCell = {
+      id: cell.id,
+      name: cell.name,
+      code: cell.kind === 'group' ? '' : cell.code,
+      explanation: cell.explanation ?? ensureExplanation(''),
+      comments: cell.comments ?? [],
+    }
+    if (cell.kind === 'group') out.kind = 'group'
+    if (cell.parentId) out.parentId = cell.parentId
+    if (cell.kind === 'group' && cell.collapsed) out.collapsed = true
+    return out
+  })
 }
 
 export function stringifyFolderManifest(project: CelloProjectV2): string {
@@ -242,6 +280,9 @@ export function planFolderSaveWrites(state: {
     id: string
     name: string
     code: string
+    kind?: PersistedCell['kind']
+    parentId?: string | null
+    collapsed?: boolean
     explanation?: string
     comments?: PersistedCell['comments']
   }[]

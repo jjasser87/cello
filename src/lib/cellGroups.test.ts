@@ -1,0 +1,121 @@
+import assert from 'node:assert/strict'
+import { describe, it } from 'node:test'
+import type { Cell } from '../types.ts'
+import {
+  artifactScopeIds,
+  cellIndexLabel,
+  childrenOf,
+  codeCellsInOrder,
+  expandAncestors,
+  groupSummary,
+  insertCellAfter,
+  moveCellAmongSiblings,
+  normalizeCellHierarchy,
+  removeCellTree,
+  toggleGroupCollapsed,
+  visibleCells,
+} from './cellGroups.ts'
+
+function cell(
+  partial: Partial<Cell> & Pick<Cell, 'id' | 'name'> & { kind?: Cell['kind'] },
+): Cell {
+  return {
+    code: '',
+    kind: 'code',
+    parentId: null,
+    collapsed: false,
+    status: 'idle',
+    explanation: '',
+    comments: [],
+    ...partial,
+  }
+}
+
+describe('cell groups', () => {
+  it('normalizes children under their group and drops bad parents', () => {
+    const cells = normalizeCellHierarchy([
+      cell({ id: 'c1', name: 'Loose', code: '1' }),
+      cell({ id: 'g1', name: 'Cleaning', kind: 'group' }),
+      cell({ id: 'c2', name: 'Drop NA', code: 'na', parentId: 'g1' }),
+      cell({ id: 'c3', name: 'Orphan', code: 'x', parentId: 'missing' }),
+      cell({ id: 'c4', name: 'Fill', code: 'fill', parentId: 'g1' }),
+    ])
+    assert.deepEqual(
+      cells.map((item) => item.id),
+      ['c1', 'g1', 'c2', 'c4', 'c3'],
+    )
+    assert.equal(cells.find((item) => item.id === 'c3')?.parentId, null)
+    assert.equal(childrenOf(cells, 'g1').map((item) => item.id).join(','), 'c2,c4')
+  })
+
+  it('summarizes group contents and indexes subcells', () => {
+    const cells = normalizeCellHierarchy([
+      cell({ id: 'g1', name: 'Data Cleaning', kind: 'group' }),
+      cell({ id: 'a', name: 'Remove NAs', parentId: 'g1', code: 'a' }),
+      cell({ id: 'b', name: 'Fill dates', parentId: 'g1', code: 'b' }),
+      cell({ id: 'g2', name: 'Plotting', kind: 'group' }),
+      cell({ id: 'c', name: 'Histogram', parentId: 'g2', code: 'c' }),
+    ])
+    assert.equal(groupSummary(cells, 'g1'), 'Remove NAs · Fill dates')
+    assert.equal(cellIndexLabel(cells, 'g1'), '1')
+    assert.equal(cellIndexLabel(cells, 'a'), '1.1')
+    assert.equal(cellIndexLabel(cells, 'c'), '2.1')
+  })
+
+  it('inserts subcells into a group and moves siblings', () => {
+    let cells = normalizeCellHierarchy([
+      cell({ id: 'g1', name: 'Stage', kind: 'group' }),
+      cell({ id: 'a', name: 'A', parentId: 'g1', code: 'a' }),
+    ])
+    cells = insertCellAfter(
+      cells,
+      cell({ id: 'b', name: 'B', code: 'b' }),
+      'g1',
+    )
+    assert.deepEqual(
+      childrenOf(cells, 'g1').map((item) => item.id),
+      ['a', 'b'],
+    )
+    cells = moveCellAmongSiblings(cells, 'b', -1)
+    assert.deepEqual(
+      childrenOf(cells, 'g1').map((item) => item.id),
+      ['b', 'a'],
+    )
+  })
+
+  it('collapses children from visible navigation and deletes group trees', () => {
+    const cells = normalizeCellHierarchy([
+      cell({ id: 'g1', name: 'Stage', kind: 'group' }),
+      cell({ id: 'a', name: 'A', parentId: 'g1', code: 'a' }),
+      cell({ id: 'top', name: 'Top', code: 't' }),
+    ])
+    const collapsed = toggleGroupCollapsed(cells, 'g1')
+    assert.deepEqual(
+      visibleCells(collapsed).map((item) => item.id),
+      ['g1', 'top'],
+    )
+    const expanded = expandAncestors(collapsed, 'a')
+    assert.equal(expanded.find((item) => item.id === 'g1')?.collapsed, false)
+    assert.deepEqual(
+      visibleCells(expanded).map((item) => item.id),
+      ['g1', 'a', 'top'],
+    )
+    const removed = removeCellTree(collapsed, 'g1')
+    assert.deepEqual(
+      codeCellsInOrder(removed).map((item) => item.id),
+      ['top'],
+    )
+  })
+
+  it('scopes panel artifacts to stage children', () => {
+    const cells = normalizeCellHierarchy([
+      cell({ id: 'g1', name: 'Stage', kind: 'group' }),
+      cell({ id: 'a', name: 'A', parentId: 'g1', code: 'a' }),
+      cell({ id: 'b', name: 'B', parentId: 'g1', code: 'b' }),
+      cell({ id: 'top', name: 'Top', code: 't' }),
+    ])
+    assert.deepEqual(artifactScopeIds(cells, 'g1'), ['a', 'b'])
+    assert.deepEqual(artifactScopeIds(cells, 'a'), ['a'])
+    assert.deepEqual(artifactScopeIds(cells, 'top'), ['top'])
+  })
+})

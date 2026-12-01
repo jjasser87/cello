@@ -44,6 +44,9 @@ function installDom(): void {
 
 function cell(partial: Partial<Cell> & Pick<Cell, 'id' | 'name' | 'code'>): Cell {
   return {
+    kind: 'code',
+    parentId: null,
+    collapsed: false,
     status: 'idle',
     explanation: '',
     comments: [],
