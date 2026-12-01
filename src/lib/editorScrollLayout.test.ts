@@ -93,4 +93,28 @@ describe('CellEditor auto-grow guard', () => {
     assert.match(cellEditor, /code-surface-fade-y/)
     assert.match(cellEditor, /code-surface-fade-x/)
   })
+
+  it('keeps stage overview inside the fixed code-surface frame', () => {
+    assert.match(cellEditor, /code-surface is-stage/)
+    assert.match(cellEditor, /stage-surface/)
+    assert.match(cellEditor, /stageMoreBelow/)
+  })
+})
+
+describe('stage frame CSS contract', () => {
+  it('pins .stage-surface to the same ribbon-track height as .code-area', () => {
+    const block = ruleBlock('.stage-surface')
+    declares(block, 'width', EDITOR_SCROLL_LAYOUT.writingWidth)
+    declares(block, 'max-width', EDITOR_SCROLL_LAYOUT.maxWritingWidth)
+    declares(block, 'height', EDITOR_SCROLL_LAYOUT.frameHeight)
+    declares(block, 'max-height', EDITOR_SCROLL_LAYOUT.frameHeight)
+    declares(block, 'overflow', EDITOR_SCROLL_LAYOUT.overflow)
+    declares(block, 'scrollbar-width', EDITOR_SCROLL_LAYOUT.scrollbarWidth)
+  })
+
+  it('keeps ribbon items from shrinking below the track size', () => {
+    const block = ruleBlock('.ribbon-item')
+    declares(block, 'flex', `1 0 var(--ribbon-item-size)`)
+    declares(block, 'min-height', 'var(--ribbon-item-size)')
+  })
 })
