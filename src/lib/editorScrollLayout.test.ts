@@ -37,9 +37,10 @@ describe('EDITOR_SCROLL_LAYOUT', () => {
   it('keeps an 80ch writing surface with internal overflow scroll', () => {
     assert.equal(EDITOR_SCROLL_LAYOUT.writingWidth, '80ch')
     assert.equal(EDITOR_SCROLL_LAYOUT.maxWritingWidth, '80ch')
-    assert.equal(EDITOR_SCROLL_LAYOUT.frameHeight, '100%')
+    assert.equal(EDITOR_SCROLL_LAYOUT.frameHeight, 'calc(100% - 2rem)')
+    assert.equal(EDITOR_SCROLL_LAYOUT.frameMinHeight, '0')
     assert.equal(
-      EDITOR_SCROLL_LAYOUT.frameMinHeight,
+      EDITOR_SCROLL_LAYOUT.surfaceMinHeight,
       'max(220px, var(--ribbon-track-min))',
     )
     assert.equal(EDITOR_SCROLL_LAYOUT.overflow, 'auto')
@@ -58,6 +59,12 @@ describe('editor scroll CSS contract', () => {
     declares(block, 'max-height', 'none')
     declares(block, 'overflow', EDITOR_SCROLL_LAYOUT.overflow)
     declares(block, 'scrollbar-width', EDITOR_SCROLL_LAYOUT.scrollbarWidth)
+  })
+
+  it('keeps the ribbon-track floor on the outer .code-surface frame', () => {
+    const block = ruleBlock('.code-surface')
+    declares(block, 'min-height', EDITOR_SCROLL_LAYOUT.surfaceMinHeight)
+    declares(block, 'height', '100%')
   })
 
   it('hides native scrollbar chrome on .code-area', () => {
@@ -92,7 +99,10 @@ describe('editor scroll CSS contract', () => {
       css,
       /\.workspace-cluster,\s*\n\.cell-editor,\s*\n\.workspace-lane,\s*\n\.main-window\s*\{[^}]*width:\s*max-content/s,
     )
-    assert.doesNotMatch(css, /html\.is-desktop \.app-shell,\s*\nhtml\.is-desktop \.workspace\s*\{[^}]*width:\s*max-content/s)
+    assert.doesNotMatch(
+      css,
+      /html\.is-desktop \.app-shell,\s*\nhtml\.is-desktop \.workspace\s*\{[^}]*width:\s*max-content/s,
+    )
   })
 })
 

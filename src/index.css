@@ -639,11 +639,12 @@ html.is-desktop .workspace {
   width: 80ch;
   max-width: 80ch;
   /*
-   * Height fills the interface (min: ribbon track) as the OS window resizes.
-   * Extra lines and columns scroll inside — content never grows the layout.
+   * Content-box height must subtract vertical padding (1rem + 1rem) or the
+   * scrollport overflows .code-surface and clips the last line/caret.
+   * Outer .code-surface owns the ribbon-track min-height.
    */
-  height: 100%;
-  min-height: max(220px, var(--ribbon-track-min));
+  height: calc(100% - 2rem);
+  min-height: 0;
   max-height: none;
   overflow: auto;
   overscroll-behavior: contain;
@@ -1807,10 +1808,11 @@ html.is-desktop .workspace {
   max-width: 80ch;
   /*
    * Match .code-area metrics exactly so stage ↔ code switches keep the ribbon
-   * pin height stable as the OS window flexes.
+   * pin height stable as the OS window flexes. Subtract vertical padding so
+   * content-box height fits inside .code-surface (min-height lives on the frame).
    */
-  height: 100%;
-  min-height: max(220px, var(--ribbon-track-min));
+  height: calc(100% - 2rem);
+  min-height: 0;
   max-height: none;
   margin: 0;
   padding: 1rem var(--cell-pad-x);
