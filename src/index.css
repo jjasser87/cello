@@ -5,12 +5,14 @@
   initial-value: 0px;
 }
 
-:root {
+:root,
+[data-theme='dark'] {
   /* Charcoal shell + cello wood accents (amber / chestnut / honey) */
   --bg: #0a0a0a;
   --bg-elevated: #121212;
   --bg-panel: #161616;
   --bg-code: #0e0e0e;
+  --bg-deep: #050505;
   --ink: #f2ebe3;
   --ink-soft: #c4b8a8;
   --muted: #8a8074;
@@ -26,6 +28,21 @@
   --ok: #c48a3a;
   --remove: rgba(209, 107, 90, 0.28);
   --add: rgba(196, 138, 58, 0.28);
+  --shell-glow-a: rgba(139, 90, 43, 0.14);
+  --shell-glow-b: rgba(196, 138, 58, 0.08);
+  --fade-mid: color-mix(in srgb, var(--bg-code) 72%, transparent);
+  --fade-mid-panel: color-mix(in srgb, var(--bg-panel) 72%, transparent);
+  --overlay-scrim: rgba(0, 0, 0, 0.72);
+  --shadow-strong: rgba(0, 0, 0, 0.55);
+  /* Syntax — warm cello wood on charcoal */
+  --tok-comment: #6a635b;
+  --tok-string: #e0b07a;
+  --tok-number: #d4c08a;
+  --tok-keyword: #f0b84f;
+  --tok-builtin: #d4923f;
+  --tok-function: #f7f0e6;
+  --tok-operator: #a89888;
+  --tok-punctuation: #7a7168;
   --radius: 10px;
   --ribbon-width: 52px;
   --ribbon-item-size: 36px;
@@ -58,6 +75,47 @@
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
   background: var(--bg);
+}
+
+/*
+ * Bright / light counterpart — warm parchment shell, darker ink, same wood
+ * accents. Avoid flat purple-on-white; keep brand warmth readable on light.
+ */
+[data-theme='bright'] {
+  --bg: #f3efe6;
+  --bg-elevated: #faf7f0;
+  --bg-panel: #ebe4d8;
+  --bg-code: #fffdf8;
+  --bg-deep: #e0d7c8;
+  --ink: #1c1812;
+  --ink-soft: #4a4136;
+  --muted: #7a7062;
+  --line: rgba(28, 24, 18, 0.12);
+  --line-strong: rgba(28, 24, 18, 0.2);
+  --wood: #b47830;
+  --wood-bright: #c9923c;
+  --wood-deep: #7a4a22;
+  --wood-soft: rgba(180, 120, 48, 0.14);
+  --wood-glow: rgba(201, 146, 60, 0.2);
+  --danger: #c45a4a;
+  --danger-soft: rgba(196, 90, 74, 0.14);
+  --ok: #b47830;
+  --remove: rgba(196, 90, 74, 0.22);
+  --add: rgba(180, 120, 48, 0.22);
+  --shell-glow-a: rgba(180, 120, 48, 0.12);
+  --shell-glow-b: rgba(122, 74, 34, 0.06);
+  --fade-mid: color-mix(in srgb, var(--bg-code) 78%, transparent);
+  --fade-mid-panel: color-mix(in srgb, var(--bg-panel) 78%, transparent);
+  --overlay-scrim: rgba(28, 24, 18, 0.42);
+  --shadow-strong: rgba(28, 24, 18, 0.22);
+  --tok-comment: #7a7062;
+  --tok-string: #8f5a24;
+  --tok-number: #7a5c28;
+  --tok-keyword: #9a6218;
+  --tok-builtin: #a86a20;
+  --tok-function: #2a2218;
+  --tok-operator: #6a5e50;
+  --tok-punctuation: #8a7e70;
 }
 
 * {
@@ -136,8 +194,8 @@ code,
 .app-shell {
   min-height: 100vh;
   background:
-    radial-gradient(900px 420px at 0% 0%, rgba(139, 90, 43, 0.14), transparent 55%),
-    radial-gradient(700px 380px at 100% 100%, rgba(196, 138, 58, 0.08), transparent 50%),
+    radial-gradient(900px 420px at 0% 0%, var(--shell-glow-a), transparent 55%),
+    radial-gradient(700px 380px at 100% 100%, var(--shell-glow-b), transparent 50%),
     var(--bg);
 }
 
@@ -512,15 +570,6 @@ html.is-desktop .workspace {
   background: var(--bg-code);
   box-shadow: inset 0 0 0 1px rgba(196, 138, 58, 0.04);
   overflow: hidden;
-  /* Syntax colors — warm cello wood on charcoal (enough contrast to read) */
-  --tok-comment: #6a635b;
-  --tok-string: #e0b07a;
-  --tok-number: #d4c08a;
-  --tok-keyword: #f0b84f;
-  --tok-builtin: #d4923f;
-  --tok-function: #f7f0e6;
-  --tok-operator: #a89888;
-  --tok-punctuation: #7a7168;
 }
 
 .code-surface:focus-within {
@@ -616,7 +665,7 @@ html.is-desktop .workspace {
   background: linear-gradient(
     to top,
     var(--bg-code) 8%,
-    rgba(14, 14, 14, 0.72) 42%,
+    var(--fade-mid) 42%,
     transparent 100%
   );
 }
@@ -629,7 +678,7 @@ html.is-desktop .workspace {
   background: linear-gradient(
     to left,
     var(--bg-code) 8%,
-    rgba(14, 14, 14, 0.72) 42%,
+    var(--fade-mid) 42%,
     transparent 100%
   );
 }
@@ -1138,7 +1187,7 @@ html.is-desktop .workspace {
   gap: var(--ribbon-gap);
   /* Tight inset so CE Cells sits at the cell-frame top corner. */
   padding: var(--ribbon-pad-y) 0.28rem;
-  background: #050505;
+  background: var(--bg-deep);
   border: none;
   z-index: 1;
   /* No inner scrollbar — cell min-height fits the full ribbon track. */
@@ -1368,7 +1417,7 @@ html.is-desktop .workspace {
   background: linear-gradient(
     to top,
     var(--bg-panel) 8%,
-    rgba(22, 22, 22, 0.72) 42%,
+    var(--fade-mid-panel) 42%,
     transparent 100%
   );
   z-index: 2;
@@ -1387,7 +1436,7 @@ html.is-desktop .workspace {
   padding: 0.85rem 0.9rem;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink-soft);
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -1452,7 +1501,7 @@ html.is-desktop .workspace {
   box-sizing: border-box;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -1469,7 +1518,7 @@ html.is-desktop .workspace {
 .explain-preview {
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #050505;
+  background: var(--bg-deep);
   padding: 0.7rem 0.85rem;
   min-height: 10rem;
   font-size: 0.82rem;
@@ -1623,7 +1672,7 @@ html.is-desktop .workspace {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 8px;
-  background: #050505;
+  background: var(--bg-deep);
   padding: 0.4rem 0.55rem;
   font-size: 0.8rem;
 }
@@ -1848,7 +1897,7 @@ html.is-desktop .workspace {
   margin: 0;
   padding: 0.65rem 0.75rem;
   border-radius: 8px;
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink-soft);
   font-family: var(--font-mono);
   font-size: 0.75rem;
@@ -2051,7 +2100,7 @@ html.is-desktop .workspace {
   min-width: 0;
   border: 1px solid var(--line);
   border-radius: 4px;
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.8rem;
@@ -2456,7 +2505,7 @@ html.is-desktop .workspace {
   box-sizing: border-box;
   border-radius: 8px;
   border: 1px solid var(--line);
-  background: #050505;
+  background: var(--bg-deep);
   color: var(--ink);
   font-family: var(--font-mono);
   font-size: 0.72rem;
@@ -2584,7 +2633,7 @@ html.is-desktop .workspace {
   align-items: center;
   justify-content: center;
   padding: 1.25rem;
-  background: rgba(0, 0, 0, 0.72);
+  background: var(--overlay-scrim);
 }
 
 .panel-expand-panel {
@@ -2597,7 +2646,7 @@ html.is-desktop .workspace {
   border-radius: 10px;
   border: 1px solid var(--line-strong);
   background: var(--bg-panel);
-  box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+  box-shadow: 0 18px 48px var(--shadow-strong);
 }
 
 .panel-expand-toolbar {
@@ -2801,7 +2850,7 @@ html.is-desktop .workspace {
   align-items: flex-start;
   justify-content: center;
   padding: 12vh 1rem 1rem;
-  background: rgba(0, 0, 0, 0.55);
+  background: var(--overlay-scrim);
 }
 
 .palette {
@@ -2815,8 +2864,8 @@ html.is-desktop .workspace {
     linear-gradient(180deg, rgba(196, 138, 58, 0.08), transparent 28%),
     var(--bg-elevated);
   box-shadow:
-    0 0 0 1px rgba(10, 10, 10, 0.6),
-    0 18px 48px rgba(0, 0, 0, 0.55);
+    0 0 0 1px color-mix(in srgb, var(--bg) 60%, transparent),
+    0 18px 48px var(--shadow-strong);
   overflow: hidden;
 }
 

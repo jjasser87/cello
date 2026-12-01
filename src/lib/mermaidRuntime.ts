@@ -1,4 +1,5 @@
 import type { Mermaid } from 'mermaid'
+import type { AppTheme } from '../types'
 
 /** Cello-wood palette mapped onto Mermaid `theme: 'base'` variables. */
 export const CELLO_MERMAID_THEME_VARIABLES = {
@@ -25,8 +26,44 @@ export const CELLO_MERMAID_THEME_VARIABLES = {
   fontFamily: 'IBM Plex Sans, sans-serif',
 } as const
 
+/** Bright / light Mermaid counterpart — same wood accents, light fills. */
+export const CELLO_MERMAID_BRIGHT_THEME_VARIABLES = {
+  darkMode: false,
+  background: '#fffdf8',
+  primaryColor: '#faf7f0',
+  primaryTextColor: '#1c1812',
+  primaryBorderColor: '#b47830',
+  secondaryColor: '#ebe4d8',
+  secondaryTextColor: '#4a4136',
+  secondaryBorderColor: '#7a4a22',
+  tertiaryColor: '#f3efe6',
+  tertiaryTextColor: '#7a7062',
+  tertiaryBorderColor: '#c9bda8',
+  lineColor: '#b47830',
+  textColor: '#1c1812',
+  mainBkg: '#faf7f0',
+  nodeBorder: '#b47830',
+  clusterBkg: '#f3efe6',
+  clusterBorder: '#7a4a22',
+  titleColor: '#9a6218',
+  edgeLabelBackground: '#faf7f0',
+  nodeTextColor: '#1c1812',
+  fontFamily: 'IBM Plex Sans, sans-serif',
+} as const
+
+export function mermaidThemeVariablesFor(theme: AppTheme = 'dark') {
+  return theme === 'bright'
+    ? { ...CELLO_MERMAID_BRIGHT_THEME_VARIABLES }
+    : { ...CELLO_MERMAID_THEME_VARIABLES }
+}
+
 let mermaidPromise: Promise<Mermaid> | null = null
-let initialized = false
+let initializedTheme: AppTheme | null = null
+
+function readDocumentTheme(): AppTheme {
+  if (typeof document === 'undefined') return 'dark'
+  return document.documentElement.dataset.theme === 'bright' ? 'bright' : 'dark'
+}
 
 /** Lazy-load Mermaid so the main bundle stays light until Flow opens. */
 export function loadMermaid(): Promise<Mermaid> {
@@ -36,23 +73,25 @@ export function loadMermaid(): Promise<Mermaid> {
   return mermaidPromise
 }
 
-export async function ensureMermaidInitialized(): Promise<Mermaid> {
+export async function ensureMermaidInitialized(
+  theme: AppTheme = readDocumentTheme(),
+): Promise<Mermaid> {
   const mermaid = await loadMermaid()
-  if (!initialized) {
+  if (initializedTheme !== theme) {
     mermaid.initialize({
       startOnLoad: false,
       // AI / user charts are untrusted in Electron. Strict blocks scripts & click
       // directives; <br/> in quoted labels still line-breaks via Mermaid's own parser.
       securityLevel: 'strict',
       theme: 'base',
-      themeVariables: { ...CELLO_MERMAID_THEME_VARIABLES },
+      themeVariables: mermaidThemeVariablesFor(theme),
       flowchart: {
         useMaxWidth: true,
         htmlLabels: true,
         curve: 'basis',
       },
     })
-    initialized = true
+    initializedTheme = theme
   }
   return mermaid
 }
@@ -156,5 +195,5 @@ export function cellIdFromFlowEventTarget(
 /** Test / reset helper — not used in production UI. */
 export function resetMermaidRuntimeForTests(): void {
   mermaidPromise = null
-  initialized = false
+  initializedTheme = null
 }

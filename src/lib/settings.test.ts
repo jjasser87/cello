@@ -37,12 +37,13 @@ describe('app settings', () => {
     delete globalThis.localStorage
   })
 
-  it('defaults helperDock to right, rLintEnabled off, rscriptPath null', async () => {
+  it('defaults helperDock to right, rLintEnabled off, theme dark, rscriptPath null', async () => {
     const { loadSettings } = await import('./settings.ts')
     assert.deepEqual(loadSettings(), {
       rscriptPath: null,
       helperDock: 'right',
       rLintEnabled: false,
+      theme: 'dark',
     })
   })
 
@@ -72,6 +73,7 @@ describe('app settings', () => {
       rscriptPath: '/opt/R/bin/Rscript',
       helperDock: 'left',
       rLintEnabled: false,
+      theme: 'dark',
     })
   })
 
@@ -92,5 +94,33 @@ describe('app settings', () => {
       JSON.stringify({ rscriptPath: null, helperDock: 'right' }),
     )
     assert.equal(loadSettings().rLintEnabled, false)
+  })
+
+  it('persists and restores theme (default dark)', async () => {
+    const { loadSettings, saveSettings, isAppTheme } = await import('./settings.ts')
+    assert.equal(loadSettings().theme, 'dark')
+    assert.equal(isAppTheme('bright'), true)
+    assert.equal(isAppTheme('neon'), false)
+    const saved = saveSettings({ theme: 'bright' })
+    assert.equal(saved.theme, 'bright')
+    assert.equal(loadSettings().theme, 'bright')
+    saveSettings({ theme: 'dark' })
+    assert.equal(loadSettings().theme, 'dark')
+  })
+
+  it('defaults missing theme to dark when loading legacy settings', async () => {
+    const { loadSettings } = await import('./settings.ts')
+    localStorage.setItem(
+      'cello.settings.v0',
+      JSON.stringify({ rscriptPath: null, helperDock: 'right', rLintEnabled: true }),
+    )
+    assert.equal(loadSettings().theme, 'dark')
+    assert.equal(loadSettings().rLintEnabled, true)
+  })
+
+  it('rejects unknown theme values', async () => {
+    const { loadSettings } = await import('./settings.ts')
+    localStorage.setItem('cello.settings.v0', JSON.stringify({ theme: 'solarized' }))
+    assert.equal(loadSettings().theme, 'dark')
   })
 })

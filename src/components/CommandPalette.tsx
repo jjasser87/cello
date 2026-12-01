@@ -1,11 +1,16 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { HelperDock, PanelId } from '../types'
+import type { AppTheme, HelperDock, PanelId } from '../types'
 
 const HELPER_DOCK_OPTIONS: { id: HelperDock; label: string }[] = [
   { id: 'right', label: 'Right' },
   { id: 'left', label: 'Left' },
   { id: 'top', label: 'Top' },
   { id: 'bottom', label: 'Bottom' },
+]
+
+const THEME_OPTIONS: { id: AppTheme; label: string }[] = [
+  { id: 'dark', label: 'Dark (cello-wood)' },
+  { id: 'bright', label: 'Bright' },
 ]
 
 export type CommandId =
@@ -120,7 +125,7 @@ function buildCommands(language: 'r' | 'javascript'): CommandItem[] {
     {
       id: 'settings',
       label: 'Settings…',
-      hint: 'R path · helper dock · lint',
+      hint: 'Theme · R path · helper dock · lint',
       group: 'Settings',
     },
   ]
@@ -134,11 +139,13 @@ interface CommandPaletteProps {
   kernelMessage: string | null
   helperDock: HelperDock
   rLintEnabled: boolean
+  theme: AppTheme
   onClose: () => void
   onRun: (id: CommandId) => void
   onSetRscriptPath: (path: string | null) => void | Promise<void>
   onSetHelperDock: (dock: HelperDock) => void
   onSetRLintEnabled: (enabled: boolean) => void
+  onSetTheme: (theme: AppTheme) => void
 }
 
 export function CommandPalette({
@@ -149,11 +156,13 @@ export function CommandPalette({
   kernelMessage,
   helperDock,
   rLintEnabled,
+  theme,
   onClose,
   onRun,
   onSetRscriptPath,
   onSetHelperDock,
   onSetRLintEnabled,
+  onSetTheme,
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
@@ -307,12 +316,14 @@ export function CommandPalette({
             kernelMessage={kernelMessage}
             helperDock={helperDock}
             rLintEnabled={rLintEnabled}
+            theme={theme}
             onBack={() => setView('commands')}
             onClose={onClose}
             onToggleLanguage={() => onRun('toggle-language')}
             onSetRscriptPath={onSetRscriptPath}
             onSetHelperDock={onSetHelperDock}
             onSetRLintEnabled={onSetRLintEnabled}
+            onSetTheme={onSetTheme}
           />
         )}
       </div>
@@ -328,12 +339,14 @@ function SettingsPanel({
   kernelMessage,
   helperDock,
   rLintEnabled,
+  theme,
   onBack,
   onClose,
   onToggleLanguage,
   onSetRscriptPath,
   onSetHelperDock,
   onSetRLintEnabled,
+  onSetTheme,
 }: {
   language: 'r' | 'javascript'
   rscriptPath: string | null
@@ -342,12 +355,14 @@ function SettingsPanel({
   kernelMessage: string | null
   helperDock: HelperDock
   rLintEnabled: boolean
+  theme: AppTheme
   onBack: () => void
   onClose: () => void
   onToggleLanguage: () => void
   onSetRscriptPath: (path: string | null) => void | Promise<void>
   onSetHelperDock: (dock: HelperDock) => void
   onSetRLintEnabled: (enabled: boolean) => void
+  onSetTheme: (theme: AppTheme) => void
 }) {
   const [draft, setDraft] = useState(rscriptPath ?? '')
   const [busy, setBusy] = useState(false)
@@ -381,6 +396,28 @@ function SettingsPanel({
       </div>
       <p className="palette-brand-line muted small">Cello · One cell. Full focus.</p>
       <div className="palette-settings-body">
+        <label className="palette-pref">
+          <span className="palette-pref-label" id="settings-theme-label">
+            Theme
+          </span>
+          <select
+            className="palette-pref-select"
+            value={theme}
+            aria-labelledby="settings-theme-label"
+            onChange={(event) => onSetTheme(event.target.value as AppTheme)}
+          >
+            {THEME_OPTIONS.map((option) => (
+              <option key={option.id} value={option.id}>
+                {option.label}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="palette-settings-note muted small">
+          Dark keeps the charcoal cello-wood shell. Bright is a warm light counterpart for
+          the editor, panels, and Settings.
+        </p>
+
         <label className="palette-pref">
           <span className="palette-pref-label">Kernel language</span>
           <button type="button" className="palette-pref-action" onClick={onToggleLanguage}>

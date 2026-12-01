@@ -6,7 +6,8 @@
  * {
  *   "rscriptPath": "/usr/local/bin/Rscript" | null,
  *   "helperDock": "left" | "right" | "top" | "bottom",
- *   "rLintEnabled": false
+ *   "rLintEnabled": false,
+ *   "theme": "dark" | "bright"
  * }
  * ```
  *
@@ -18,6 +19,8 @@
  *
  * `rLintEnabled` toggles client-side R structural lint in the cell editor
  * (default: off — opt-in; when on, prefer idle/soft diagnostics).
+ *
+ * `theme` selects the UI palette: dark cello-wood (default) or bright/light.
  */
 import type { HelperDock } from '../types'
 
@@ -25,23 +28,34 @@ export type { HelperDock }
 
 const KEY = 'cello.settings.v0'
 
+/** Dark = existing cello-wood charcoal; bright = warm light counterpart. */
+export type AppTheme = 'dark' | 'bright'
+
 export type AppSettings = {
   rscriptPath: string | null
   helperDock: HelperDock
   /** Client-side R structural lint (parens / indent). Default off. */
   rLintEnabled: boolean
+  /** UI theme. Default dark (cello-wood). */
+  theme: AppTheme
 }
 
 const DEFAULTS: AppSettings = {
   rscriptPath: null,
   helperDock: 'right',
   rLintEnabled: false,
+  theme: 'dark',
 }
 
 const DOCKS: readonly HelperDock[] = ['right', 'left', 'top', 'bottom']
+const THEMES: readonly AppTheme[] = ['dark', 'bright']
 
 export function isHelperDock(value: unknown): value is HelperDock {
   return typeof value === 'string' && (DOCKS as readonly string[]).includes(value)
+}
+
+export function isAppTheme(value: unknown): value is AppTheme {
+  return typeof value === 'string' && (THEMES as readonly string[]).includes(value)
 }
 
 function normalizeRscriptPath(value: unknown): string | null {
@@ -56,6 +70,10 @@ function normalizeRLintEnabled(value: unknown): boolean {
   return typeof value === 'boolean' ? value : DEFAULTS.rLintEnabled
 }
 
+function normalizeTheme(value: unknown): AppTheme {
+  return isAppTheme(value) ? value : DEFAULTS.theme
+}
+
 export function loadSettings(): AppSettings {
   try {
     const raw = localStorage.getItem(KEY)
@@ -65,6 +83,7 @@ export function loadSettings(): AppSettings {
       rscriptPath: normalizeRscriptPath(parsed.rscriptPath),
       helperDock: normalizeHelperDock(parsed.helperDock),
       rLintEnabled: normalizeRLintEnabled(parsed.rLintEnabled),
+      theme: normalizeTheme(parsed.theme),
     }
   } catch {
     return { ...DEFAULTS }
@@ -86,6 +105,7 @@ export function saveSettings(partial: Partial<AppSettings>): AppSettings {
       partial.rLintEnabled === undefined
         ? current.rLintEnabled
         : normalizeRLintEnabled(partial.rLintEnabled),
+    theme: partial.theme === undefined ? current.theme : normalizeTheme(partial.theme),
   }
   try {
     localStorage.setItem(KEY, JSON.stringify(next))
@@ -93,4 +113,12 @@ export function saveSettings(partial: Partial<AppSettings>): AppSettings {
     /* quota / private mode — still return the in-memory prefs */
   }
   return next
+}
+
+/** Apply theme to `<html>` so CSS `[data-theme]` and `color-scheme` update. */
+export function applyTheme(theme: AppTheme): void {
+  if (typeof document === 'undefined') return
+  const root = document.documentElement
+  root.dataset.theme = theme
+  root.style.colorScheme = theme === 'bright' ? 'light' : 'dark'
 }
