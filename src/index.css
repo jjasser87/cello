@@ -23,6 +23,10 @@
   --wood-deep: #8b5a2b;
   --wood-soft: rgba(196, 138, 58, 0.16);
   --wood-glow: rgba(224, 168, 74, 0.22);
+  /* Foreground accents (text / strokes). Dark theme can match fills. */
+  --wood-text: #c48a3a;
+  --wood-text-bright: #e0a84a;
+  --lint-error-text: #e8a090;
   --danger: #d16b5a;
   --danger-soft: rgba(209, 107, 90, 0.16);
   --ok: #c48a3a;
@@ -92,11 +96,15 @@
   --muted: #7a7062;
   --line: rgba(28, 24, 18, 0.12);
   --line-strong: rgba(28, 24, 18, 0.2);
+  /* Fills / gradients stay mid-wood; text accents go deeper for ≥4.5:1. */
   --wood: #b47830;
   --wood-bright: #c9923c;
   --wood-deep: #7a4a22;
   --wood-soft: rgba(180, 120, 48, 0.14);
   --wood-glow: rgba(201, 146, 60, 0.2);
+  --wood-text: #6b4018;
+  --wood-text-bright: #5c3418;
+  --lint-error-text: #9a3528;
   --danger: #c45a4a;
   --danger-soft: rgba(196, 90, 74, 0.14);
   --ok: #b47830;
@@ -397,7 +405,7 @@ html.is-desktop .workspace {
 }
 
 .tool-icon:hover:not(:disabled) {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   border-color: rgba(196, 138, 58, 0.35);
   background: var(--wood-soft);
 }
@@ -414,7 +422,7 @@ html.is-desktop .workspace {
 }
 
 .tool-icon.is-active {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   border-color: rgba(196, 138, 58, 0.45);
   background: var(--wood-soft);
 }
@@ -430,7 +438,7 @@ html.is-desktop .workspace {
   border: 1px solid transparent;
   border-radius: 4px;
   background: transparent;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   font-family: var(--font-mono);
   font-size: 0.68rem;
   line-height: 1;
@@ -523,7 +531,7 @@ html.is-desktop .workspace {
 
 .cell-index {
   font-family: var(--font-mono);
-  color: var(--wood);
+  color: var(--wood-text);
   font-size: 0.72rem;
   line-height: 1;
 }
@@ -749,7 +757,7 @@ html.is-desktop .workspace {
 }
 
 .tok-lint-warning {
-  text-decoration: underline wavy var(--wood-bright);
+  text-decoration: underline wavy var(--wood-text-bright);
   text-decoration-thickness: 1.5px;
   text-underline-offset: 2px;
 }
@@ -850,7 +858,7 @@ html.is-desktop .workspace {
 .cell-lint-summary {
   display: block;
   margin-bottom: 0.25rem;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   font-weight: 500;
   letter-spacing: 0.01em;
 }
@@ -883,7 +891,7 @@ html.is-desktop .workspace {
 }
 
 .cell-lint-item.cell-lint-error .cell-lint-msg {
-  color: #e8a090;
+  color: var(--lint-error-text);
 }
 
 .cell-lint-item.cell-lint-warning .cell-lint-msg {
@@ -955,7 +963,7 @@ html.is-desktop .workspace {
 
 .r-completion-item.is-active .r-completion-kind,
 .r-completion-item:hover .r-completion-kind {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
 
 /* Compact cell nav ribbon — replaces the long footer hint. */
@@ -990,7 +998,7 @@ html.is-desktop .workspace {
 }
 
 .cell-nav-btn:hover:not(:disabled) {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   border-color: rgba(196, 138, 58, 0.35);
   background: var(--wood-soft);
 }
@@ -1233,7 +1241,7 @@ html.is-desktop .workspace {
 }
 
 .ribbon-item:hover:not(:disabled) {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-soft);
   border-color: transparent;
   transform: none;
@@ -1253,7 +1261,7 @@ html.is-desktop .workspace {
 }
 
 .ribbon-item.is-primary:not(.is-active) .ribbon-short {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
 
 .ribbon-short {
@@ -1356,7 +1364,7 @@ html.is-desktop .workspace {
   margin: 0 0 0.2rem;
   font-family: var(--font-display);
   font-size: 1.2rem;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   letter-spacing: -0.02em;
 }
 
@@ -1530,7 +1538,7 @@ html.is-desktop .workspace {
   margin: 0.85rem 0 0.35rem;
   font-family: var(--font-display);
   font-size: 0.95rem;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   letter-spacing: -0.02em;
 }
 
@@ -1574,11 +1582,11 @@ html.is-desktop .workspace {
   padding: 0.05em 0.3em;
   border-radius: 4px;
   background: rgba(196, 138, 58, 0.12);
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
 
 .explain-preview .explain-a {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   text-decoration: underline;
   text-underline-offset: 2px;
 }
@@ -1649,7 +1657,7 @@ html.is-desktop .workspace {
 }
 
 .explain-comment-author {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   font-family: var(--font-mono);
   text-transform: lowercase;
 }
@@ -1744,7 +1752,7 @@ html.is-desktop .workspace {
 
 .status-ok,
 .status-pill.status-ok {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-soft);
 }
 
@@ -1764,7 +1772,7 @@ html.is-desktop .workspace {
 
 .status-running,
 .status-pill.status-running {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-glow);
 }
 
@@ -1788,7 +1796,7 @@ html.is-desktop .workspace {
   border-radius: 4px;
   border: 1px solid color-mix(in srgb, var(--wood) 55%, transparent);
   background: transparent;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   cursor: pointer;
 }
 
@@ -2002,12 +2010,12 @@ html.is-desktop .workspace {
 }
 
 .chart-line {
-  stroke: var(--wood-bright);
+  stroke: var(--wood-text-bright);
   stroke-width: 2.5;
 }
 
 .chart-point {
-  fill: var(--wood);
+  fill: var(--wood-text);
 }
 
 .chart-baseline {
@@ -2091,7 +2099,7 @@ html.is-desktop .workspace {
 }
 
 .file-project-name:hover {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
 
 .file-project-name-input,
@@ -2176,7 +2184,7 @@ html.is-desktop .workspace {
 
 .file-label.is-active,
 .file-node.is-active > .file-row .file-label {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-soft);
 }
 
@@ -2283,7 +2291,7 @@ html.is-desktop .workspace {
   padding: 0;
   border: 0;
   background: none;
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   font: inherit;
   font-family: var(--font-mono);
   cursor: pointer;
@@ -2296,7 +2304,7 @@ html.is-desktop .workspace {
 .env-binding-btn:hover,
 .env-binding-btn:focus-visible,
 .env-table tr.is-selected .env-binding-btn {
-  text-decoration-color: var(--wood);
+  text-decoration-color: var(--wood-text);
   outline: none;
 }
 
@@ -2612,7 +2620,7 @@ html.is-desktop .workspace {
 .flow-mermaid-host g.node.is-flow-current .label-container,
 .flow-mermaid-host g.node.is-flow-current rect,
 .flow-mermaid-host g.node.is-flow-current polygon {
-  stroke: var(--wood-bright) !important;
+  stroke: var(--wood-text-bright) !important;
   stroke-width: 2.25px !important;
   filter: drop-shadow(0 0 4px var(--wood-glow));
 }
@@ -2621,7 +2629,7 @@ html.is-desktop .workspace {
 .flow-mermaid-host .flow-mermaid-node:hover .label-container,
 .flow-mermaid-host .flow-mermaid-node:focus-visible rect,
 .flow-mermaid-host .flow-mermaid-node:hover rect {
-  stroke: var(--wood) !important;
+  stroke: var(--wood-text) !important;
 }
 
 /* Shared larger-window overlay for Plot / Flow / Data (web + Electron). */
@@ -2919,7 +2927,7 @@ html.is-desktop .workspace {
   font-size: 0.68rem;
   letter-spacing: 0.04em;
   text-transform: uppercase;
-  color: var(--wood);
+  color: var(--wood-text);
   font-family: var(--font-ui);
 }
 
@@ -3016,7 +3024,7 @@ html.is-desktop .workspace {
 }
 
 .palette-back:hover {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   border-color: rgba(196, 138, 58, 0.35);
   background: var(--wood-soft);
 }
@@ -3042,7 +3050,7 @@ html.is-desktop .workspace {
 
 .palette-pref-action {
   border-color: rgba(196, 138, 58, 0.35);
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
   background: var(--wood-soft);
   font-family: var(--font-mono);
   font-size: 0.78rem;
@@ -3103,5 +3111,5 @@ html.is-desktop .workspace {
 }
 
 .palette-settings-status.is-warn {
-  color: var(--wood-bright);
+  color: var(--wood-text-bright);
 }
