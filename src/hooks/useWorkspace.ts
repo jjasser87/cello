@@ -61,6 +61,15 @@ import {
   starterScript,
 } from '../lib/script'
 import {
+  codeCellsInOrder,
+  insertCellAfter,
+  isGroupCell,
+  moveCellAmongSiblings,
+  normalizeCellHierarchy,
+  removeCellTree,
+  toggleGroupCollapsed as toggleCollapsedInList,
+} from '../lib/cellGroups'
+import {
   latestPanelItemForCell,
   mergeHistoryAfterRun,
   mergePanelAfterRun,
@@ -87,7 +96,7 @@ function buildFromProject(
   project: CelloProjectV1,
   extras?: Partial<Pick<WorkspaceState, 'kernelStatus' | 'consoleLines' | 'sidePanelOpen'>>,
 ): WorkspaceState {
-  const cells = project.cells.map((cell) => hydratePersistedCell(cell))
+  const cells = normalizeCellHierarchy(project.cells.map((cell) => hydratePersistedCell(cell)))
   return {
     cells,
     activeCellId: cells.some((c) => c.id === project.activeCellId)
@@ -427,12 +436,18 @@ export function useWorkspace() {
   }, [])
 
   const updateActiveCode = useCallback((code: string) => {
-    setState((prev) => ({
-      ...prev,
-      cells: prev.cells.map((cell) =>
-        cell.id === prev.activeCellId ? { ...cell, code, status: 'idle', error: undefined } : cell,
-      ),
-    }))
+    setState((prev) => {
+      const active = prev.cells.find((cell) => cell.id === prev.activeCellId)
+      if (active && isGroupCell(active)) return prev
+      return {
+        ...prev,
+        cells: prev.cells.map((cell) =>
+          cell.id === prev.activeCellId
+            ? { ...cell, code, status: 'idle', error: undefined }
+            : cell,
+        ),
+      }
+    })
   }, [])
 
   const renameCell = useCallback((cellId: string, name: string) => {
@@ -463,22 +478,23 @@ export function useWorkspace() {
 
   const addCell = useCallback((afterId?: string) => {
     setState((prev) => {
+      const after = afterId ?? prev.activeCellId
+      const codeCount = codeCellsInOrder(prev.cells).length
       const cell: Cell = {
         id: createId('cell'),
-        name: `Cell ${prev.cells.length + 1}`,
+        name: `Cell ${codeCount + 1}`,
         code: '',
+        kind: 'code',
+        parentId: null,
+        collapsed: false,
         status: 'idle',
         explanation: emptyExplanationTemplate(),
         comments: [],
       }
-      const index = afterId
-        ? prev.cells.findIndex((item) => item.id === afterId)
-        : prev.cells.length - 1
-      const next = [...prev.cells]
-      next.splice(index + 1, 0, cell)
+      const cells = insertCellAfter(prev.cells, cell, after)
       return {
         ...prev,
-        cells: next,
+        cells,
         activeCellId: cell.id,
         activePanel: 'cells',
         sidePanelOpen: true,
@@ -486,9 +502,68 @@ export function useWorkspace() {
     })
   }, [])
 
+  const addGroup = useCallback((afterId?: string) => {
+    setState((prev) => {
+      const after = afterId ?? prev.activeCellId
+      const groupId = createId('group')
+      const childId = createId('cell')
+      const group: Cell = {
+        id: groupId,
+        name: 'New stage',
+        code: '',
+        kind: 'group',
+        parentId: null,
+        collapsed: false,
+        status: 'idle',
+        explanation: emptyExplanationTemplate(),
+        comments: [],
+      }
+      const child: Cell = {
+        id: childId,
+        name: 'Subcell 1',
+        code: '',
+        kind: 'code',
+        parentId: groupId,
+        collapsed: false,
+        status: 'idle',
+        explanation: emptyExplanationTemplate(),
+        comments: [],
+      }
+      // Insert group after the current block, then attach the first subcell.
+      const withGroup = insertCellAfter(prev.cells, group, after)
+      const cells = insertCellAfter(withGroup, child, groupId)
+      return {
+        ...prev,
+        cells,
+        activeCellId: groupId,
+        activePanel: 'cells',
+        sidePanelOpen: true,
+      }
+    })
+  }, [])
+
+  const toggleGroupCollapsed = useCallback((groupId: string) => {
+    setState((prev) => {
+      const cells = toggleCollapsedInList(prev.cells, groupId)
+      const group = cells.find((cell) => cell.id === groupId)
+      const active = cells.find((cell) => cell.id === prev.activeCellId)
+      // If the active subcell is now hidden, select the stage itself.
+      const activeCellId =
+        group?.collapsed && active?.parentId === groupId ? groupId : prev.activeCellId
+      return { ...prev, cells, activeCellId }
+    })
+  }, [])
+
   const deleteCell = useCallback((cellId: string) => {
     setState((prev) => {
-      const remaining = prev.cells.filter((cell) => cell.id !== cellId)
+      const target = prev.cells.find((cell) => cell.id === cellId)
+      const removedIds = new Set<string>([cellId])
+      if (target && isGroupCell(target)) {
+        for (const cell of prev.cells) {
+          if (cell.parentId === cellId) removedIds.add(cell.id)
+        }
+      }
+      const remaining = removeCellTree(prev.cells, cellId)
       const cells =
         remaining.length === 0
           ? [
@@ -496,6 +571,9 @@ export function useWorkspace() {
                 id: createId('cell'),
                 name: 'Untitled',
                 code: '',
+                kind: 'code' as const,
+                parentId: null,
+                collapsed: false,
                 status: 'idle' as const,
                 explanation: emptyExplanationTemplate(),
                 comments: [],
@@ -503,18 +581,20 @@ export function useWorkspace() {
             ]
           : remaining
       const deletedIndex = prev.cells.findIndex((c) => c.id === cellId)
-      const activeCellId =
-        prev.activeCellId === cellId
-          ? remaining.length === 0
-            ? cells[0].id
-            : cells[Math.max(0, deletedIndex - 1)]?.id ?? cells[0].id
-          : prev.activeCellId
-      const history = prev.history.filter((entry) => entry.cellId !== cellId)
+      const activeStillThere = cells.some((cell) => cell.id === prev.activeCellId)
+      const activeCellId = activeStillThere
+        ? prev.activeCellId
+        : remaining.length === 0
+          ? cells[0].id
+          : cells[Math.max(0, Math.min(deletedIndex, cells.length) - 1)]?.id ?? cells[0].id
+      const history = prev.history.filter((entry) => !removedIds.has(entry.cellId))
       const historyIndex =
         history.length === 0 ? -1 : Math.min(prev.historyIndex, history.length - 1)
-      const plots = prev.plots.filter((plot) => plot.cellId !== cellId)
-      const tables = prev.tables.filter((table) => table.cellId !== cellId)
-      const consoleEntries = prev.consoleEntries.filter((entry) => entry.cellId !== cellId)
+      const plots = prev.plots.filter((plot) => !removedIds.has(plot.cellId))
+      const tables = prev.tables.filter((table) => !removedIds.has(table.cellId))
+      const consoleEntries = prev.consoleEntries.filter(
+        (entry) => !removedIds.has(entry.cellId),
+      )
       return {
         ...prev,
         cells,
@@ -539,12 +619,8 @@ export function useWorkspace() {
 
   const moveCell = useCallback((cellId: string, direction: -1 | 1) => {
     setState((prev) => {
-      const index = prev.cells.findIndex((cell) => cell.id === cellId)
-      const target = index + direction
-      if (index < 0 || target < 0 || target >= prev.cells.length) return prev
-      const cells = [...prev.cells]
-      const [item] = cells.splice(index, 1)
-      cells.splice(target, 0, item)
+      const cells = moveCellAmongSiblings(prev.cells, cellId, direction)
+      if (cells === prev.cells) return prev
       return { ...prev, cells }
     })
   }, [])
@@ -922,6 +998,54 @@ export function useWorkspace() {
     const cell = snapshot.cells.find((item) => item.id === id)
     if (!cell) return
 
+    // Running a group executes its subcells in order (same as a scoped Run all).
+    if (isGroupCell(cell)) {
+      const kids = codeCellsInOrder(snapshot.cells).filter((item) => item.parentId === id)
+      if (kids.length === 0) return
+      runLock.current = true
+      setState((prev) => ({
+        ...prev,
+        cells: prev.cells.map((item) =>
+          item.parentId === id || item.id === id
+            ? { ...item, status: 'running' as const, error: undefined }
+            : item,
+        ),
+      }))
+      try {
+        for (const kid of kids) {
+          const latest = stateRef.current
+          let result: RunArtifacts
+          try {
+            if (latest.language === 'r') {
+              result = await evalOnRKernel(kid.code, kid.id)
+            } else {
+              result = runCellCode(kid.code, sharedRef.current, { cellId: kid.id })
+            }
+          } catch (err) {
+            result = {
+              logs: [],
+              plot: null,
+              table: null,
+              env: stateRef.current.env,
+              error: err instanceof Error ? err.message : String(err),
+            }
+          }
+          setState((prev) =>
+            applyRunToState(prev, {
+              cellId: kid.id,
+              cellName: kid.name,
+              code: kid.code,
+              result,
+            }),
+          )
+          if (result.error) break
+        }
+      } finally {
+        runLock.current = false
+      }
+      return
+    }
+
     runLock.current = true
     setState((prev) => ({
       ...prev,
@@ -972,12 +1096,16 @@ export function useWorkspace() {
     if (runLock.current) return
     runLock.current = true
     const snapshot = stateRef.current
-    const cells = snapshot.cells
+    const cells = codeCellsInOrder(snapshot.cells)
     const priorHistory = snapshot.history
 
     setState((prev) => ({
       ...prev,
-      cells: prev.cells.map((cell) => ({ ...cell, status: 'running', error: undefined })),
+      cells: prev.cells.map((cell) =>
+        isGroupCell(cell)
+          ? cell
+          : { ...cell, status: 'running' as const, error: undefined },
+      ),
     }))
 
     try {
@@ -1675,6 +1803,8 @@ export function useWorkspace() {
     updateExplanation,
     addExplanationComment,
     addCell,
+    addGroup,
+    toggleGroupCollapsed,
     deleteCell,
     moveCell,
     setLanguage,

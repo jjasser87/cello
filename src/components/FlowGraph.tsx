@@ -53,8 +53,8 @@ export function FlowGraphView({
 
   const autoGraph = useMemo(() => buildFlowGraph(cells, language), [cells, language])
   const autoMermaid = useMemo(
-    () => toMermaid(autoGraph.nodes, autoGraph.edges, activeCellId),
-    [autoGraph.nodes, autoGraph.edges, activeCellId],
+    () => toMermaid(autoGraph.nodes, autoGraph.edges, activeCellId, cells),
+    [autoGraph.nodes, autoGraph.edges, activeCellId, cells],
   )
   const custom = isCustomFlow(flowMermaid)
   const source = resolveFlowMermaid(autoMermaid, flowMermaid)

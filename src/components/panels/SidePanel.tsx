@@ -9,6 +9,13 @@ import {
   toggleEnvPreview,
 } from '../../lib/envPreview'
 import { formatPanelTimestamp } from '../../lib/formatTimestamp'
+import {
+  cellIndexLabel,
+  groupStatus,
+  groupSummary,
+  isGroupCell,
+  visibleCells,
+} from '../../lib/cellGroups'
 import { useOverflowFade } from '../../hooks/useOverflowFade'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import type { DataTable, EnvBinding, EnvDetail, PanelId, PlotSpec } from '../../types'
@@ -132,43 +139,89 @@ function PanelHeader({ panel, onCollapse }: { panel: PanelId; onCollapse: () => 
 }
 
 function CellsPanel({ api }: SidePanelProps) {
-  const { state, selectCell, renameCell, moveCell, addCell, deleteCell } = api
+  const {
+    state,
+    selectCell,
+    renameCell,
+    moveCell,
+    addCell,
+    addGroup,
+    toggleGroupCollapsed,
+    deleteCell,
+  } = api
+  const shown = visibleCells(state.cells)
+
   return (
     <div className="stack-list">
-      {state.cells.map((cell, index) => (
-        <div
-          key={cell.id}
-          className={`stack-item ${cell.id === state.activeCellId ? 'is-active' : ''}`}
-        >
-          <button type="button" className="stack-main" onClick={() => selectCell(cell.id)}>
-            <span className="mono">#{index + 1}</span>
-            <input
-              value={cell.name}
-              onClick={(event) => event.stopPropagation()}
-              onFocus={() => selectCell(cell.id)}
-              onChange={(event) => renameCell(cell.id, event.target.value)}
-            />
-            <span className={`status-dot status-${cell.status}`} />
-          </button>
-          <div className="stack-ops">
-            <button type="button" onClick={() => moveCell(cell.id, -1)} disabled={index === 0}>
-              ↑
-            </button>
-            <button
-              type="button"
-              onClick={() => moveCell(cell.id, 1)}
-              disabled={index === state.cells.length - 1}
-            >
-              ↓
-            </button>
-            <button type="button" onClick={() => deleteCell(cell.id)} title="Delete cell">
-              ×
-            </button>
+      {shown.map((cell) => {
+        const label = cellIndexLabel(state.cells, cell.id)
+        const nested = Boolean(cell.parentId)
+        const group = isGroupCell(cell)
+        const status = group ? groupStatus(state.cells, cell.id) : cell.status
+        return (
+          <div
+            key={cell.id}
+            className={`stack-item ${cell.id === state.activeCellId ? 'is-active' : ''}${
+              nested ? ' is-nested' : ''
+            }${group ? ' is-group' : ''}`}
+          >
+            <div className="stack-main">
+              {group ? (
+                <button
+                  type="button"
+                  className="stack-collapse"
+                  title={cell.collapsed ? 'Expand stage' : 'Collapse stage'}
+                  aria-label={cell.collapsed ? 'Expand stage' : 'Collapse stage'}
+                  aria-expanded={!cell.collapsed}
+                  onClick={() => toggleGroupCollapsed(cell.id)}
+                >
+                  {cell.collapsed ? '▸' : '▾'}
+                </button>
+              ) : (
+                <span className="stack-nest-spacer" aria-hidden="true" />
+              )}
+              <button
+                type="button"
+                className="stack-select"
+                onClick={() => selectCell(cell.id)}
+              >
+                <span className="mono">#{label}</span>
+              </button>
+              <span className="stack-name-col">
+                <input
+                  value={cell.name}
+                  onFocus={() => selectCell(cell.id)}
+                  onChange={(event) => renameCell(cell.id, event.target.value)}
+                />
+                {group ? (
+                  <span className="stack-group-summary">{groupSummary(state.cells, cell.id)}</span>
+                ) : null}
+              </span>
+              <span className={`status-dot status-${status}`} />
+            </div>
+            <div className="stack-ops">
+              <button type="button" onClick={() => moveCell(cell.id, -1)} title="Move up">
+                ↑
+              </button>
+              <button type="button" onClick={() => moveCell(cell.id, 1)} title="Move down">
+                ↓
+              </button>
+              <button
+                type="button"
+                onClick={() => deleteCell(cell.id)}
+                title={group ? 'Delete stage' : 'Delete cell'}
+              >
+                ×
+              </button>
+            </div>
           </div>
-        </div>
-      ))}
+        )
+      })}
       <button type="button" className="ghost-block" onClick={() => addCell(state.activeCellId)}>
         + Add cell
+      </button>
+      <button type="button" className="ghost-block" onClick={() => addGroup(state.activeCellId)}>
+        + Add stage
       </button>
     </div>
   )

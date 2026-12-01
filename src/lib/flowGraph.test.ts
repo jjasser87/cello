@@ -11,6 +11,9 @@ import type { Cell } from '../types.ts'
 
 function cell(partial: Partial<Cell> & Pick<Cell, 'id' | 'name' | 'code'>): Cell {
   return {
+    kind: 'code',
+    parentId: null,
+    collapsed: false,
     status: 'idle',
     explanation: '',
     comments: [],
@@ -93,6 +96,20 @@ describe('buildFlowGraph', () => {
     assert.match(src, /flowchart TD/)
     assert.match(src, /n_a --> n_b/)
     assert.match(src, /class n_b current/)
+  })
+
+  it('wraps grouped subcells in Mermaid subgraphs', () => {
+    const cells = [
+      cell({ id: 'g1', name: 'Data Cleaning', code: '', kind: 'group' }),
+      cell({ id: 'a', name: 'Remove NAs', code: 'const x = 1;', parentId: 'g1' }),
+      cell({ id: 'b', name: 'Fill dates', code: 'const y = x;', parentId: 'g1' }),
+      cell({ id: 'c', name: 'Plot', code: 'const z = y;' }),
+    ]
+    const graph = buildFlowGraph(cells, 'javascript')
+    assert.equal(graph.nodes.length, 3)
+    assert.match(graph.mermaid, /subgraph g_g1\["Data Cleaning"\]/)
+    assert.match(graph.mermaid, /n_a --> n_b/)
+    assert.match(graph.mermaid, /n_b --> n_c/)
   })
 
   it('rebuilds when cells are reordered', () => {
