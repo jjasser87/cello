@@ -58,7 +58,7 @@ describe('desktop module contract', () => {
 
   it('measureDesktopFitSize is null without a DOM cluster (no viewport fallback)', async () => {
     const mod = await import('./desktop.ts')
-    // Without .workspace-cluster, hug size must not invent a viewport-based layout.
+    // Legacy measure helper: without .workspace-cluster, do not invent a size.
     assert.equal(mod.measureDesktopFitSize(), null)
   })
 

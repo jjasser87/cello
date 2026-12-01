@@ -11,8 +11,8 @@ contextBridge.exposeInMainWorld('celloDesktop', {
   /** Node process.platform — used for macOS traffic-light layout CSS. */
   platform: process.platform,
   /**
-   * Ask the main process to resize the window content area to (width, height)
-   * CSS pixels from the renderer layout measurement.
+   * Legacy hug-window bridge. Main ignores resize and keeps the OS window size;
+   * the UI fills the window while the editor stays 80ch.
    */
   setContentSize(width, height) {
     return ipcRenderer.invoke('cello:set-content-size', { width, height })

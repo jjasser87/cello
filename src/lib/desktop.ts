@@ -55,7 +55,7 @@ export function isDesktopShell(): boolean {
   return getDesktopApi() !== null
 }
 
-/** Mark <html> so CSS can drop 100vh fill and hug content in the desktop shell. */
+/** Mark <html> for desktop chrome CSS (drag strip, frameless title controls). */
 export function markDesktopDocument(): void {
   if (!isDesktopShell()) return
   if (typeof document === 'undefined') return
@@ -71,9 +71,9 @@ export function markDesktopDocument(): void {
 }
 
 /**
- * Measure the editor cluster (+ workspace padding + title drag strip) so the
- * OS window can hug the cell and grow/shrink with ribbon panels.
- * Editor source length must not change this size — overflow scrolls in-cell.
+ * Legacy hug-window measure (cluster + padding + drag strip).
+ * Kept for tests / callers; the desktop shell no longer drives OS size from
+ * this — the UI fills the user-resized window and the editor stays 80ch.
  */
 export function measureDesktopFitSize(): { width: number; height: number } | null {
   if (typeof document === 'undefined') return null

@@ -295,8 +295,9 @@ const MAC_TRAFFIC_LIGHT_POSITION = { x: 12, y: 12 } as const
  * Opt out with CELLO_NATIVE_FRAME=1 for the normal OS frame.
  *
  * `#27` used only `titleBarStyle: 'hidden'`, which still left Windows border
- * chrome for some users — `frame: false` (+ `thickFrame: false` on win32)
- * removes the OS frame. Overlay keeps caption buttons without a custom UI.
+ * chrome for some users — `frame: false` removes the OS title bar. Overlay
+ * keeps caption buttons without a custom UI. Windows keeps `thickFrame` so
+ * the user can resize; the UI fills the window (editor stays 80ch).
  *
  * macOS keeps native traffic lights via `hiddenInset` (not `frame: false`) and
  * pins them inside the renderer drag strip so they do not cover the cell title.
@@ -319,10 +320,10 @@ function windowChromeOptions(): BrowserWindowConstructorOptions {
     }
   }
 
-  // Windows / Linux: true frameless + Window Controls Overlay for min/max/close.
-  // `#27` only set titleBarStyle/overlay and still left a Windows border for
-  // some users — frame:false is required. thickFrame:false drops WS_THICKFRAME.
-  const options: BrowserWindowConstructorOptions = {
+  // Windows / Linux: frameless + Window Controls Overlay for min/max/close.
+  // thickFrame stays enabled on win32 so edge-resize works; the renderer
+  // fills that size instead of hugging the cell cluster.
+  return {
     frame: false,
     titleBarStyle: 'hidden',
     titleBarOverlay: {
@@ -331,10 +332,6 @@ function windowChromeOptions(): BrowserWindowConstructorOptions {
       height: TITLE_BAR_OVERLAY_HEIGHT,
     },
   }
-  if (process.platform === 'win32') {
-    options.thickFrame = false
-  }
-  return options
 }
 
 function windowFromEvent(event: IpcMainInvokeEvent): BrowserWindow | null {
@@ -344,6 +341,8 @@ function windowFromEvent(event: IpcMainInvokeEvent): BrowserWindow | null {
 }
 
 function registerWindowIpc() {
+  // Legacy hug-window IPC: kept for preload compat. UI now fills the OS window
+  // (editor stays 80ch), so content-size requests never resize the frame.
   ipcMain.handle('cello:set-content-size', (event, payload: unknown) => {
     const win = windowFromEvent(event)
     if (!win) return { ok: false as const }
@@ -352,26 +351,15 @@ function registerWindowIpc() {
     const width = Math.round(Number(body.width))
     const height = Math.round(Number(body.height))
     if (!Number.isFinite(width) || !Number.isFinite(height)) return { ok: false as const }
-    // Guard absurd sizes from a bad measure.
     if (width < 200 || height < 200 || width > 8000 || height > 8000) {
       return { ok: false as const }
     }
 
-    // Maximized / fullscreen: leave the OS size alone so empty space grows
-    // around the pinned cell+helper cluster instead of fighting the frame.
-    if (win.isMaximized() || win.isFullScreen()) {
-      return { ok: true as const, width, height, skipped: 'maximized' as const }
-    }
-
-    const [curW, curH] = win.getContentSize()
-    if (Math.abs(curW - width) > 1 || Math.abs(curH - height) > 1) {
-      win.setContentSize(width, height)
-    }
     if (!windowShown) {
       windowShown = true
       win.show()
     }
-    return { ok: true as const, width, height }
+    return { ok: true as const, width, height, skipped: 'os-sized' as const }
   })
 
   ipcMain.handle('cello:window-minimize', (event) => {
@@ -526,11 +514,11 @@ async function createWindow(url: string) {
   windowShown = false
   const icon = await resolveAppIcon()
   mainWindow = new BrowserWindow({
-    // Temporary until the renderer measures the cell cluster and calls setContentSize.
-    width: 880,
-    height: 640,
-    minWidth: 320,
-    minHeight: 240,
+    // Default OS window size; UI fills it. Editor writing surface stays 80ch.
+    width: 1100,
+    height: 720,
+    minWidth: 480,
+    minHeight: 360,
     show: false,
     backgroundColor: WINDOW_CHROME_BG,
     title: 'Cello',
@@ -555,7 +543,13 @@ async function createWindow(url: string) {
     windowShown = false
   })
 
-  // If the renderer never reports a size (older UI / failed preload), still show.
+  mainWindow.once('ready-to-show', () => {
+    if (!windowShown && mainWindow && !mainWindow.isDestroyed()) {
+      windowShown = true
+      mainWindow.show()
+    }
+  })
+  // Fallback if ready-to-show never fires (older Electron / failed load).
   const showFallback = setTimeout(() => {
     if (!windowShown && mainWindow && !mainWindow.isDestroyed()) {
       windowShown = true
