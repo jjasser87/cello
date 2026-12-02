@@ -131,12 +131,30 @@ class RWorkerClient {
   }
 }
 
+/**
+ * Windows keeps a directory locked while a child process has it as cwd.
+ * Leave the project folder before kill, then retry deletes (EBUSY).
+ */
+async function releaseProjectCwd(
+  kernel: { setProjectCwd: (cwd: string | null) => Promise<unknown> },
+): Promise<void> {
+  try {
+    await kernel.setProjectCwd(os.tmpdir())
+  } catch {
+    /* shutting down */
+  }
+}
+
 async function withTempCwd<T>(fn: (cwd: string) => Promise<T>): Promise<T> {
   const cwd = await mkdtemp(path.join(os.tmpdir(), 'cello-bridge-'))
   try {
     return await fn(cwd)
   } finally {
-    await rm(cwd, { recursive: true, force: true })
+    try {
+      await rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 50 })
+    } catch {
+      // Windows may still report EBUSY after kill; ignore cleanup in tests.
+    }
   }
 }
 
@@ -218,6 +236,10 @@ describe('polyglot bridge handoff', () => {
         assert.ok(exported.table)
         assert.equal(exported.table?.name, 'sales')
         assert.equal(exported.table?.rows.length, 2)
+        assert.ok(
+          exported.logs.some((line) => line.includes('cello.export ->')),
+          'export log should stay ASCII-safe for Windows stdout',
+        )
 
         const bridgePath = path.join(cwd, ...bridgeRelativePath('sales').split('/'))
         const raw = JSON.parse(await readFile(bridgePath, 'utf8')) as unknown
@@ -232,6 +254,7 @@ describe('polyglot bridge handoff', () => {
         assert.equal(loaded.table?.rows.length, 2)
         assert.equal(loaded.table?.rows[0]?.month, 'Jan')
       } finally {
+        await releaseProjectCwd(kernel)
         kernel.stop()
       }
     })
@@ -279,6 +302,7 @@ describe('polyglot bridge handoff', () => {
         assert.equal(loaded.table?.rows[0]?.month, 'Jan')
         assert.equal(loaded.table?.rows[0]?.revenue, 42)
       } finally {
+        await releaseProjectCwd(py)
         r.stop()
         py.stop()
       }
@@ -319,6 +343,8 @@ describe('polyglot bridge handoff', () => {
         assert.equal(loaded.table?.rows.length, 2)
         assert.equal(loaded.table?.rows[0]?.n, 1)
       } finally {
+        await releaseProjectCwd(py)
+        await releaseProjectCwd(jl)
         py.stop()
         jl.stop()
       }
@@ -352,6 +378,11 @@ describe('polyglot bridge handoff', () => {
         )
         assert.equal(doc.name, 'host')
       } finally {
+        try {
+          await session.setProjectCwd(os.tmpdir())
+        } catch {
+          /* shutting down */
+        }
         session.stop()
       }
     })
