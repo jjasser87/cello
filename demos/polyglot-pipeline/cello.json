@@ -1,0 +1,83 @@
+{
+  "format": "cello-project",
+  "version": 2,
+  "meta": {
+    "name": "polyglot-pipeline",
+    "createdAt": 1764708000000,
+    "updatedAt": 1764708000000
+  },
+  "language": "r",
+  "scriptPath": "analysis.R",
+  "activeCellId": "cell_r_simulate",
+  "activePanel": "data",
+  "artifactsDir": ".cello",
+  "cells": [
+    {
+      "id": "grp_r",
+      "name": "R — synthetic GLM",
+      "code": "",
+      "kind": "group",
+      "collapsed": false,
+      "explanation": "## Purpose\n\nGenerate a small patient cohort and fit a base-R logistic GLM, then export the modeling frame for Python.\n",
+      "comments": []
+    },
+    {
+      "id": "cell_r_simulate",
+      "name": "Simulate patients",
+      "code": "set.seed(61)\nn <- 200\nage <- rnorm(n, 55, 12)\nbmi <- rnorm(n, 27, 4)\nsmoke <- rbinom(n, 1, 0.3)\nlp <- -3.2 + 0.04 * age + 0.08 * bmi + 0.9 * smoke\nevent <- rbinom(n, 1, plogis(lp))\n\npatients <- data.frame(\n  id = seq_len(n),\n  age = round(age, 1),\n  bmi = round(bmi, 1),\n  smoke = smoke,\n  event = event\n)\n\ncello.table(patients, \"patients\")\nconsole$log(\"Simulated\", nrow(patients), \"patients\")\n",
+      "kind": "code",
+      "parentId": "grp_r",
+      "language": "r",
+      "explanation": "## Purpose\n\nBuild a reproducible logistic DGP (age, BMI, smoking → binary event).\n\n## Outputs\n\n`patients` data.frame shown in the Data panel (no CSV on disk).\n",
+      "comments": []
+    },
+    {
+      "id": "cell_r_glm",
+      "name": "Fit GLM + export",
+      "code": "fit <- glm(\n  event ~ age + bmi + smoke,\n  data = patients,\n  family = binomial()\n)\nprint(coef(summary(fit)))\n\npatients$r_prob <- as.numeric(fitted(fit))\ncello.export(patients, \"patients\")\nconsole$log(\"Exported .cello/bridge/patients.json\")\n",
+      "kind": "code",
+      "parentId": "grp_r",
+      "language": "r",
+      "explanation": "## Purpose\n\nFit `glm(..., family = binomial())`, attach R fitted probabilities, and\n`cello.export` the rectangle for Python.\n\n## Bridge\n\nWrites `.cello/bridge/patients.json` (cello-bridge v1).\n",
+      "comments": []
+    },
+    {
+      "id": "grp_py",
+      "name": "Python — sklearn scores",
+      "code": "",
+      "kind": "group",
+      "collapsed": false,
+      "explanation": "## Purpose\n\nLoad the R bridge table and score with scikit-learn; export probabilities for Julia.\n",
+      "comments": []
+    },
+    {
+      "id": "cell_py_score",
+      "name": "sklearn logistic scores",
+      "code": "from sklearn.linear_model import LogisticRegression\nfrom sklearn.metrics import roc_auc_score\n\npatients = cello.load(\"patients\")\nif not hasattr(patients, \"columns\"):\n    import pandas as pd\n\n    patients = pd.DataFrame(patients)\n\nX = patients[[\"age\", \"bmi\", \"smoke\"]]\ny = patients[\"event\"].astype(int)\nmodel = LogisticRegression(max_iter=500)\nmodel.fit(X, y)\nproba = model.predict_proba(X)[:, 1]\nauc = float(roc_auc_score(y, proba))\nprint(f\"sklearn in-sample AUC: {auc:.3f}\")\nprint(\"coefs:\", dict(zip(X.columns, model.coef_[0].round(4))))\n\nscores = patients.copy()\nscores[\"score\"] = proba\ncello.export(scores, \"scores\")\nprint(\"Exported .cello/bridge/scores.json\")\n",
+      "kind": "code",
+      "parentId": "grp_py",
+      "language": "python",
+      "explanation": "## Purpose\n\n`cello.load(\"patients\")` → pandas (when installed) → `LogisticRegression` →\nexport `scores` with a `score` column.\n\n## Requires\n\nPython packages: `pandas`, `scikit-learn`.\n",
+      "comments": []
+    },
+    {
+      "id": "grp_jl",
+      "name": "Julia — bootstrap",
+      "code": "",
+      "kind": "group",
+      "collapsed": false,
+      "explanation": "## Purpose\n\nBootstrap the mean sklearn score with Julia stdlib only; export a summary table.\n",
+      "comments": []
+    },
+    {
+      "id": "cell_jl_boot",
+      "name": "Bootstrap mean score",
+      "code": "using Random, Statistics\n\nscores = cello.load(\"scores\")\ny = Float64[Float64(row[\"event\"]) for row in scores]\np = Float64[Float64(row[\"score\"]) for row in scores]\nn = length(p)\n\nRandom.seed!(61)\nB = 800\nboot = Vector{Float64}(undef, B)\nfor b in 1:B\n    idx = rand(1:n, n)\n    boot[b] = mean(@view p[idx])\nend\n\nlo, hi = quantile(boot, (0.025, 0.975))\nsummary = [\n    Dict(\"metric\" => \"n\", \"value\" => Float64(n)),\n    Dict(\"metric\" => \"mean_score\", \"value\" => mean(p)),\n    Dict(\"metric\" => \"boot_lo\", \"value\" => lo),\n    Dict(\"metric\" => \"boot_hi\", \"value\" => hi),\n    Dict(\"metric\" => \"event_rate\", \"value\" => mean(y)),\n]\ncello.export(summary, \"bootstrap_summary\")\ncello.table(summary, \"bootstrap_summary\")\nprintln(\"mean score=$(round(mean(p); digits=4)) 95% CI [$(round(lo; digits=4)), $(round(hi; digits=4))]\")\n",
+      "kind": "code",
+      "parentId": "grp_jl",
+      "language": "julia",
+      "explanation": "## Purpose\n\nLoad `scores`, bootstrap the mean predicted probability (B=800), and\n`cello.export` + `cello.table` a compact summary.\n\n## Requires\n\nJulia on PATH (stdlib `Random` / `Statistics` only).\n",
+      "comments": []
+    }
+  ]
+}

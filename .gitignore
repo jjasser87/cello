@@ -33,3 +33,7 @@ Rplots.pdf
 *.njsproj
 *.sln
 *.sw?
+
+# Demo bridge artifacts (regenerated on run)
+demos/**/.cello/bridge/
+demos/**/.r-lib/
