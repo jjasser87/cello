@@ -23,6 +23,7 @@
     "desktop:smoke": "npm run build && node electron/smoke-host.mjs",
     "desktop:bundle": "node scripts/bundle-electron-main.mjs",
     "desktop:dist:prepare": "npm run build && npm run desktop:bundle",
+    "desktop:dist:mac": "node scripts/dist-mac.mjs",
     "desktop:dist:win": "node scripts/dist-win.mjs",
     "desktop:dist:win:dir": "node scripts/dist-win.mjs --dir",
     "test:rscript-lookup": "node --experimental-strip-types --test server/findRscript.test.ts",

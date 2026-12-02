@@ -30,11 +30,13 @@ nodeGypRebuild: false
 
 # Official Cello mark from the Notion project page (also public/cello-logo.png).
 # Source: Notion page icon / Cello-logo.png → build/icon.png (1024) + build/icon.icns.
+# Paths are project-root relative (not relative to directories.buildResources alone).
 icon: build/icon.png
 
 mac:
   category: public.app-category.developer-tools
-  # Native .icns for Dock / Finder / .app bundle (generated from the Notion logo).
+  # Native .icns → Contents/Resources for Dock / Finder / .app (requires mac package rebuild).
+  # Dev Dock (`npm run desktop`) uses app.dock.setIcon from electron/main.ts instead.
   icon: build/icon.icns
   # Targets enabled when packaging on macOS; icon assets are ready for either.
   target:

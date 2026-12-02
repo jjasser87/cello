@@ -10,9 +10,11 @@ import {
   BrowserWindow,
   dialog,
   ipcMain,
+  nativeImage,
   shell,
   type BrowserWindowConstructorOptions,
   type IpcMainInvokeEvent,
+  type NativeImage,
 } from 'electron'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
 import { createReadStream } from 'node:fs'
@@ -593,24 +595,57 @@ function registerProjectIpc() {
 }
 
 /**
- * App / window icon: Vite copies `public/cello-logo.png` into `dist/`.
- * Packaged macOS `.app` uses `build/icon.icns` via electron-builder `mac.icon`.
+ * App / window icon candidates.
+ *
+ * - Dev (`npm run desktop`): prefer `build/icon.icns` / `build/icon.png` (Notion mark).
+ * - Packaged: `build/` is not shipped; fall back to `dist/cello-logo.png` (Vite copies
+ *   `public/`). macOS `.app` Dock/Finder also use `build/icon.icns` via electron-builder
+ *   `mac.icon` baked into the bundle — `app.dock.setIcon` still helps unpackaged runs.
+ *
+ * BrowserWindow `icon` is ignored on macOS; Dock needs `app.dock.setIcon`.
+ * Load via buffer so asar-packaged `dist/` paths work with `nativeImage`.
  */
-async function resolveAppIcon(): Promise<string | undefined> {
-  const candidates = [
-    path.join(distDir(), 'cello-logo.png'),
-    path.join(appRoot(), 'public', 'cello-logo.png'),
-    path.join(appRoot(), 'build', 'icon.png'),
-  ]
+async function resolveAppIconImage(): Promise<NativeImage | undefined> {
+  const candidates =
+    process.platform === 'darwin'
+      ? [
+          path.join(appRoot(), 'build', 'icon.icns'),
+          path.join(appRoot(), 'build', 'icon.png'),
+          path.join(distDir(), 'cello-logo.png'),
+          path.join(appRoot(), 'public', 'cello-logo.png'),
+        ]
+      : [
+          path.join(appRoot(), 'build', 'icon.png'),
+          path.join(distDir(), 'cello-logo.png'),
+          path.join(appRoot(), 'public', 'cello-logo.png'),
+        ]
   for (const candidate of candidates) {
-    if (await pathExists(candidate)) return candidate
+    if (!(await pathExists(candidate))) continue
+    try {
+      // createFromPath supports .icns on macOS; asar paths often return empty —
+      // fall back to buffer (PNG/JPEG) so packaged dist/cello-logo.png still loads.
+      let image = nativeImage.createFromPath(candidate)
+      if (image.isEmpty()) {
+        image = nativeImage.createFromBuffer(await readFile(candidate))
+      }
+      if (!image.isEmpty()) return image
+    } catch {
+      /* try next candidate */
+    }
   }
   return undefined
 }
 
+/** macOS Dock: BrowserWindow `icon` does not apply; set explicitly when available. */
+function applyDockIcon(icon: NativeImage | undefined) {
+  if (!icon || process.platform !== 'darwin' || !app.dock) return
+  app.dock.setIcon(icon)
+}
+
 async function createWindow(url: string) {
   windowShown = false
-  const icon = await resolveAppIcon()
+  const icon = await resolveAppIconImage()
+  applyDockIcon(icon)
   mainWindow = new BrowserWindow({
     // Default OS window size; UI fills it. Editor writing surface stays 80ch.
     width: 1100,
