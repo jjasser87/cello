@@ -58,7 +58,7 @@
     (var(--ribbon-pad-y) * 2) + (var(--ribbon-count) * var(--ribbon-item-size)) +
       ((var(--ribbon-count) - 1) * var(--ribbon-gap))
   );
-  /* Fixed width — never track vw, or resize reflows helper geometry. */
+  /* Helper panel floor — may grow to fill leftover window width when open. */
   --panel-width: 420px;
   /* Fixed height when helpers dock above/below the editor. */
   --panel-height: 280px;
@@ -280,13 +280,13 @@ html.is-desktop .workspace {
 }
 
 /*
- * Horizontally shrink-wrap to the 80ch cell + ribbon so dock/menu geometry
- * stays pinned beside the editor. Vertically flex with the window.
+ * Collapsed helpers: shrink-wrap to the 80ch cell + ribbon so dock/menu
+ * geometry stays pinned beside the editor. Vertically flex with the window.
+ * (.main-window stays on the cell-frame column — never width:100%.)
  */
 .workspace-cluster,
 .cell-editor,
-.workspace-lane,
-.main-window {
+.workspace-lane {
   width: max-content;
   max-width: none;
 }
@@ -306,12 +306,34 @@ html.is-desktop .workspace {
 }
 
 /*
+ * Open helpers: stretch the cluster to the window so the panel/ribbon soak
+ * leftover width. The editor writing surface stays strictly 80ch.
+ */
+.workspace.panel-open .workspace-cluster,
+.workspace.panel-open .cell-editor,
+.workspace.panel-open .workspace-lane {
+  width: 100%;
+  max-width: none;
+  min-width: max-content;
+}
+
+.workspace.panel-open .workspace-cluster {
+  align-items: stretch;
+}
+
+.workspace.panel-open .cell-editor {
+  align-items: stretch;
+}
+
+/*
  * Code-area frame + ribbon (+ expanded panel) as one cluster.
  * Lane is a column flex with basis 0 so it consumes leftover height even when
  * percentage heights would collapse to content. Side shell stays absolute so
  * ribbon corners remain flush with the cell frame.
  * Dock side (data-dock on .workspace) reserves padding for the helper cluster.
  * Default dock: right (helpers expand rightward).
+ * border-box so width:100% + side padding does not overflow the parent when
+ * open helpers fill leftover window width.
  */
 .workspace-lane {
   position: relative;
@@ -330,13 +352,22 @@ html.is-desktop .workspace {
     padding-right var(--panel-motion),
     padding-top var(--panel-motion),
     padding-bottom var(--panel-motion);
-  box-sizing: content-box;
+  box-sizing: border-box;
 }
 
+/*
+ * Side padding matches the shell: at least ribbon+panel, and grows with the
+ * lane so open helpers fill leftover width without overlapping the 80ch cell.
+ * 100% is the cell-editor width (containing block).
+ */
 .workspace.panel-open .workspace-lane,
 .workspace.panel-open[data-dock='right'] .workspace-lane {
   padding-left: 0;
-  padding-right: calc(var(--ribbon-width) + var(--panel-width));
+  padding-right: max(
+    calc(var(--ribbon-width) + var(--panel-width)),
+    calc(100% - var(--cell-frame-width))
+  );
+  min-width: calc(var(--cell-frame-width) + var(--ribbon-width) + var(--panel-width));
 }
 
 .workspace[data-dock='left'] .workspace-lane {
@@ -345,8 +376,12 @@ html.is-desktop .workspace {
 }
 
 .workspace.panel-open[data-dock='left'] .workspace-lane {
-  padding-left: calc(var(--ribbon-width) + var(--panel-width));
+  padding-left: max(
+    calc(var(--ribbon-width) + var(--panel-width)),
+    calc(100% - var(--cell-frame-width))
+  );
   padding-right: 0;
+  min-width: calc(var(--cell-frame-width) + var(--ribbon-width) + var(--panel-width));
 }
 
 .workspace[data-dock='top'] .workspace-lane {
@@ -357,6 +392,7 @@ html.is-desktop .workspace {
 
 .workspace.panel-open[data-dock='top'] .workspace-lane {
   padding-top: calc(var(--ribbon-bar-size) + var(--panel-height));
+  min-width: var(--cell-frame-width);
 }
 
 .workspace[data-dock='bottom'] .workspace-lane {
@@ -367,6 +403,7 @@ html.is-desktop .workspace {
 
 .workspace.panel-open[data-dock='bottom'] .workspace-lane {
   padding-bottom: calc(var(--ribbon-bar-size) + var(--panel-height));
+  min-width: var(--cell-frame-width);
 }
 
 .main-window {
@@ -380,13 +417,13 @@ html.is-desktop .workspace {
   /*
    * Size with the same mono metrics as .code-area so the frame + ribbon
    * sit flush with the 80-column writing surface.
-   * Never shrink below that width when a side panel opens.
+   * Never stretch horizontally when helpers fill leftover window width.
    */
   font-family: var(--font-mono);
   font-size: 0.92rem;
   width: var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)));
   min-width: var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)));
-  max-width: none;
+  max-width: var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)));
   padding: 0;
 }
 
@@ -1114,7 +1151,14 @@ html.is-desktop .workspace {
 }
 
 .side-shell.is-open {
-  width: calc(var(--ribbon-width) + var(--panel-width));
+  /*
+   * Floor = ribbon + fixed panel; grow with the lane so helpers fill leftover
+   * window width. 100% is the positioned lane (editor stays on --cell-frame-width).
+   */
+  width: max(
+    calc(var(--ribbon-width) + var(--panel-width)),
+    calc(100% - var(--cell-frame-width))
+  );
   min-width: calc(var(--ribbon-width) + var(--panel-width));
   overflow: hidden;
 }
@@ -1166,7 +1210,9 @@ html.is-desktop .workspace {
 
 .workspace.panel-open[data-dock='top'] .side-shell,
 .workspace.panel-open[data-dock='bottom'] .side-shell {
-  width: var(--cell-frame-width);
+  /* Fill leftover lane width; height keeps ribbon bar + panel floor. */
+  width: 100%;
+  min-width: var(--cell-frame-width);
   height: calc(var(--ribbon-bar-size) + var(--panel-height));
 }
 
@@ -1186,9 +1232,12 @@ html.is-desktop .workspace {
   border-bottom-color: transparent;
 }
 
-/* Slot owns the open/close width animation; panel inside stays a fixed width. */
+/*
+ * Slot owns the open/close reveal; when open it flex-grows so the panel can
+ * fill leftover shell width (min --panel-width). Shell width still animates.
+ */
 .side-panel-slot {
-  flex: 0 0 auto;
+  flex: 1 1 0;
   align-self: stretch;
   width: 0;
   min-width: 0;
@@ -1196,13 +1245,12 @@ html.is-desktop .workspace {
   overflow: hidden;
   opacity: 0;
   pointer-events: none;
-  transition:
-    width var(--panel-motion),
-    opacity calc(var(--panel-duration) * 0.85) var(--panel-ease);
+  transition: opacity calc(var(--panel-duration) * 0.85) var(--panel-ease);
 }
 
 .side-shell.is-open .side-panel-slot {
-  width: var(--panel-width);
+  width: auto;
+  min-width: var(--panel-width);
   opacity: 1;
   pointer-events: auto;
   overflow: hidden;
@@ -1312,9 +1360,10 @@ html.is-desktop .workspace {
 
 .side-panel {
   box-sizing: border-box;
-  width: var(--panel-width);
+  /* Fill the slot; floor is --panel-width so hug-on-open still has room. */
+  width: 100%;
   min-width: var(--panel-width);
-  /* Stay locked to the cell-frame height; do not grow with output. */
+  /* Height tracks the shell (window); output scrolls inside — no content-grow. */
   height: 100%;
   max-height: 100%;
   min-height: 0;
