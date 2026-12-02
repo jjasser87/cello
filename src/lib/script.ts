@@ -7,7 +7,7 @@ const CELL_RE = /^(?:\/\/|#)\s*%%\s*(.*)$/
 
 export function cellMarker(language: KernelLanguage, name = ''): string {
   const label = name.trim()
-  if (language === 'r') {
+  if (language === 'r' || language === 'python') {
     return label ? `# %% ${label}` : '# %%'
   }
   return label ? `// %% ${label}` : '// %%'
@@ -167,13 +167,65 @@ south <- subset(sales, region == "South")
 console$log("South months:", paste(south$month, collapse = ", "))
 `
 
-/** @deprecated Prefer STARTER_SCRIPT_JS / STARTER_SCRIPT_R */
+export const STARTER_SCRIPT_PYTHON = `# %% Load sample data
+sales = [
+    {"month": "Jan", "revenue": 42, "region": "North"},
+    {"month": "Feb", "revenue": 51, "region": "North"},
+    {"month": "Mar", "revenue": 47, "region": "South"},
+    {"month": "Apr", "revenue": 63, "region": "South"},
+    {"month": "May", "revenue": 58, "region": "North"},
+    {"month": "Jun", "revenue": 71, "region": "South"},
+]
+
+cello.table(sales, "sales")
+console.log("Loaded", len(sales), "rows")
+
+# %% Summarize by month
+by_month = [row["revenue"] for row in sales]
+total = sum(by_month)
+average = total / len(by_month)
+
+console.log("Total revenue:", total)
+console.log("Average:", round(average, 1))
+
+# %% Plot revenue
+cello.plot({
+    "title": "Monthly revenue",
+    "kind": "bar",
+    "labels": [row["month"] for row in sales],
+    "values": by_month,
+})
+
+# %% Spotlight a region
+south = [row for row in sales if row["region"] == "South"]
+cello.table(south, "south_sales")
+console.log("South months:", ", ".join(row["month"] for row in south))
+`
+
+/** @deprecated Prefer STARTER_SCRIPT_JS / STARTER_SCRIPT_R / STARTER_SCRIPT_PYTHON */
 export const STARTER_SCRIPT = STARTER_SCRIPT_JS
 
 export function starterScript(language: KernelLanguage): string {
-  return language === 'r' ? STARTER_SCRIPT_R : STARTER_SCRIPT_JS
+  if (language === 'r') return STARTER_SCRIPT_R
+  if (language === 'python') return STARTER_SCRIPT_PYTHON
+  return STARTER_SCRIPT_JS
 }
 
 export function defaultScriptPath(language: KernelLanguage): string {
-  return language === 'r' ? 'analysis.R' : 'analysis.js'
+  if (language === 'r') return 'analysis.R'
+  if (language === 'python') return 'analysis.py'
+  return 'analysis.js'
+}
+
+export function languageLabel(language: KernelLanguage): string {
+  if (language === 'r') return 'R'
+  if (language === 'python') return 'Python'
+  return 'JS'
+}
+
+/** Cycle R → Python → JS → R for palette / settings toggle. */
+export function nextKernelLanguage(language: KernelLanguage): KernelLanguage {
+  if (language === 'r') return 'python'
+  if (language === 'python') return 'javascript'
+  return 'r'
 }

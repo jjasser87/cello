@@ -97,6 +97,36 @@ const RESERVED = new Set([
   'frame',
   'T',
   'F',
+  // Python-ish
+  'def',
+  'class',
+  'lambda',
+  'pass',
+  'raise',
+  'except',
+  'finally',
+  'with',
+  'as',
+  'assert',
+  'nonlocal',
+  'global',
+  'elif',
+  'None',
+  'True',
+  'False',
+  'and',
+  'or',
+  'not',
+  'is',
+  'in',
+  'from',
+  'import',
+  'len',
+  'range',
+  'list',
+  'dict',
+  'set',
+  'tuple',
   // shared helpers
   'console',
   'cello',
@@ -118,7 +148,7 @@ const RESERVED = new Set([
 /** Strip strings and comments so symbol scans stay conservative. */
 export function stripNoise(code: string, language: KernelLanguage): string {
   let text = code.replace(/\r\n/g, '\n')
-  if (language === 'r') {
+  if (language === 'r' || language === 'python') {
     text = text.replace(/#.*$/gm, ' ')
   } else {
     text = text.replace(/\/\/.*$/gm, ' ')
@@ -155,7 +185,7 @@ export function maskColumnAccess(code: string, language: KernelLanguage): string
       return `[${blanked}]`
     })
   } else {
-    // obj.col / obj?.col — property reads are not free vars of that name.
+    // Python / JS: obj.col / obj?.col — property reads are not free vars of that name.
     text = text.replace(/\?\.\s*[A-Za-z_$][\w$]*/g, '?. ')
     text = text.replace(/\.([A-Za-z_$][\w$]*)/g, '. ')
     text = text.replace(/\[[\s\S]*?\]/g, '[ ]')
@@ -222,6 +252,13 @@ export function extractDefs(code: string, language: KernelLanguage): Set<string>
     for (const match of clean.matchAll(/\b([A-Za-z.][A-Za-z0-9._]*)\s*<-/g)) {
       const name = match[1]
       if (!RESERVED.has(name) && !name.includes('::')) defs.add(name)
+    }
+  } else if (language === 'python') {
+    for (const match of clean.matchAll(
+      /^\s*([A-Za-z_][\w]*)\s*=|^\s*def\s+([A-Za-z_][\w]*)|^\s*class\s+([A-Za-z_][\w]*)/gm,
+    )) {
+      const name = match[1] ?? match[2] ?? match[3]
+      if (name && !RESERVED.has(name)) defs.add(name)
     }
   } else {
     for (const match of clean.matchAll(

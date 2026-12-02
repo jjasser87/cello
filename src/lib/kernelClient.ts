@@ -1,13 +1,13 @@
-import type { DataTable, EnvBinding, PlotSpec } from '../types'
+import type { DataTable, EnvBinding, KernelLanguage, PlotSpec } from '../types'
 import { normalizeEnvDetail } from './envPreview'
 import { createId } from './script'
 import type { RunArtifacts } from './runtime'
 
-export type KernelLanguage = 'r' | 'javascript'
+export type { KernelLanguage }
 
 export interface KernelStatus {
   available: boolean
-  language: 'r'
+  language: 'r' | 'python'
   version: string | null
   message?: string | null
   lastError?: string | null
@@ -16,6 +16,10 @@ export interface KernelStatus {
   rscriptPath?: string | null
   /** Settings override currently applied on the host (`null` = auto-discover). */
   rscriptOverride?: string | null
+  /** Resolved Python path the host is using (or last attempted). */
+  pythonPath?: string | null
+  /** Settings override currently applied on the host (`null` = auto-discover). */
+  pythonOverride?: string | null
 }
 
 interface ApiRunResult {
@@ -123,8 +127,8 @@ function normalizeKind(kind: string): EnvBinding['kind'] {
   }
 }
 
-/** Mirror of server/normalizeRSource.ts — keep CRLF/BOM out of R parse(text=). */
-function normalizeRSource(code: string): string {
+/** Mirror of server normalize helpers — keep CRLF/BOM out of worker parse. */
+function normalizeSource(code: string): string {
   let text = String(code ?? '')
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
@@ -138,7 +142,7 @@ async function parseResponse(res: Response): Promise<ApiRunResult & KernelStatus
   } catch {
     const preview = raw.slice(0, 120).replace(/\s+/g, ' ')
     throw new Error(
-      `R kernel returned non-JSON (${res.status}${res.headers.get('content-type') ? ` ${res.headers.get('content-type')}` : ''}): ${preview || '(empty)'}`,
+      `Kernel returned non-JSON (${res.status}${res.headers.get('content-type') ? ` ${res.headers.get('content-type')}` : ''}): ${preview || '(empty)'}`,
     )
   }
   if (!res.ok) {
@@ -160,36 +164,55 @@ export async function fetchKernelStatus(): Promise<KernelStatus> {
       message:
         err instanceof Error
           ? err.message
-          : 'R kernel API unreachable. Is `npm run dev` running?',
+          : 'Kernel API unreachable. Is `npm run dev` running?',
       rscriptPath: null,
       rscriptOverride: null,
+      pythonPath: null,
+      pythonOverride: null,
     }
   }
 }
 
-/** Apply or clear the Settings R path override on the Vite kernel host. */
-export async function configureKernelRscript(
-  rscriptPath: string | null,
-): Promise<KernelStatus> {
+export type KernelConfigInput = {
+  language?: 'r' | 'python'
+  rscriptPath?: string | null
+  pythonPath?: string | null
+}
+
+/** Apply language / interpreter overrides on the Vite / Electron kernel host. */
+export async function configureKernel(input: KernelConfigInput): Promise<KernelStatus> {
   const res = await fetch('/api/kernel/config', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ rscriptPath }),
+    body: JSON.stringify(input),
   })
   return parseResponse(res)
 }
 
-export async function evalOnRKernel(code: string, cellId: string): Promise<RunArtifacts> {
+/** @deprecated Prefer configureKernel({ rscriptPath }) */
+export async function configureKernelRscript(
+  rscriptPath: string | null,
+): Promise<KernelStatus> {
+  return configureKernel({ rscriptPath })
+}
+
+/** Process-kernel eval (R or Python — whichever the host has active). */
+export async function evalOnKernel(code: string, cellId: string): Promise<RunArtifacts> {
   const res = await fetch('/api/kernel/eval', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: normalizeRSource(code), cellId }),
+    body: JSON.stringify({ code: normalizeSource(code), cellId }),
   })
   const body = await parseResponse(res)
   return toArtifacts(body, cellId)
 }
 
-export async function resetRKernel(): Promise<RunArtifacts> {
+/** @deprecated Prefer evalOnKernel */
+export async function evalOnRKernel(code: string, cellId: string): Promise<RunArtifacts> {
+  return evalOnKernel(code, cellId)
+}
+
+export async function resetKernel(): Promise<RunArtifacts> {
   const res = await fetch('/api/kernel/reset', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
@@ -199,7 +222,12 @@ export async function resetRKernel(): Promise<RunArtifacts> {
   return toArtifacts(body, '')
 }
 
-export async function runAllOnRKernel(
+/** @deprecated Prefer resetKernel */
+export async function resetRKernel(): Promise<RunArtifacts> {
+  return resetKernel()
+}
+
+export async function runAllOnKernel(
   cells: { id: string; code: string }[],
 ): Promise<{ results: RunArtifacts[]; stopped: boolean }> {
   const res = await fetch('/api/kernel/run-all', {
@@ -208,7 +236,7 @@ export async function runAllOnRKernel(
     body: JSON.stringify({
       cells: cells.map((cell) => ({
         id: cell.id,
-        code: normalizeRSource(cell.code),
+        code: normalizeSource(cell.code),
       })),
     }),
   })
@@ -221,4 +249,15 @@ export async function runAllOnRKernel(
     ? body.results.map((item, index) => toArtifacts(item, cells[index]?.id ?? ''))
     : []
   return { results, stopped: Boolean(body.stopped) }
+}
+
+/** @deprecated Prefer runAllOnKernel */
+export async function runAllOnRKernel(
+  cells: { id: string; code: string }[],
+): Promise<{ results: RunArtifacts[]; stopped: boolean }> {
+  return runAllOnKernel(cells)
+}
+
+export function isProcessLanguage(language: KernelLanguage): language is 'r' | 'python' {
+  return language === 'r' || language === 'python'
 }

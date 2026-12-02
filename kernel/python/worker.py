@@ -1,0 +1,729 @@
+#!/usr/bin/env python3
+"""Cello Python kernel worker — NDJSON over stdin/stdout.
+
+Stdlib-only boot. Optional matplotlib / pandas enhance Plot and Data panels
+when installed; missing extras soft-fail without blocking Console / Env.
+"""
+
+from __future__ import annotations
+
+import ast
+import base64
+import io
+import json
+import os
+import sys
+import traceback
+import types
+from typing import Any
+
+# Cap Data-panel payloads so large frames stay responsive.
+CELLO_MAX_TABLE_ROWS = 250
+CELLO_ENV_VECTOR_MAX = 40
+CELLO_ENV_LIST_MAX = 30
+CELLO_ENV_TABLE_ROWS = 20
+CELLO_ENV_TABLE_COLS = 12
+CELLO_ENV_STRING_MAX = 2000
+CELLO_ENV_SCALAR_MAX = 500
+
+# User namespace for cell eval (persists across cells until reset).
+USER_NS: dict[str, Any] = {}
+STATE: dict[str, Any] = {
+    "logs": [],
+    "plot": None,
+    "table": None,
+    "last_visible": None,
+}
+
+
+def emit(obj: dict[str, Any]) -> None:
+    sys.stdout.write(json.dumps(obj, ensure_ascii=False, default=str) + "\n")
+    sys.stdout.flush()
+
+
+def emit_fatal(message: str) -> None:
+    emit({"type": "fatal", "error": message})
+    sys.exit(2)
+
+
+def clear_artifacts() -> None:
+    STATE["logs"] = []
+    STATE["plot"] = None
+    STATE["table"] = None
+    STATE["last_visible"] = None
+
+
+def append_log(*parts: Any) -> None:
+    bits: list[str] = []
+    for part in parts:
+        if part is None:
+            bits.append("None")
+        elif isinstance(part, (str, int, float, bool)):
+            bits.append(str(part))
+        else:
+            bits.append(repr(part))
+    STATE["logs"].append(" ".join(bits))
+
+
+class _Console:
+    def log(self, *args: Any) -> None:
+        append_log(*args)
+
+    def warn(self, *args: Any) -> None:
+        append_log("warn:", *args)
+
+    def error(self, *args: Any) -> None:
+        append_log("error:", *args)
+
+
+def _set_plot(
+    *,
+    title: str = "Plot",
+    kind: str = "bar",
+    labels: list[Any] | None = None,
+    values: list[Any] | None = None,
+    image_data: str | None = None,
+) -> dict[str, Any]:
+    if image_data:
+        plot = {
+            "title": title or "Plot",
+            "kind": "image",
+            "labels": [],
+            "values": [],
+            "imageData": image_data,
+        }
+    else:
+        labels = list(labels or [])
+        values = [float(v) if _is_finite_number(v) else 0.0 for v in (values or [])]
+        if len(labels) != len(values):
+            raise ValueError("cello.plot() labels and values must be the same length")
+        plot = {
+            "title": title or "Plot",
+            "kind": "line" if kind == "line" else "bar",
+            "labels": [str(x) for x in labels],
+            "values": values,
+        }
+    STATE["plot"] = plot
+    return plot
+
+
+def _is_finite_number(value: Any) -> bool:
+    try:
+        n = float(value)
+    except (TypeError, ValueError):
+        return False
+    return n == n and n not in (float("inf"), float("-inf"))
+
+
+def _set_table_artifact(rows: Any, name: str = "data") -> dict[str, Any]:
+    table_name = name.strip() if isinstance(name, str) and name.strip() else "data"
+    normalized = normalize_rows(rows)
+    table = {
+        "name": table_name,
+        "columns": normalized["columns"],
+        "rows": normalized["rows"],
+    }
+    STATE["table"] = table
+    return table
+
+
+class _Cello:
+    def plot(self, spec: Any = None, **kwargs: Any) -> dict[str, Any]:
+        title = kwargs.get("title")
+        kind = kwargs.get("kind")
+        labels = kwargs.get("labels")
+        values = kwargs.get("values")
+        if isinstance(spec, dict):
+            title = spec.get("title", title)
+            kind = spec.get("kind", kind)
+            labels = spec.get("labels", labels)
+            values = spec.get("values", values)
+        elif spec is not None:
+            raise TypeError("cello.plot() expects a dict with labels and values")
+        if labels is None or values is None:
+            raise ValueError("cello.plot() requires labels and values")
+        return _set_plot(
+            title=str(title) if title else "Plot",
+            kind=str(kind) if kind else "bar",
+            labels=list(labels),
+            values=list(values),
+        )
+
+    def table(self, rows: Any, name: str = "data") -> dict[str, Any]:
+        table_name = name.strip() if isinstance(name, str) and name.strip() else "data"
+        USER_NS[table_name] = rows
+        return _set_table_artifact(rows, table_name)
+
+
+CONSOLE = _Console()
+CELLO = _Cello()
+
+
+def reset_user_ns() -> None:
+    USER_NS.clear()
+    USER_NS.update(
+        {
+            "console": CONSOLE,
+            "cello": CELLO,
+            "__name__": "__cello__",
+            "__builtins__": __builtins__,
+        }
+    )
+    clear_artifacts()
+
+
+def is_tabular(value: Any) -> bool:
+    if value is None:
+        return False
+    # pandas DataFrame / Series without requiring pandas at import time.
+    mod = type(value).__module__
+    name = type(value).__name__
+    if mod.startswith("pandas") and name in {"DataFrame", "Series"}:
+        return True
+    if isinstance(value, list) and value and isinstance(value[0], dict):
+        return True
+    return False
+
+
+def tabular_fingerprint(value: Any) -> dict[str, Any]:
+    try:
+        if type(value).__name__ == "DataFrame" and type(value).__module__.startswith("pandas"):
+            return {
+                "nrow": int(getattr(value, "shape", (0, 0))[0]),
+                "ncol": int(getattr(value, "shape", (0, 0))[1]),
+                "class": "DataFrame",
+            }
+        if type(value).__name__ == "Series" and type(value).__module__.startswith("pandas"):
+            return {
+                "nrow": int(getattr(value, "shape", (0,))[0]),
+                "ncol": 1,
+                "class": "Series",
+            }
+    except Exception:
+        pass
+    if isinstance(value, list):
+        cols: set[str] = set()
+        for row in value[:50]:
+            if isinstance(row, dict):
+                cols.update(str(k) for k in row.keys())
+        return {"nrow": len(value), "ncol": len(cols), "class": "list[dict]"}
+    return {"nrow": 0, "ncol": 0, "class": type(value).__name__}
+
+
+def user_names() -> list[str]:
+    hidden = {"console", "cello", "__name__", "__builtins__"}
+    return sorted(n for n in USER_NS if n not in hidden and not n.startswith("_"))
+
+
+def snapshot_tabular_env() -> dict[str, dict[str, Any]]:
+    out: dict[str, dict[str, Any]] = {}
+    for name in user_names():
+        value = USER_NS.get(name)
+        if is_tabular(value):
+            out[name] = tabular_fingerprint(value)
+    return out
+
+
+def scalarize(value: Any) -> Any:
+    if value is None:
+        return None
+    # pandas NA / NaN
+    try:
+        import math
+
+        if isinstance(value, float) and math.isnan(value):
+            return None
+    except Exception:
+        pass
+    if hasattr(value, "item") and callable(value.item):
+        try:
+            value = value.item()
+        except Exception:
+            pass
+    if isinstance(value, (str, int, float, bool)) or value is None:
+        return value
+    if isinstance(value, bytes):
+        return value.decode("utf-8", errors="replace")
+    return str(value)
+
+
+def normalize_rows(input_value: Any) -> dict[str, Any]:
+    if input_value is None:
+        return {"columns": [], "rows": []}
+
+    # pandas DataFrame
+    if type(input_value).__name__ == "DataFrame" and type(input_value).__module__.startswith(
+        "pandas"
+    ):
+        columns = [str(c) for c in list(input_value.columns)]
+        take = min(int(len(input_value)), CELLO_MAX_TABLE_ROWS)
+        rows = []
+        for i in range(take):
+            row = input_value.iloc[i]
+            rows.append({col: scalarize(row[col]) for col in columns})
+        return {"columns": columns, "rows": rows}
+
+    # pandas Series
+    if type(input_value).__name__ == "Series" and type(input_value).__module__.startswith(
+        "pandas"
+    ):
+        take = min(int(len(input_value)), CELLO_MAX_TABLE_ROWS)
+        rows = [{"value": scalarize(input_value.iloc[i])} for i in range(take)]
+        return {"columns": ["value"], "rows": rows}
+
+    if isinstance(input_value, list) and input_value and isinstance(input_value[0], dict):
+        columns: list[str] = []
+        seen: set[str] = set()
+        for item in input_value:
+            if isinstance(item, dict):
+                for key in item.keys():
+                    name = str(key)
+                    if name not in seen:
+                        seen.add(name)
+                        columns.append(name)
+        take = min(len(input_value), CELLO_MAX_TABLE_ROWS)
+        rows = []
+        for item in input_value[:take]:
+            row = {}
+            for col in columns:
+                row[col] = scalarize(item.get(col) if isinstance(item, dict) else None)
+            rows.append(row)
+        return {"columns": columns, "rows": rows}
+
+    if isinstance(input_value, (list, tuple)):
+        vals = list(input_value)[:CELLO_MAX_TABLE_ROWS]
+        return {
+            "columns": ["value"],
+            "rows": [{"value": scalarize(v)} for v in vals],
+        }
+
+    return {"columns": [], "rows": []}
+
+
+def truncate_chars(text: str, max_chars: int) -> dict[str, Any]:
+    if len(text) <= max_chars:
+        return {"text": text, "truncated": False}
+    keep = max(0, max_chars - 1)
+    return {"text": text[:keep] + "…", "truncated": True}
+
+
+def preview_value(value: Any) -> dict[str, str]:
+    if value is None:
+        return {"kind": "null", "preview": "None"}
+    if isinstance(value, bool):
+        return {"kind": "boolean", "preview": "True" if value else "False"}
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        return {"kind": "number", "preview": str(value)}
+    if isinstance(value, str):
+        return {"kind": "string", "preview": json.dumps(value)}
+    if isinstance(value, (types.FunctionType, types.BuiltinFunctionType, types.MethodType)):
+        name = getattr(value, "__name__", "") or ""
+        return {"kind": "function", "preview": f"{name}()" if name else "ƒ()"}
+    if type(value).__name__ == "DataFrame" and type(value).__module__.startswith("pandas"):
+        shape = getattr(value, "shape", (0, 0))
+        return {"kind": "object", "preview": f"DataFrame({shape[0]} × {shape[1]})"}
+    if type(value).__name__ == "Series" and type(value).__module__.startswith("pandas"):
+        shape = getattr(value, "shape", (0,))
+        return {"kind": "array", "preview": f"Series({shape[0]})"}
+    if isinstance(value, list):
+        return {"kind": "array", "preview": f"list({len(value)})"}
+    if isinstance(value, dict):
+        keys = list(value.keys())
+        shown = ", ".join(str(k) for k in keys[:4])
+        if len(keys) > 4:
+            shown += ", …"
+        return {"kind": "object", "preview": f"{{{shown}}}"}
+    if isinstance(value, tuple):
+        return {"kind": "array", "preview": f"tuple({len(value)})"}
+    return {"kind": "object", "preview": type(value).__name__}
+
+
+def detail_for(value: Any) -> dict[str, Any] | None:
+    if value is None:
+        return {"form": "scalar", "text": "None"}
+    if isinstance(value, bool):
+        return {"form": "scalar", "text": "True" if value else "False"}
+    if isinstance(value, (int, float)) and not isinstance(value, bool):
+        text = truncate_chars(str(value), CELLO_ENV_SCALAR_MAX)["text"]
+        return {"form": "scalar", "text": text}
+    if isinstance(value, str):
+        truncated = truncate_chars(value, CELLO_ENV_STRING_MAX)
+        return {"form": "scalar", "text": truncated["text"]}
+    if isinstance(value, (types.FunctionType, types.BuiltinFunctionType, types.MethodType)):
+        name = getattr(value, "__name__", "") or "function"
+        return {"form": "function", "text": f"{name}()"}
+    if type(value).__name__ == "DataFrame" and type(value).__module__.startswith("pandas"):
+        total_rows = int(getattr(value, "shape", (0, 0))[0])
+        total_cols = int(getattr(value, "shape", (0, 0))[1])
+        columns = [str(c) for c in list(value.columns)[:CELLO_ENV_TABLE_COLS]]
+        row_take = min(total_rows, CELLO_ENV_TABLE_ROWS)
+        rows = []
+        for i in range(row_take):
+            row = value.iloc[i]
+            rows.append({col: scalarize(row[col]) for col in columns})
+        return {
+            "form": "table",
+            "columns": columns,
+            "rows": rows,
+            "truncated": total_rows > row_take or total_cols > len(columns),
+            "totalRows": total_rows,
+            "totalCols": total_cols,
+        }
+    if isinstance(value, (list, tuple)):
+        total = len(value)
+        take = min(total, CELLO_ENV_VECTOR_MAX)
+        return {
+            "form": "vector",
+            "values": [str(scalarize(v)) for v in value[:take]],
+            "truncated": total > take,
+            "total": total,
+        }
+    if isinstance(value, dict):
+        keys = list(value.keys())
+        total = len(keys)
+        take = min(total, CELLO_ENV_LIST_MAX)
+        entries = []
+        for key in keys[:take]:
+            preview = preview_value(value[key])["preview"]
+            entries.append({"name": str(key), "preview": preview})
+        return {
+            "form": "list",
+            "entries": entries,
+            "truncated": total > take,
+            "total": total,
+        }
+    text = truncate_chars(repr(value), CELLO_ENV_STRING_MAX)
+    return {"form": "summary", "text": text["text"], "tooLarge": text["truncated"]}
+
+
+def snapshot_env() -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for name in user_names():
+        value = USER_NS.get(name)
+        preview = preview_value(value)
+        binding: dict[str, Any] = {
+            "name": name,
+            "kind": preview["kind"],
+            "preview": preview["preview"],
+        }
+        detail = detail_for(value)
+        if detail is not None:
+            binding["detail"] = detail
+        out.append(binding)
+    return out
+
+
+def capture_matplotlib_png() -> str | None:
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg", force=False)
+        import matplotlib.pyplot as plt
+    except Exception:
+        return None
+    try:
+        fig = plt.gcf()
+        if fig is None:
+            return None
+        # Skip empty default figure with no artists.
+        if not fig.get_axes():
+            return None
+        buf = io.BytesIO()
+        fig.savefig(buf, format="png", bbox_inches="tight")
+        plt.close(fig)
+        data = base64.b64encode(buf.getvalue()).decode("ascii")
+        return f"data:image/png;base64,{data}"
+    except Exception:
+        return None
+
+
+def assigned_names(code: str) -> list[str]:
+    try:
+        tree = ast.parse(code)
+    except SyntaxError:
+        return []
+    names: list[str] = []
+    for node in tree.body:
+        if isinstance(node, ast.Assign):
+            for target in node.targets:
+                if isinstance(target, ast.Name):
+                    names.append(target.id)
+        elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+            names.append(node.target.id)
+        elif isinstance(node, ast.AugAssign) and isinstance(node.target, ast.Name):
+            names.append(node.target.id)
+    return names
+
+
+def capture_native_table(code: str, visible: Any, before: dict[str, dict[str, Any]]) -> bool:
+    if is_tabular(visible):
+        match_name = None
+        for name in user_names():
+            if USER_NS.get(name) is visible:
+                match_name = name
+                break
+        _set_table_artifact(visible, match_name or "result")
+        return True
+
+    after = snapshot_tabular_env()
+    changed: list[str] = []
+    for name, fingerprint in after.items():
+        prev = before.get(name)
+        if prev is None or prev != fingerprint:
+            changed.append(name)
+
+    assigned = [n for n in assigned_names(code) if n in after]
+    candidates = list(dict.fromkeys([*changed, *assigned]))
+    if not candidates:
+        return False
+    chosen = candidates[-1]
+    value = USER_NS.get(chosen)
+    if not is_tabular(value):
+        return False
+    _set_table_artifact(value, chosen)
+    return True
+
+
+class _StdoutCapture(io.TextIOBase):
+    def write(self, s: str) -> int:  # type: ignore[override]
+        if not s:
+            return 0
+        for line in s.splitlines():
+            if line != "":
+                append_log(line)
+        return len(s)
+
+    def flush(self) -> None:
+        return None
+
+
+def run_eval(req: dict[str, Any]) -> dict[str, Any]:
+    clear_artifacts()
+    code = str(req.get("code") or "")
+    cell_id = str(req.get("cellId") or "")
+    err: str | None = None
+    before = snapshot_tabular_env()
+    visible: Any = None
+
+    # Ensure matplotlib uses a non-interactive backend when available.
+    try:
+        import matplotlib
+
+        matplotlib.use("Agg")
+    except Exception:
+        pass
+
+    old_stdout, old_stderr = sys.stdout, sys.stderr
+    capture = _StdoutCapture()
+    try:
+        sys.stdout = capture  # type: ignore[assignment]
+        sys.stderr = capture  # type: ignore[assignment]
+        try:
+            tree = ast.parse(code, mode="exec")
+            body = tree.body
+            if body and isinstance(body[-1], ast.Expr):
+                *stmts, last = body
+                if stmts:
+                    exec(
+                        compile(ast.Module(body=stmts, type_ignores=[]), "<cello>", "exec"),
+                        USER_NS,
+                        USER_NS,
+                    )
+                visible = eval(
+                    compile(ast.Expression(last.value), "<cello>", "eval"),
+                    USER_NS,
+                    USER_NS,
+                )
+                STATE["last_visible"] = visible
+                if visible is not None:
+                    # Mirror REPL display for the last expression.
+                    append_log(repr(visible))
+            else:
+                exec(compile(tree, "<cello>", "exec"), USER_NS, USER_NS)
+        except Exception:
+            err = traceback.format_exc(limit=8).rstrip()
+    finally:
+        sys.stdout = old_stdout
+        sys.stderr = old_stderr
+
+    if STATE["plot"] is None:
+        image = capture_matplotlib_png()
+        if image:
+            _set_plot(title="Plot", image_data=image)
+
+    if STATE["table"] is None and err is None:
+        try:
+            capture_native_table(code, visible, before)
+        except Exception:
+            pass
+
+    plot = STATE["plot"]
+    if isinstance(plot, dict):
+        plot = {**plot, "cellId": cell_id}
+    table = STATE["table"]
+    if isinstance(table, dict):
+        table = {**table, "cellId": cell_id}
+
+    return {
+        "type": "result",
+        "id": req.get("id"),
+        "logs": list(STATE["logs"]),
+        "plot": plot,
+        "table": table,
+        "env": snapshot_env(),
+        "error": err,
+    }
+
+
+def run_complete(req: dict[str, Any]) -> dict[str, Any]:
+    # Completions deferred — keep the shared op without faking rich results.
+    return {
+        "type": "completions",
+        "id": req.get("id"),
+        "prefix": "",
+        "items": [],
+        "error": None,
+    }
+
+
+def handle_cwd(req: dict[str, Any]) -> dict[str, Any]:
+    target = req.get("path")
+    err: str | None = None
+    if isinstance(target, str) and target.strip():
+        try:
+            os.chdir(target.strip())
+        except Exception as exc:
+            err = str(exc)
+    return {
+        "type": "result",
+        "id": req.get("id"),
+        "logs": [],
+        "plot": None,
+        "table": None,
+        "env": [],
+        "error": err,
+        "cwd": os.getcwd().replace("\\", "/"),
+    }
+
+
+def main() -> None:
+    reset_user_ns()
+    version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
+    emit({"type": "ready", "language": "python", "version": version})
+
+    # Binary-safe line reads so Windows code pages do not reinterpret NDJSON.
+    stdin = sys.stdin.buffer
+    while True:
+        raw = stdin.readline()
+        if not raw:
+            break
+        try:
+            line = raw.decode("utf-8")
+        except UnicodeDecodeError:
+            line = raw.decode("utf-8", errors="replace")
+        if line.startswith("\ufeff"):
+            line = line[1:]
+        line = line.strip()
+        if not line:
+            continue
+
+        try:
+            req = json.loads(line)
+        except json.JSONDecodeError:
+            emit(
+                {
+                    "type": "result",
+                    "id": None,
+                    "error": "invalid request",
+                    "logs": [],
+                    "plot": None,
+                    "table": None,
+                    "env": [],
+                }
+            )
+            continue
+
+        if not isinstance(req, dict) or "op" not in req:
+            emit(
+                {
+                    "type": "result",
+                    "id": None,
+                    "error": "invalid request",
+                    "logs": [],
+                    "plot": None,
+                    "table": None,
+                    "env": [],
+                }
+            )
+            continue
+
+        op = req.get("op")
+        if op == "ping":
+            emit({"type": "pong", "id": req.get("id")})
+            continue
+        if op == "cwd":
+            emit(handle_cwd(req))
+            continue
+        if op == "reset":
+            reset_user_ns()
+            emit(
+                {
+                    "type": "result",
+                    "id": req.get("id"),
+                    "logs": ["Kernel cleared."],
+                    "plot": None,
+                    "table": None,
+                    "env": [],
+                    "error": None,
+                }
+            )
+            continue
+        if op == "eval":
+            try:
+                emit(run_eval(req))
+            except Exception as exc:
+                emit(
+                    {
+                        "type": "result",
+                        "id": req.get("id"),
+                        "logs": list(STATE["logs"]),
+                        "plot": STATE["plot"],
+                        "table": STATE["table"],
+                        "env": snapshot_env(),
+                        "error": str(exc),
+                    }
+                )
+            continue
+        if op == "complete":
+            try:
+                emit(run_complete(req))
+            except Exception as exc:
+                emit(
+                    {
+                        "type": "completions",
+                        "id": req.get("id"),
+                        "prefix": "",
+                        "items": [],
+                        "error": str(exc),
+                    }
+                )
+            continue
+
+        emit(
+            {
+                "type": "result",
+                "id": req.get("id"),
+                "error": f"unknown op: {op}",
+                "logs": [],
+                "plot": None,
+                "table": None,
+                "env": [],
+            }
+        )
+
+
+if __name__ == "__main__":
+    try:
+        main()
+    except Exception as exc:
+        emit_fatal(str(exc))

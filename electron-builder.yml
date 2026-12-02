@@ -19,10 +19,12 @@ files:
   - package.json
   - '!node_modules/**/*'
 
-# Rscript cannot read asar; ship worker.R as a real file under resources/.
+# Process kernels cannot read asar; ship workers as real files under resources/.
 extraResources:
   - from: kernel/r/worker.R
     to: kernel/r/worker.R
+  - from: kernel/python/worker.py
+    to: kernel/python/worker.py
 
 asar: true
 npmRebuild: false

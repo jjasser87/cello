@@ -89,6 +89,54 @@ const JS_KEYWORDS = new Set([
 
 const JS_BUILTINS = new Set(['true', 'false', 'null', 'undefined', 'NaN', 'Infinity'])
 
+const PY_KEYWORDS = new Set([
+  'False',
+  'None',
+  'True',
+  'and',
+  'as',
+  'assert',
+  'async',
+  'await',
+  'break',
+  'class',
+  'continue',
+  'def',
+  'del',
+  'elif',
+  'else',
+  'except',
+  'finally',
+  'for',
+  'from',
+  'global',
+  'if',
+  'import',
+  'in',
+  'is',
+  'lambda',
+  'nonlocal',
+  'not',
+  'or',
+  'pass',
+  'raise',
+  'return',
+  'try',
+  'while',
+  'with',
+  'yield',
+])
+
+const PY_BUILTINS = new Set([
+  'True',
+  'False',
+  'None',
+  'self',
+  'cls',
+  'NotImplemented',
+  'Ellipsis',
+])
+
 function isIdentStart(ch: string, language: KernelLanguage): boolean {
   if ((ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z') || ch === '_') return true
   // R allows `.` at the start of a name (e.g. `.GlobalEnv`, `...`).
@@ -199,6 +247,35 @@ function readOperator(code: string, start: number, language: KernelLanguage): st
       const end = rest.indexOf('%', 1)
       if (end > 0) return rest.slice(0, end + 1)
     }
+  } else if (language === 'python') {
+    const pyOps = [
+      '//=',
+      '**=',
+      '>>=',
+      '<<=',
+      ':=',
+      '//',
+      '**',
+      '==',
+      '!=',
+      '<=',
+      '>=',
+      '<<',
+      '>>',
+      '+=',
+      '-=',
+      '*=',
+      '/=',
+      '%=',
+      '&=',
+      '|=',
+      '^=',
+      '->',
+      '...',
+    ]
+    for (const op of pyOps) {
+      if (rest.startsWith(op)) return op
+    }
   } else {
     const jsOps = [
       '===',
@@ -246,6 +323,9 @@ function classifyIdent(
   if (language === 'r') {
     if (R_KEYWORDS.has(name)) return 'keyword'
     if (R_BUILTINS.has(name)) return 'builtin'
+  } else if (language === 'python') {
+    if (PY_KEYWORDS.has(name)) return 'keyword'
+    if (PY_BUILTINS.has(name)) return 'builtin'
   } else {
     if (JS_KEYWORDS.has(name)) return 'keyword'
     if (JS_BUILTINS.has(name)) return 'builtin'
@@ -287,7 +367,7 @@ export function tokenize(code: string, language: KernelLanguage): Token[] {
       continue
     }
 
-    if (language === 'r' && ch === '#') {
+    if ((language === 'r' || language === 'python') && ch === '#') {
       const text = readLineComment(code, i)
       tokens.push({ kind: 'comment', text })
       i += text.length
@@ -343,9 +423,12 @@ export function tokenize(code: string, language: KernelLanguage): Token[] {
 
     const op = readOperator(code, i, language)
     tokens.push({
-      kind: op.length === 1 && '.$?'.includes(op) && language === 'javascript'
-        ? 'punctuation'
-        : 'operator',
+      kind:
+        op.length === 1 &&
+        '.$?'.includes(op) &&
+        (language === 'javascript' || language === 'python')
+          ? 'punctuation'
+          : 'operator',
       text: op,
     })
     i += op.length

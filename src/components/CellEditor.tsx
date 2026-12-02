@@ -776,9 +776,14 @@ export function CellEditor({
         </span>
         <span
           className="cell-nav-kernel"
-          title={kernelDetail ?? kernelHint ?? (language === 'r' ? 'R' : 'JS')}
+          title={
+            kernelDetail ??
+            kernelHint ??
+            (language === 'r' ? 'R' : language === 'python' ? 'Python' : 'JS')
+          }
         >
-          {kernelHint ?? (language === 'r' ? 'R' : 'JS')}
+          {kernelHint ??
+            (language === 'r' ? 'R' : language === 'python' ? 'Python' : 'JS')}
         </span>
       </nav>
     </section>

@@ -7,6 +7,11 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { findRscript } from './findRscript.ts'
 import {
+  isProcessKernelLanguage,
+  type KernelHostStatus,
+  type ProcessKernelLanguage,
+} from './kernelContract.ts'
+import {
   normalizeCompletions,
   normalizeResult,
   type KernelCompleteResult,
@@ -17,8 +22,14 @@ import {
   type KernelTablePayload,
 } from './normalizeKernelResult.ts'
 import { normalizeRSource } from './normalizeRSource.ts'
+import {
+  PythonKernelProcess,
+  normalizePythonSource,
+  resolvePythonKernelPaths,
+  type CreatePythonKernelOptions,
+} from './pythonKernelProcess.ts'
 
-export type KernelLanguage = 'r' | 'javascript'
+export type KernelLanguage = 'r' | 'python' | 'javascript'
 export type {
   KernelCompleteResult,
   KernelCompletionItem,
@@ -26,8 +37,11 @@ export type {
   KernelPlotPayload,
   KernelRunResult,
   KernelTablePayload,
+  KernelHostStatus,
+  ProcessKernelLanguage,
 }
-export { normalizeCompletions, normalizeResult }
+export { normalizeCompletions, normalizeResult, isProcessKernelLanguage }
+export { resolvePythonKernelPaths }
 
 interface Pending {
   resolve: (value: Record<string, unknown>) => void
@@ -52,6 +66,8 @@ export type CreateKernelSessionOptions = {
   root?: string
   workerPath?: string
   libDir?: string
+  /** Packaged Python worker path (outside asar). */
+  pythonWorkerPath?: string
 }
 
 function defaultRoot(): string {
@@ -482,14 +498,16 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
 }
 
 /**
- * Shared R kernel session for Vite middleware and the Electron main process.
- * Same `/api/kernel/*` JSON contracts in both hosts.
+ * Shared multi-language kernel session for Vite middleware and Electron.
+ * Same `/api/kernel/*` JSON contracts in both hosts. Active process kernel
+ * is R or Python (one per project); JavaScript stays client-side.
  */
 export type KernelSession = {
   ensureStarted: () => Promise<void>
   stop: () => void
-  status: () => ReturnType<RKernelProcess['status']>
-  setProjectCwd: (cwd: string | null) => Promise<ReturnType<RKernelProcess['status']>>
+  status: () => KernelHostStatus
+  setLanguage: (language: ProcessKernelLanguage) => Promise<KernelHostStatus>
+  setProjectCwd: (cwd: string | null) => Promise<KernelHostStatus>
   /**
    * Handle a `/api/kernel*` request. Returns true when handled
    * (caller must not call `next` / continue).
@@ -497,37 +515,143 @@ export type KernelSession = {
   handleApi: (req: IncomingMessage, res: ServerResponse) => Promise<boolean>
 }
 
+function hostStatus(
+  active: ProcessKernelLanguage,
+  r: ReturnType<RKernelProcess['status']>,
+  py: ReturnType<PythonKernelProcess['status']>,
+): KernelHostStatus {
+  const current = active === 'python' ? py : r
+  return {
+    available: current.available,
+    language: active,
+    version: current.version,
+    message: current.message,
+    lastError: current.lastError,
+    rscriptPath: r.rscriptPath,
+    rscriptOverride: r.rscriptOverride,
+    pythonPath: py.executablePath,
+    pythonOverride: py.executableOverride,
+    projectCwd: current.projectCwd,
+  }
+}
+
 export function createKernelSession(options: CreateKernelSessionOptions = {}): KernelSession {
-  const kernel = new RKernelProcess(resolveKernelPaths(options))
+  const rKernel = new RKernelProcess(resolveKernelPaths(options))
+  const pythonOptions: CreatePythonKernelOptions = {
+    root: options.root,
+    workerPath: options.pythonWorkerPath,
+  }
+  const pyKernel = new PythonKernelProcess(resolvePythonKernelPaths(pythonOptions))
+  let activeLanguage: ProcessKernelLanguage = 'r'
+  let sharedProjectCwd: string | null = null
+
+  const activeKernel = () => (activeLanguage === 'python' ? pyKernel : rKernel)
+
+  const status = (): KernelHostStatus =>
+    hostStatus(activeLanguage, rKernel.status(), pyKernel.status())
+
+  const setLanguage = async (
+    language: ProcessKernelLanguage,
+  ): Promise<KernelHostStatus> => {
+    if (language === activeLanguage) {
+      try {
+        await activeKernel().ensureStarted()
+      } catch {
+        /* status surfaces the reason */
+      }
+      return status()
+    }
+    // Stop the idle sibling so only one process kernel runs for the project.
+    if (language === 'python') {
+      rKernel.stop()
+      activeLanguage = 'python'
+      if (sharedProjectCwd) await pyKernel.setProjectCwd(sharedProjectCwd)
+      try {
+        await pyKernel.ensureStarted()
+      } catch {
+        /* status */
+      }
+    } else {
+      pyKernel.stop()
+      activeLanguage = 'r'
+      if (sharedProjectCwd) await rKernel.setProjectCwd(sharedProjectCwd)
+      try {
+        await rKernel.ensureStarted()
+      } catch {
+        /* status */
+      }
+    }
+    return status()
+  }
 
   return {
-    ensureStarted: () => kernel.ensureStarted(),
-    stop: () => kernel.stop(),
-    status: () => kernel.status(),
-    setProjectCwd: (cwd) => kernel.setProjectCwd(cwd),
+    ensureStarted: () => activeKernel().ensureStarted(),
+    stop: () => {
+      rKernel.stop()
+      pyKernel.stop()
+    },
+    status,
+    setLanguage,
+    async setProjectCwd(cwd) {
+      sharedProjectCwd =
+        typeof cwd === 'string' && cwd.trim() ? path.resolve(cwd.trim()) : null
+      await rKernel.setProjectCwd(sharedProjectCwd)
+      await pyKernel.setProjectCwd(sharedProjectCwd)
+      return status()
+    },
     async handleApi(req, res) {
       const url = req.url?.split('?')[0] ?? ''
       if (!url.startsWith('/api/kernel')) return false
 
       try {
         if (req.method === 'GET' && url === '/api/kernel/status') {
-          if (!kernel.status().available && !kernel.status().message) {
+          if (!status().available && !status().message) {
             try {
-              await kernel.ensureStarted()
+              await activeKernel().ensureStarted()
             } catch {
               /* reported below */
             }
           }
-          sendJson(res, 200, kernel.status())
+          sendJson(res, 200, status())
           return true
         }
 
         if (req.method === 'POST' && url === '/api/kernel/config') {
-          const body = (await readJson(req)) as { rscriptPath?: string | null }
-          const raw = body.rscriptPath
-          const pathValue = raw === null || raw === undefined ? null : String(raw)
-          const status = await kernel.configure(pathValue)
-          sendJson(res, 200, status)
+          const body = (await readJson(req)) as {
+            language?: string | null
+            rscriptPath?: string | null
+            pythonPath?: string | null
+          }
+
+          if (body.language !== undefined && body.language !== null) {
+            if (!isProcessKernelLanguage(body.language)) {
+              sendJson(res, 400, {
+                error: `Unsupported process kernel language: ${String(body.language)}`,
+                ...status(),
+              })
+              return true
+            }
+            await setLanguage(body.language)
+          }
+
+          if (body.rscriptPath !== undefined) {
+            const raw = body.rscriptPath
+            const pathValue = raw === null ? null : String(raw)
+            await rKernel.configure(pathValue)
+          }
+          if (body.pythonPath !== undefined) {
+            const raw = body.pythonPath
+            const pathValue = raw === null ? null : String(raw)
+            await pyKernel.configure(pathValue)
+          }
+
+          // Warm the active kernel after path / language changes.
+          try {
+            await activeKernel().ensureStarted()
+          } catch {
+            /* status */
+          }
+          sendJson(res, 200, status())
           return true
         }
 
@@ -535,20 +659,29 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
           const body = (await readJson(req)) as { cwd?: string | null }
           const raw = body.cwd
           const cwdValue = raw === null || raw === undefined || raw === '' ? null : String(raw)
-          const status = await kernel.setProjectCwd(cwdValue)
-          sendJson(res, 200, status)
+          const next = await (async () => {
+            sharedProjectCwd =
+              cwdValue && cwdValue.trim() ? path.resolve(cwdValue.trim()) : null
+            await rKernel.setProjectCwd(sharedProjectCwd)
+            await pyKernel.setProjectCwd(sharedProjectCwd)
+            return status()
+          })()
+          sendJson(res, 200, next)
           return true
         }
 
         if (req.method === 'POST' && url === '/api/kernel/eval') {
           const body = (await readJson(req)) as { code?: string; cellId?: string }
-          const result = await kernel.eval(String(body.code ?? ''), String(body.cellId ?? ''))
+          const result = await activeKernel().eval(
+            String(body.code ?? ''),
+            String(body.cellId ?? ''),
+          )
           sendJson(res, 200, result)
           return true
         }
 
         if (req.method === 'POST' && url === '/api/kernel/reset') {
-          const result = await kernel.reset()
+          const result = await activeKernel().reset()
           sendJson(res, 200, result)
           return true
         }
@@ -558,10 +691,12 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
             cells?: { id: string; code: string }[]
           }
           const cells = Array.isArray(body.cells) ? body.cells : []
-          const result = await kernel.runAll(
+          const normalize =
+            activeLanguage === 'python' ? normalizePythonSource : normalizeRSource
+          const result = await activeKernel().runAll(
             cells.map((cell) => ({
               id: String(cell.id),
-              code: normalizeRSource(String(cell.code ?? '')),
+              code: normalize(String(cell.code ?? '')),
             })),
           )
           sendJson(res, 200, result)
@@ -571,12 +706,14 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
         if (req.method === 'POST' && url === '/api/kernel/complete') {
           const body = (await readJson(req)) as { code?: string; cursor?: number }
           const code = String(body.code ?? '')
+          const normalize =
+            activeLanguage === 'python' ? normalizePythonSource : normalizeRSource
           const cursor =
             typeof body.cursor === 'number' && Number.isFinite(body.cursor)
               ? Math.max(0, Math.floor(body.cursor))
-              : normalizeRSource(code).length
+              : normalize(code).length
           try {
-            const result = await kernel.complete(code, cursor)
+            const result = await activeKernel().complete(code, cursor)
             sendJson(res, 200, result)
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err)
@@ -584,7 +721,7 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
               items: [],
               prefix: '',
               error: message,
-              ...kernel.status(),
+              ...status(),
             })
           }
           return true
@@ -593,7 +730,7 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
         sendJson(res, 404, { error: 'not found' })
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
-        sendJson(res, 503, { error: message, ...kernel.status() })
+        sendJson(res, 503, { error: message, ...status() })
       }
       return true
     },
@@ -604,9 +741,9 @@ export function rKernelPlugin(): Plugin {
   const session = createKernelSession()
 
   return {
-    name: 'cello-r-kernel',
+    name: 'cello-kernel',
     configureServer(server) {
-      // Probe availability in the background so the first Run is warm when R works.
+      // Probe the default R kernel in the background; Python starts on demand.
       void session.ensureStarted().catch(() => {
         /* status endpoint surfaces the reason */
       })
