@@ -180,6 +180,13 @@ npx electron-builder --win portable --x64   # release/Cello-Portable-*.exe
 npx electron-builder --win zip --x64        # release/Cello-*.zip (unpacked dir)
 ```
 
+**macOS app icon:** `build/icon.icns` (and `build/icon.png`) are the official Cello mark from the Notion project page. `electron-builder.yml` → `mac.icon` points at the `.icns`. Package on a Mac with:
+
+```bash
+npm run desktop:dist:prepare
+npx electron-builder --mac
+```
+
 Auto-update / code signing are not in this slice yet.
 
 ## Develop (JS-only fallback)
