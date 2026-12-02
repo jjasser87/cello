@@ -592,7 +592,7 @@ function _cello_export(rows, name::AbstractString="data")
     mkpath(BRIDGE_DIR)
     path = bridge_file_path(safe_name)
     write(path, json_encode(doc))
-    append_log!("cello.export → $(replace(path, '\\' => '/'))")
+    append_log!("cello.export -> $(replace(path, '\\' => '/'))")
     return table
 end
 
@@ -615,7 +615,7 @@ function _cello_load(name)
     catch
     end
     set_table_artifact!(native, table_name)
-    append_log!("cello.load ← $(replace(path, '\\' => '/'))")
+    append_log!("cello.load <- $(replace(path, '\\' => '/'))")
     return native
 end
 
