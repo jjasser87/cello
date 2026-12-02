@@ -21,6 +21,16 @@ export type CelloDesktopApi = {
       }
     | { ok: false; error: string; cancelled?: boolean }
   >
+  /** Pick a parent directory, create `name/` inside it, write cello.json + .cello/. */
+  createProjectFolder?: (name: string) => Promise<
+    | {
+        ok: true
+        root: string
+        manifestText: string | null
+        created: boolean
+      }
+    | { ok: false; error: string; cancelled?: boolean }
+  >
   listFolder?: (
     root: string,
     options?: { showSidecar?: boolean; maxDepth?: number },
