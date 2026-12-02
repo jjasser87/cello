@@ -598,7 +598,7 @@ cello_bridge_export <- function(rows, name = "data") {
   dir.create(.CELLO_BRIDGE_DIR, recursive = TRUE, showWarnings = FALSE)
   path <- bridge_file_path(safe_name)
   jsonlite::write_json(doc, path, auto_unbox = TRUE, null = "null", digits = NA)
-  append_log(paste0("cello.export → ", gsub("\\\\", "/", path)))
+  append_log(paste0("cello.export -> ", gsub("\\\\", "/", path)))
   invisible(.cello_state$table)
 }
 
@@ -622,7 +622,7 @@ cello_bridge_import <- function(name) {
   df <- rows_to_data_frame(doc$columns, doc$rows)
   assign(table_name, df, envir = .GlobalEnv)
   set_table_artifact(df, table_name)
-  append_log(paste0("cello.import ← ", gsub("\\\\", "/", path)))
+  append_log(paste0("cello.import <- ", gsub("\\\\", "/", path)))
   df
 }
 

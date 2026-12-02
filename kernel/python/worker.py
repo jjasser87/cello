@@ -39,8 +39,11 @@ STATE: dict[str, Any] = {
 
 
 def emit(obj: dict[str, Any]) -> None:
-    sys.stdout.write(json.dumps(obj, ensure_ascii=False, default=str) + "\n")
-    sys.stdout.flush()
+    # Write UTF-8 bytes so Windows code pages cannot UnicodeEncodeError on logs
+    # (e.g. bridge paths / non-ASCII previews) and fatal-exit the worker.
+    line = json.dumps(obj, ensure_ascii=False, default=str) + "\n"
+    sys.stdout.buffer.write(line.encode("utf-8"))
+    sys.stdout.buffer.flush()
 
 
 def emit_fatal(message: str) -> None:
@@ -220,7 +223,7 @@ def cello_bridge_export(rows: Any, name: str = "data") -> dict[str, Any]:
     path = bridge_file_path(safe_name)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, allow_nan=False)
-    append_log(f"cello.export → {path.replace(chr(92), '/')}")
+    append_log(f"cello.export -> {path.replace(chr(92), '/')}")
     return table
 
 
@@ -245,12 +248,12 @@ def cello_bridge_import(name: str) -> Any:
         frame = pd.DataFrame(native, columns=columns)
         USER_NS[table_name] = frame
         _set_table_artifact(frame, table_name)
-        append_log(f"cello.load ← {path.replace(chr(92), '/')}")
+        append_log(f"cello.load <- {path.replace(chr(92), '/')}")
         return frame
     except Exception:
         USER_NS[table_name] = native
         _set_table_artifact(native, table_name)
-        append_log(f"cello.load ← {path.replace(chr(92), '/')}")
+        append_log(f"cello.load <- {path.replace(chr(92), '/')}")
         return native
 
 

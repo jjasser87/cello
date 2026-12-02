@@ -60,6 +60,11 @@ describe('PythonKernelProcess', () => {
       assert.equal(table.table?.name, 'rows')
       assert.equal(table.table?.rows.length, 2)
 
+      // Regression: NDJSON emit must survive non-ASCII logs on Windows code pages.
+      const unicode = await kernel.eval('print("café → bridge")\n"ok"', 'cell_unicode')
+      assert.equal(unicode.error, undefined, unicode.error)
+      assert.ok(unicode.logs.some((line) => line.includes('café') || line.includes('bridge')))
+
       const boom = await kernel.eval('raise ValueError("nope")', 'cell_4')
       assert.ok(boom.error)
       assert.match(boom.error ?? '', /ValueError|nope/)
