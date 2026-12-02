@@ -134,12 +134,14 @@ html,
 body,
 #root {
   margin: 0;
+  height: 100%;
   min-height: 100%;
   background: var(--bg);
 }
 
 body {
   min-height: 100vh;
+  min-height: 100dvh;
 }
 
 button,
@@ -200,10 +202,14 @@ code,
 }
 
 .app-shell {
+  /* Prefer dvh so mobile browser chrome does not leave a phantom band; 100vh fallback. */
   min-height: 100vh;
+  min-height: 100dvh;
   height: 100vh;
+  height: 100dvh;
   display: flex;
   flex-direction: column;
+  overflow: hidden;
   background:
     radial-gradient(900px 420px at 0% 0%, var(--shell-glow-a), transparent 55%),
     radial-gradient(700px 380px at 100% 100%, var(--shell-glow-b), transparent 50%),
@@ -230,7 +236,8 @@ html.is-desktop-darwin .window-chrome-drag {
 }
 
 .workspace {
-  flex: 1 1 auto;
+  /* flex-basis 0 — avoid content-sized basis that hugs the cell and leaves an empty band. */
+  flex: 1 1 0;
   min-height: 0;
   /* Fill the OS window; page-scroll only when the cluster min-size exceeds it. */
   display: flex;
@@ -242,17 +249,22 @@ html.is-desktop-darwin .window-chrome-drag {
 /*
  * Desktop shell fills the OS window (no content-hug). Editor writing surface
  * stays 80ch; helpers/ribbon stretch with the taller lane.
+ * Keep 100vh/100dvh (not bare height:100%) so Electron maximize cannot
+ * collapse the percentage chain to content height.
  */
 html.is-desktop,
 html.is-desktop body,
 html.is-desktop #root {
   height: 100%;
+  height: 100vh;
+  height: 100dvh;
   min-height: 100%;
   overflow: hidden;
 }
 
 html.is-desktop .app-shell {
-  height: 100%;
+  height: 100vh;
+  height: 100dvh;
   min-height: 100%;
   width: 100%;
   max-width: none;
@@ -260,6 +272,7 @@ html.is-desktop .app-shell {
 }
 
 html.is-desktop .workspace {
+  flex: 1 1 0;
   min-height: 0;
   width: 100%;
   max-width: none;
@@ -286,28 +299,27 @@ html.is-desktop .workspace {
   display: flex;
   flex-direction: column;
   align-items: flex-start;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
-  height: 100%;
   width: max-content;
   max-width: none;
 }
 
 /*
  * Code-area frame + ribbon (+ expanded panel) as one cluster.
- * Lane height flexes with the window; side shell is absolute so ribbon
- * corners stay flush with the cell frame.
+ * Lane is a column flex with basis 0 so it consumes leftover height even when
+ * percentage heights would collapse to content. Side shell stays absolute so
+ * ribbon corners remain flush with the cell frame.
  * Dock side (data-dock on .workspace) reserves padding for the helper cluster.
  * Default dock: right (helpers expand rightward).
  */
 .workspace-lane {
   position: relative;
-  display: block;
-  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
   width: max-content;
   max-width: none;
-  /* flex + height:0 → consume remaining cluster height without content grow */
-  height: 0;
   min-height: max(220px, var(--ribbon-track-min));
   padding-left: 0;
   padding-right: var(--ribbon-width);
@@ -358,10 +370,13 @@ html.is-desktop .workspace {
 }
 
 .main-window {
+  /* Flex-grow inside the lane — height tracks the OS window, not line count. */
+  position: relative;
   display: block;
-  /* Fill the lane height so ribbon/helpers stretch with the OS window. */
-  height: 100%;
-  min-height: max(220px, var(--ribbon-track-min));
+  flex: 1 1 0;
+  align-self: flex-start;
+  height: auto;
+  min-height: 0;
   /*
    * Size with the same mono metrics as .code-area so the frame + ribbon
    * sit flush with the 80-column writing surface.
@@ -371,8 +386,8 @@ html.is-desktop .workspace {
   font-size: 0.92rem;
   width: var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)));
   min-width: var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)));
+  max-width: none;
   padding: 0;
-  position: relative;
 }
 
 .visually-hidden {
@@ -467,9 +482,8 @@ html.is-desktop .workspace {
   flex-direction: column;
   align-items: flex-start;
   gap: 0.28rem;
-  flex: 1 1 auto;
+  flex: 1 1 0;
   min-height: 0;
-  height: 100%;
   padding-top: 0;
   width: max-content;
   max-width: none;
@@ -574,13 +588,14 @@ html.is-desktop .workspace {
  * textarea still owns the 80ch + padding metrics the ribbon pins to.
  */
 .code-surface {
-  position: relative;
+  /* Fill .main-window (absolute lane frame); overflow scrolls inside .code-area. */
+  position: absolute;
+  inset: 0;
   display: block;
-  width: max-content;
+  width: auto;
   max-width: none;
-  /* Fill lane height; overflow scrolls inside .code-area / .stage-surface. */
-  height: 100%;
-  min-height: max(220px, var(--ribbon-track-min));
+  height: auto;
+  min-height: 0;
   /* Default (right dock): left corners only — right edge meets the ribbon flush. */
   border-radius: var(--radius) 0 0 var(--radius);
   border: var(--cell-border) solid var(--line);
@@ -1157,7 +1172,6 @@ html.is-desktop .workspace {
 
 .workspace[data-dock='top'] .code-surface,
 .workspace[data-dock='bottom'] .code-surface {
-  min-height: 220px;
   border-left-color: var(--line);
   border-right-color: var(--line);
 }
