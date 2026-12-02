@@ -29,8 +29,11 @@ contextBridge.exposeInMainWorld('celloDesktop', {
   openFolder() {
     return ipcRenderer.invoke('cello:open-folder')
   },
-  createProjectFolder(name) {
-    return ipcRenderer.invoke('cello:create-project-folder', { name })
+  pickDirectory() {
+    return ipcRenderer.invoke('cello:pick-directory')
+  },
+  createProjectFolder(name, parent) {
+    return ipcRenderer.invoke('cello:create-project-folder', { name, parent })
   },
   listFolder(root, options) {
     return ipcRenderer.invoke('cello:list-folder', { root, ...(options || {}) })

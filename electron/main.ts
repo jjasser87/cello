@@ -459,25 +459,36 @@ function registerProjectIpc() {
     }
   })
 
-  ipcMain.handle('cello:create-project-folder', async (event, payload: unknown) => {
-    const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
-    const folderName = sanitizeProjectFolderName(body.name)
+  ipcMain.handle('cello:pick-directory', async (event) => {
     const win = windowFromEvent(event)
     const result = win
       ? await dialog.showOpenDialog(win, {
-          title: 'Choose where to create the project folder',
-          buttonLabel: 'Create here',
+          title: 'Choose parent folder',
+          buttonLabel: 'Choose this folder',
           properties: ['openDirectory', 'createDirectory'],
         })
       : await dialog.showOpenDialog({
-          title: 'Choose where to create the project folder',
-          buttonLabel: 'Create here',
+          title: 'Choose parent folder',
+          buttonLabel: 'Choose this folder',
           properties: ['openDirectory', 'createDirectory'],
         })
     if (result.canceled || !result.filePaths[0]) {
       return { ok: false as const, error: 'Cancelled', cancelled: true as const }
     }
-    const parent = path.resolve(result.filePaths[0])
+    return { ok: true as const, path: path.resolve(result.filePaths[0]) }
+  })
+
+  ipcMain.handle('cello:create-project-folder', async (_event, payload: unknown) => {
+    const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const folderName = sanitizeProjectFolderName(body.name)
+    const parentRaw = typeof body.parent === 'string' ? body.parent.trim() : ''
+    if (!parentRaw) {
+      return {
+        ok: false as const,
+        error: 'Choose a parent folder before creating the project.',
+      }
+    }
+    const parent = path.resolve(parentRaw)
     const root = path.join(parent, folderName)
     // If the target already exists with a Cello project, open it instead of clobbering.
     const ensured = await ensureFolderProject(root, folderName)

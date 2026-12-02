@@ -887,11 +887,12 @@ export function useWorkspace() {
 
   const createFolderProject = useCallback(async (
     name: string,
+    parent: string,
   ): Promise<
     | { ok: true; created: boolean }
     | { ok: false; error: string; cancelled?: boolean; inMemoryName?: string }
   > => {
-    const picked = await createProjectFolder(name)
+    const picked = await createProjectFolder(name, parent)
     if (!picked.ok) {
       if (picked.error.startsWith('WEB_IN_MEMORY:')) {
         return {

@@ -69,18 +69,63 @@ export async function openProjectFolder(): Promise<OpenFolderResult> {
   return normalizeFolderPick(await api.openFolder(), 'Could not open folder')
 }
 
+export type PickParentResult =
+  | { ok: true; path: string }
+  | { ok: false; error: string; cancelled?: boolean }
+
+/** Web FS Access handles keyed by the display path returned from pickParentDirectory. */
+const webParentHandles = new Map<string, FileSystemDirectoryHandle>()
+
 /**
- * Create a new project folder under a parent directory the user picks.
- * Desktop: native parent picker + mkdir. Web: directory picker or path prompt.
+ * Ask the user to choose a parent directory (no project write).
+ * Desktop: native folder dialog. Web: directory picker (stores handle for later create).
  */
-export async function createProjectFolder(name: string): Promise<OpenFolderResult> {
+export async function pickParentDirectory(): Promise<PickParentResult> {
+  const api = desktop()
+  if (api?.pickDirectory) {
+    const picked = await api.pickDirectory()
+    if (!picked || !picked.ok) {
+      if (picked && 'cancelled' in picked && picked.cancelled) {
+        return { ok: false, error: 'Cancelled', cancelled: true }
+      }
+      return { ok: false, error: picked?.error ?? 'Could not choose folder' }
+    }
+    return { ok: true, path: picked.path }
+  }
+  return pickParentDirectoryWeb()
+}
+
+async function pickParentDirectoryWeb(): Promise<PickParentResult> {
+  const picked = await pickDirectoryViaFileSystemAccess()
+  if (picked.ok === false) return picked
+  const token = `web:${picked.handle.name || 'folder'}:${Math.random().toString(36).slice(2, 8)}`
+  webParentHandles.set(token, picked.handle)
+  // Prefer a readable label; real OS path is unavailable in the browser.
+  return { ok: true, path: token }
+}
+
+/**
+ * Create a new project folder under an already-chosen parent path.
+ * Parent must come from pickParentDirectory — never invent a default location.
+ */
+export async function createProjectFolder(
+  name: string,
+  parent: string,
+): Promise<OpenFolderResult> {
   const folderName = sanitizeFolderName(name)
+  const parentPath = parent.trim()
+  if (!parentPath) {
+    return {
+      ok: false,
+      error: 'Choose a parent folder before creating the project.',
+    }
+  }
   const api = desktop()
   if (!api?.createProjectFolder) {
-    return createProjectFolderWeb(folderName)
+    return createProjectFolderWeb(folderName, parentPath)
   }
   return normalizeFolderPick(
-    await api.createProjectFolder(folderName),
+    await api.createProjectFolder(folderName, parentPath),
     'Could not create project folder',
   )
 }
@@ -91,25 +136,23 @@ async function openProjectFolderWeb(): Promise<OpenFolderResult> {
   return ensureManifestInDirectoryHandle(picked.handle, picked.handle.name || 'project')
 }
 
-async function createProjectFolderWeb(folderName: string): Promise<OpenFolderResult> {
-  const picked = await pickDirectoryViaFileSystemAccess()
-  if (picked.ok === false) {
-    // Last-resort web path: prompt for a display name and signal in-memory create.
-    if (picked.cancelled) return picked
-    const prompted = window.prompt(
-      'Desktop folder create is unavailable here. Enter a project name to start in memory (Save downloads a .cello file):',
-      folderName,
-    )
-    if (prompted === null) return { ok: false, error: 'Cancelled', cancelled: true }
+async function createProjectFolderWeb(
+  folderName: string,
+  parentPath: string,
+): Promise<OpenFolderResult> {
+  const handle = webParentHandles.get(parentPath)
+  if (!handle) {
+    // No prior picker result — require an explicit location (no silent default).
     return {
       ok: false,
-      error: `WEB_IN_MEMORY:${sanitizeFolderName(prompted || folderName)}`,
+      error: 'Choose a parent folder before creating the project.',
     }
   }
-  // Parent directory from the picker → create/open the named child folder inside it.
   try {
-    const child = await picked.handle.getDirectoryHandle(folderName, { create: true })
-    return ensureManifestInDirectoryHandle(child, folderName)
+    const child = await handle.getDirectoryHandle(folderName, { create: true })
+    const result = await ensureManifestInDirectoryHandle(child, folderName)
+    webParentHandles.delete(parentPath)
+    return result
   } catch (err) {
     return {
       ok: false,
