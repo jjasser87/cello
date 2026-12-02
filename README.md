@@ -2,7 +2,7 @@
 
 **One cell. Full focus.**
 
-Cello is a minimalist, cell-based development environment. The main window stays on a single active cell; everything else — history, plots, files, environment, data, script flow, console, and an agent — lives behind a thin side ribbon you expand when you need it.
+Cello is a minimalist, cell-based development environment. The main window stays on a single active cell; everything else — plots, files, environment, data, script flow, console, and an agent — lives behind a thin side ribbon you expand when you need it.
 
 ## v0.1
 
@@ -11,15 +11,14 @@ Cello is a minimalist, cell-based development environment. The main window stays
 - Side ribbon collapsed by default; click a mode to expand (click again / Collapse to return)
 - Plain-text scripts with `# %%` (R / Python / Julia) or `// %%` (JS) cell markers
 - Focused cell editor with rename / reorder / run
-- Panels: Cells, Explain, History, Plot, Files, Env, Data, Flow (auto Mermaid-style cell graph), Console, Agent — fixed size, no nested scrollbar chrome (Flow grows with the cell / page scroll)
+- Panels: Cells, Explain, Plot, Files, Env, Data, Flow (auto Mermaid-style cell graph), Console, Agent — fixed size, no nested scrollbar chrome (Flow grows with the cell / page scroll)
 - **Explain** — per-cell Markdown purpose doc (Purpose / Inputs / Outputs / …) plus feedback comments for focus auditing
 - **R, Python, and Julia kernels** (local process via Vite / Electron host) plus in-browser JavaScript fallback — one language per project
 - `cello.plot` / `cello.table` helpers across kernels
 - Native R graphics capture: base `plot()` / printed `ggplot()` appear in Plot (PNG via the R worker); Python captures matplotlib figures when matplotlib is installed; Julia ships structured `cello.plot` (Plots.jl PNG deferred)
 - Native table capture: R `data.frame` / tibble / `matrix`, Python list-of-dicts (and pandas DataFrame when installed), Julia `Vector{Dict}` / `NamedTuple` rows, plus `cello.table`
 - Plot + data panels auto-expand when a cell produces them
-- **History** is code history only (prior cell source); selecting a version restores that source into the cell
-- **Plot / Console / Data** each retain prior outputs for the selected cell; selecting an older item restores the code that produced it
+- **Code history** is prior cell source / runs (sidecar); **Plot / Console / Data** each keep their own prior outputs and expose them as a compact **History** drop-down at the bottom of that panel — browse restores the producing code; **Revert** restores that point and deletes newer entries
 - Command palette / settings entry via ⌘/Ctrl+Shift+P (panels, Explain cell, run, language, prefs stub)
 - Compact cell nav under the editor: prev/next + Alt+↑/↓ (palette Navigate commands too)
 - **Files** ribbon panel — real disk tree when a folder project is open; New / Save / **Open folder** / Open `.cello` from the command palette

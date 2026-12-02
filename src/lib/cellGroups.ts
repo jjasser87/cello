@@ -286,7 +286,7 @@ export function toggleGroupCollapsed(cells: Cell[], groupId: string): Cell[] {
 }
 
 /**
- * Cell ids whose Plot / Data / Console / History belong with the selection.
+ * Cell ids whose Plot / Data / Console artifacts belong with the selection.
  * Stages have no own artifacts — return their children's ids instead.
  */
 export function artifactScopeIds(cells: Cell[], activeCellId: string): string[] {

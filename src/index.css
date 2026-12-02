@@ -583,7 +583,6 @@ html.is-desktop .workspace {
 }
 
 .stack-ops,
-.history-nav,
 .ai-compose {
   display: flex;
   align-items: center;
@@ -1466,6 +1465,14 @@ html.is-desktop .workspace {
  * fade cue appears when more output sits below the fold.
  */
 .side-panel-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Scroll region only — history dropdown sits below so fade never covers it. */
+.side-panel-scroll-main {
   position: relative;
   flex: 1 1 auto;
   min-height: 0;
@@ -1516,6 +1523,61 @@ html.is-desktop .workspace {
   opacity: 1;
 }
 
+/* Compact prior-output picker at the bottom of Plot / Console / Data. */
+.panel-history-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.45rem 0.75rem;
+  border-top: 1px solid var(--line);
+  background: color-mix(in srgb, var(--bg-panel) 92%, var(--bg-elevated));
+}
+
+.panel-history-label {
+  display: flex;
+  align-items: center;
+  gap: 0.4rem;
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.panel-history-caption {
+  flex-shrink: 0;
+  font-size: 0.68rem;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+.panel-history-select {
+  flex: 1 1 auto;
+  min-width: 0;
+  max-width: 100%;
+  padding: 0.28rem 0.45rem;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: var(--bg-code);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+}
+
+.panel-history-select:focus {
+  outline: 1px solid color-mix(in srgb, var(--wood) 55%, transparent);
+  outline-offset: 1px;
+}
+
+.panel-history-bar .history-revert-btn {
+  margin-top: 0;
+  flex-shrink: 0;
+}
+
+.panel-output-meta {
+  display: flex;
+  flex-direction: column;
+  gap: 0.15rem;
+}
+
 .console-panel {
   min-height: 0;
 }
@@ -1536,7 +1598,6 @@ html.is-desktop .workspace {
 
 .stack-list,
 .structure-panel,
-.history-panel,
 .plot-panel,
 .data-panel,
 .env-panel,
@@ -1999,15 +2060,6 @@ html.is-desktop .workspace {
 
 .status-dot.status-running {
   background: var(--wood-bright);
-}
-
-.history-nav {
-  justify-content: space-between;
-  align-items: flex-start;
-}
-
-.history-restore-hint {
-  margin: 0.25rem 0 0;
 }
 
 .history-revert-btn {

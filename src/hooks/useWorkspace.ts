@@ -270,7 +270,7 @@ function applyRunToState(
     activePanel = 'data'
     sidePanelOpen = true
   } else if (result.error) {
-    activePanel = 'history'
+    activePanel = 'console'
     sidePanelOpen = true
   }
 
@@ -1199,7 +1199,7 @@ export function useWorkspace() {
               error: err instanceof Error ? err.message : String(err),
             }
           }
-          // Select the producing/failing child so Plot/Data/Console/History match.
+          // Select the producing/failing child so Plot/Data/Console match.
           setState((prev) => ({
             ...applyRunToState(prev, {
               cellId: kid.id,
@@ -1359,7 +1359,7 @@ export function useWorkspace() {
             activePanel = 'data'
             sidePanelOpen = true
           } else if (last?.error) {
-            activePanel = 'history'
+            activePanel = 'console'
             sidePanelOpen = true
           }
 
@@ -1524,7 +1524,7 @@ export function useWorkspace() {
             activePanel = 'data'
             sidePanelOpen = true
           } else if (last?.error) {
-            activePanel = 'history'
+            activePanel = 'console'
             sidePanelOpen = true
           }
 

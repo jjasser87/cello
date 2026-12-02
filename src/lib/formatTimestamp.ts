@@ -1,4 +1,4 @@
-/** Dense date+time for History / Plot / Console / Data panel rows. */
+/** Dense date+time for Plot / Console / Data panel history rows. */
 const PANEL_TIMESTAMP_OPTIONS: Intl.DateTimeFormatOptions = {
   month: 'short',
   day: 'numeric',

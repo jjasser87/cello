@@ -59,7 +59,6 @@ export type CelloProject = CelloProjectV1
 const PANEL_IDS: PanelId[] = [
   'cells',
   'explain',
-  'history',
   'plot',
   'files',
   'env',
@@ -251,6 +250,8 @@ function normalizeLanguage(raw: unknown, scriptPath: string): KernelLanguage {
 }
 
 function normalizePanel(raw: unknown): PanelId {
+  // Legacy ribbon History panel → Console (prior outputs live in helper dropdowns).
+  if (raw === 'history') return 'console'
   return typeof raw === 'string' && PANEL_IDS.includes(raw as PanelId)
     ? (raw as PanelId)
     : 'cells'
