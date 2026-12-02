@@ -21,8 +21,18 @@ export type CelloDesktopApi = {
       }
     | { ok: false; error: string; cancelled?: boolean }
   >
-  /** Pick a parent directory, create `name/` inside it, write cello.json + .cello/. */
-  createProjectFolder?: (name: string) => Promise<
+  /** Pick a parent directory only (no project write). */
+  pickDirectory?: () => Promise<
+    { ok: true; path: string } | { ok: false; error: string; cancelled?: boolean }
+  >
+  /**
+   * Create `name/` under an already-chosen parent path, write cello.json + .cello/.
+   * Parent must come from a prior user pick — never invent a default.
+   */
+  createProjectFolder?: (
+    name: string,
+    parent: string,
+  ) => Promise<
     | {
         ok: true
         root: string

@@ -3332,3 +3332,31 @@ html.is-desktop .workspace {
 .new-project-actions {
   margin-top: 0.25rem;
 }
+
+.new-project-parent-path {
+  margin: 0;
+  padding: 0.45rem 0.55rem;
+  border: 1px dashed rgba(196, 138, 58, 0.4);
+  border-radius: 4px;
+  background: var(--bg-code);
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 0.76rem;
+  line-height: 1.4;
+  word-break: break-all;
+}
+
+.new-project-parent-path.is-empty {
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-style: italic;
+}
+
+.new-project-preview code {
+  word-break: break-all;
+}
+
+.new-project-actions .palette-pref-action:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}

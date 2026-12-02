@@ -1,9 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
+import { joinProjectPath, pickParentDirectory, sanitizeFolderName } from '../lib/projectFs'
 
 export type NewProjectChoice = 'create-folder' | 'use-existing'
 
 export type NewProjectDialogResult =
-  | { action: 'create-folder'; name: string }
+  | { action: 'create-folder'; name: string; parent: string }
   | { action: 'use-existing' }
   | { action: 'cancel' }
 
@@ -11,14 +12,36 @@ interface NewProjectDialogProps {
   onResolve: (result: NewProjectDialogResult) => void
 }
 
+/** Human-readable parent label (desktop absolute path, or browser folder name). */
+function formatParentLabel(path: string): string {
+  if (path.startsWith('web:')) {
+    const name = path.split(':')[1] || 'folder'
+    return `${name} (chosen in browser)`
+  }
+  return path
+}
+
+function formatCreatePreview(parent: string, folderName: string): string {
+  if (parent.startsWith('web:')) {
+    const name = parent.split(':')[1] || 'folder'
+    return `${name}/${folderName}`
+  }
+  return joinProjectPath(parent, folderName)
+}
+
 /**
  * Settings / palette “New project” chooser: create a folder or use an existing one.
+ * Create folder requires an explicit parent location before Create is enabled.
  */
 export function NewProjectDialog({ onResolve }: NewProjectDialogProps) {
   const titleId = useId()
   const nameId = useId()
+  const parentId = useId()
   const [choice, setChoice] = useState<NewProjectChoice>('create-folder')
   const [name, setName] = useState('untitled')
+  const [parent, setParent] = useState<string | null>(null)
+  const [picking, setPicking] = useState(false)
+  const [pickError, setPickError] = useState<string | null>(null)
   const nameRef = useRef<HTMLInputElement>(null)
   const firstOptionRef = useRef<HTMLButtonElement>(null)
 
@@ -30,10 +53,34 @@ export function NewProjectDialog({ onResolve }: NewProjectDialogProps) {
     return () => cancelAnimationFrame(frame)
   }, [choice])
 
+  const folderName = sanitizeFolderName(name)
+  const parentLabel = parent ? formatParentLabel(parent) : null
+  const previewPath = parent ? formatCreatePreview(parent, folderName) : null
+  const canCreate = Boolean(parent) && !picking
+
+  const pickParent = async () => {
+    setPicking(true)
+    setPickError(null)
+    try {
+      const picked = await pickParentDirectory()
+      if (!picked.ok) {
+        if (picked.cancelled) return
+        setPickError(picked.error)
+        return
+      }
+      setParent(picked.path)
+    } finally {
+      setPicking(false)
+    }
+  }
+
   const continueAction = () => {
     if (choice === 'create-folder') {
-      const trimmed = name.trim() || 'untitled'
-      onResolve({ action: 'create-folder', name: trimmed })
+      if (!parent) {
+        setPickError('Choose where to create the folder first.')
+        return
+      }
+      onResolve({ action: 'create-folder', name: folderName, parent })
       return
     }
     onResolve({ action: 'use-existing' })
@@ -98,7 +145,7 @@ export function NewProjectDialog({ onResolve }: NewProjectDialogProps) {
             >
               <span className="new-project-choice-title">Create folder</span>
               <span className="new-project-choice-desc muted small">
-                Pick a parent location and create a new folder with a fresh Cello project inside.
+                You choose the parent folder. Cello creates a new named folder inside it.
               </span>
             </button>
 
@@ -118,25 +165,67 @@ export function NewProjectDialog({ onResolve }: NewProjectDialogProps) {
           </div>
 
           {choice === 'create-folder' ? (
-            <label className="palette-pref-stack" htmlFor={nameId}>
-              <span className="palette-pref-label">Folder name</span>
-              <input
-                ref={nameRef}
-                id={nameId}
-                className="palette-pref-input"
-                type="text"
-                value={name}
-                onChange={(event) => setName(event.target.value)}
-                placeholder="untitled"
-                spellCheck={false}
-                autoComplete="off"
-              />
-            </label>
+            <>
+              <label className="palette-pref-stack" htmlFor={nameId}>
+                <span className="palette-pref-label">Folder name</span>
+                <input
+                  ref={nameRef}
+                  id={nameId}
+                  className="palette-pref-input"
+                  type="text"
+                  value={name}
+                  onChange={(event) => setName(event.target.value)}
+                  placeholder="untitled"
+                  spellCheck={false}
+                  autoComplete="off"
+                />
+              </label>
+
+              <div className="palette-pref-stack" id={parentId}>
+                <span className="palette-pref-label">Create inside</span>
+                <p
+                  className={`new-project-parent-path ${parent ? '' : 'is-empty'}`}
+                  aria-live="polite"
+                >
+                  {parentLabel ?? 'No location chosen yet — pick a parent folder.'}
+                </p>
+                <div className="palette-pref-row">
+                  <button
+                    type="button"
+                    className="palette-pref-action"
+                    disabled={picking}
+                    onClick={() => void pickParent()}
+                  >
+                    {parent ? 'Change location…' : 'Choose location…'}
+                  </button>
+                </div>
+                {previewPath ? (
+                  <p className="palette-settings-note muted small new-project-preview">
+                    Will create: <code>{previewPath}</code>
+                  </p>
+                ) : (
+                  <p className="palette-settings-note muted small">
+                    Required: choose where on disk the new folder should be created. There is no
+                    default location.
+                  </p>
+                )}
+                {pickError ? (
+                  <p className="palette-settings-status is-warn muted small" role="alert">
+                    {pickError}
+                  </p>
+                ) : null}
+              </div>
+            </>
           ) : null}
 
           <div className="palette-pref-row new-project-actions">
-            <button type="button" className="palette-pref-action" onClick={continueAction}>
-              Continue
+            <button
+              type="button"
+              className="palette-pref-action"
+              disabled={choice === 'create-folder' && !canCreate}
+              onClick={continueAction}
+            >
+              {choice === 'create-folder' ? 'Create' : 'Continue'}
             </button>
             <button
               type="button"

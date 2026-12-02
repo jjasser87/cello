@@ -121,23 +121,29 @@ export default function App() {
         })
         return
       }
-      void api.createFolderProject(result.name).then((created) => {
-        if (created.ok) return
-        if (created.cancelled) return
-        if (created.inMemoryName) {
-          api.newProject(undefined, created.inMemoryName)
-          return
-        }
-        if (created.error.startsWith('WEB_IN_MEMORY:')) {
-          api.newProject(undefined, created.error.slice('WEB_IN_MEMORY:'.length) || result.name)
-          return
-        }
-        window.alert(`Could not create project folder: ${created.error}`)
-      }).catch((err) => {
-        window.alert(
-          `Could not create project folder: ${err instanceof Error ? err.message : String(err)}`,
-        )
-      })
+      void api
+        .createFolderProject(result.name, result.parent)
+        .then((created) => {
+          if (created.ok) return
+          if (created.cancelled) return
+          if (created.inMemoryName) {
+            api.newProject(undefined, created.inMemoryName)
+            return
+          }
+          if (created.error.startsWith('WEB_IN_MEMORY:')) {
+            api.newProject(
+              undefined,
+              created.error.slice('WEB_IN_MEMORY:'.length) || result.name,
+            )
+            return
+          }
+          window.alert(`Could not create project folder: ${created.error}`)
+        })
+        .catch((err) => {
+          window.alert(
+            `Could not create project folder: ${err instanceof Error ? err.message : String(err)}`,
+          )
+        })
     },
     [api, pickOpenProject],
   )
