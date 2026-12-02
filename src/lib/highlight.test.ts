@@ -45,6 +45,25 @@ describe('tokenize JS', () => {
   })
 })
 
+describe('tokenize Python', () => {
+  it('colors comments, keywords, builtins, and defs', () => {
+    const code = '# load\nx = sum([1, 2])\nif True:\n    return None'
+    const kinds = tokenize(code, 'python').map((t) => `${t.kind}:${t.text}`)
+    assert.ok(kinds.some((k) => k === 'comment:# load'))
+    assert.ok(kinds.includes('function:sum'))
+    assert.ok(kinds.includes('keyword:if'))
+    assert.ok(kinds.includes('keyword:return'))
+    assert.ok(kinds.includes('builtin:True') || kinds.includes('keyword:True'))
+    assert.ok(kinds.includes('builtin:None') || kinds.includes('keyword:None'))
+  })
+
+  it('treats # %% cell markers as comments', () => {
+    const tokens = tokenize('# %% Load sample data', 'python')
+    assert.equal(tokens[0]?.kind, 'comment')
+    assert.equal(tokens[0]?.text, '# %% Load sample data')
+  })
+})
+
 describe('highlightHtml', () => {
   it('escapes HTML and wraps token spans', () => {
     const html = highlightHtml('x <- "a<b"', 'r')

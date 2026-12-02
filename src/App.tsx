@@ -18,7 +18,8 @@ import {
   isGroupCell,
   visibleCells,
 } from './lib/cellGroups'
-import type { PanelId } from './types'
+import { languageLabel, nextKernelLanguage } from './lib/script'
+import type { KernelLanguage, PanelId } from './types'
 
 export default function App() {
   const api = useWorkspace()
@@ -206,7 +207,7 @@ export default function App() {
         return
       }
       if (id === 'toggle-language') {
-        api.setLanguage(state.language === 'r' ? 'javascript' : 'r')
+        api.setLanguage(nextKernelLanguage(state.language))
         setPaletteOpen(false)
         return
       }
@@ -330,14 +331,14 @@ export default function App() {
             rLintEnabled={state.rLintEnabled}
             env={state.env}
             kernelHint={
-              state.language === 'r'
-                ? state.kernelStatus.available
-                  ? `R ${state.kernelStatus.version ?? ''}`.trim()
-                  : 'R unavailable'
-                : 'JS'
+              state.language === 'javascript'
+                ? 'JS'
+                : state.kernelStatus.available
+                  ? `${languageLabel(state.language)} ${state.kernelStatus.version ?? ''}`.trim()
+                  : `${languageLabel(state.language)} unavailable`
             }
             kernelDetail={
-              state.language === 'r' && !state.kernelStatus.available
+              state.language !== 'javascript' && !state.kernelStatus.available
                 ? (state.kernelStatus.message ?? undefined)
                 : undefined
             }
@@ -361,11 +362,12 @@ export default function App() {
                   <select
                     value={state.language}
                     onChange={(event) =>
-                      api.setLanguage(event.target.value === 'javascript' ? 'javascript' : 'r')
+                      api.setLanguage(event.target.value as KernelLanguage)
                     }
                     aria-label="Kernel language"
                   >
                     <option value="r">R</option>
+                    <option value="python">Python</option>
                     <option value="javascript">JS</option>
                   </select>
                 </label>
@@ -485,6 +487,8 @@ export default function App() {
           language={state.language}
           rscriptPath={state.kernelStatus.rscriptOverride ?? null}
           rscriptResolved={state.kernelStatus.rscriptPath ?? null}
+          pythonPath={state.kernelStatus.pythonOverride ?? null}
+          pythonResolved={state.kernelStatus.pythonPath ?? null}
           kernelAvailable={state.kernelStatus.available}
           kernelMessage={state.kernelStatus.message}
           helperDock={state.helperDock}
@@ -494,6 +498,7 @@ export default function App() {
           onRun={runPaletteCommand}
           onNewProject={beginNewProject}
           onSetRscriptPath={api.setRscriptPath}
+          onSetPythonPath={api.setPythonPath}
           onSetHelperDock={api.setHelperDock}
           onSetRLintEnabled={api.setRLintEnabled}
           onSetTheme={api.setTheme}

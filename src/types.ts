@@ -10,7 +10,7 @@ export type PanelId =
   | 'ai'
   | 'console'
 
-export type KernelLanguage = 'r' | 'javascript'
+export type KernelLanguage = 'r' | 'python' | 'javascript'
 
 /** Where the ribbon helper cluster sits relative to the main editor. */
 export type HelperDock = 'left' | 'right' | 'top' | 'bottom'
@@ -174,6 +174,8 @@ export interface WorkspaceState {
     message: string | null
     rscriptPath?: string | null
     rscriptOverride?: string | null
+    pythonPath?: string | null
+    pythonOverride?: string | null
   }
   history: HistoryEntry[]
   historyIndex: number

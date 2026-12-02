@@ -21,7 +21,9 @@ function createId(prefix: string): string {
 }
 
 function defaultScriptPath(language: KernelLanguage): string {
-  return language === 'r' ? 'analysis.R' : 'analysis.js'
+  if (language === 'r') return 'analysis.R'
+  if (language === 'python') return 'analysis.py'
+  return 'analysis.js'
 }
 
 export type PersistedCell = {
@@ -75,10 +77,21 @@ export function defaultProjectFiles(
   language: KernelLanguage = 'r',
 ): ProjectFile[] {
   const script = defaultScriptPath(language)
-  const sibling =
-    language === 'r'
-      ? { id: createId('file'), name: 'analysis.js', kind: 'file' as const }
-      : { id: createId('file'), name: 'analysis.R', kind: 'file' as const }
+  const siblings: ProjectFile[] =
+    language === 'python'
+      ? [
+          { id: createId('file'), name: 'analysis.R', kind: 'file' },
+          { id: createId('file'), name: 'analysis.js', kind: 'file' },
+        ]
+      : language === 'r'
+        ? [
+            { id: createId('file'), name: 'analysis.py', kind: 'file' },
+            { id: createId('file'), name: 'analysis.js', kind: 'file' },
+          ]
+        : [
+            { id: createId('file'), name: 'analysis.R', kind: 'file' },
+            { id: createId('file'), name: 'analysis.py', kind: 'file' },
+          ]
 
   return [
     {
@@ -87,7 +100,7 @@ export function defaultProjectFiles(
       kind: 'folder',
       children: [
         { id: createId('file'), name: script, kind: 'file' },
-        sibling,
+        ...siblings,
         { id: createId('file'), name: 'README.md', kind: 'file' },
         {
           id: createId('folder'),
@@ -234,9 +247,13 @@ function normalizeMeta(raw: unknown, files: ProjectFile[]): ProjectMeta {
 }
 
 function normalizeLanguage(raw: unknown, scriptPath: string): KernelLanguage {
-  if (raw === 'r' || raw === 'javascript') return raw
-  if (scriptPath.toLowerCase().endsWith('.r')) return 'r'
-  if (scriptPath.toLowerCase().endsWith('.js')) return 'javascript'
+  if (raw === 'r' || raw === 'python' || raw === 'javascript') return raw
+  const lower = scriptPath.toLowerCase()
+  if (lower.endsWith('.r')) return 'r'
+  if (lower.endsWith('.py')) return 'python'
+  if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) {
+    return 'javascript'
+  }
   return 'r'
 }
 

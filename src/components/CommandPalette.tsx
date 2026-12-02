@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
-import type { AppTheme, HelperDock, PanelId } from '../types'
+import type { AppTheme, HelperDock, KernelLanguage, PanelId } from '../types'
+import { languageLabel, nextKernelLanguage } from '../lib/script'
 
 const HELPER_DOCK_OPTIONS: { id: HelperDock; label: string }[] = [
   { id: 'right', label: 'Right' },
@@ -48,13 +49,14 @@ const PANEL_COMMANDS: { id: PanelId; label: string }[] = [
   { id: 'ai', label: 'Agent' },
 ]
 
-function buildCommands(language: 'r' | 'javascript'): CommandItem[] {
+function buildCommands(language: KernelLanguage): CommandItem[] {
   const panels: CommandItem[] = PANEL_COMMANDS.map((panel) => ({
     id: `panel:${panel.id}`,
     label: `Go to ${panel.label}`,
     hint: 'Ribbon',
     group: 'Panels',
   }))
+  const next = nextKernelLanguage(language)
 
   return [
     {
@@ -94,8 +96,8 @@ function buildCommands(language: 'r' | 'javascript'): CommandItem[] {
     },
     {
       id: 'toggle-language',
-      label: language === 'r' ? 'Switch to JavaScript' : 'Switch to R',
-      hint: language === 'r' ? 'R → JS' : 'JS → R',
+      label: `Switch to ${languageLabel(next)}`,
+      hint: `${languageLabel(language)} → ${languageLabel(next)}`,
       group: 'Kernel',
     },
     {
@@ -125,16 +127,18 @@ function buildCommands(language: 'r' | 'javascript'): CommandItem[] {
     {
       id: 'settings',
       label: 'Settings…',
-      hint: 'Theme · R path · helper dock · lint',
+      hint: 'Theme · R/Python path · helper dock · lint',
       group: 'Settings',
     },
   ]
 }
 
 interface CommandPaletteProps {
-  language: 'r' | 'javascript'
+  language: KernelLanguage
   rscriptPath: string | null
   rscriptResolved: string | null
+  pythonPath: string | null
+  pythonResolved: string | null
   kernelAvailable: boolean
   kernelMessage: string | null
   helperDock: HelperDock
@@ -144,6 +148,7 @@ interface CommandPaletteProps {
   onRun: (id: CommandId) => void
   onNewProject: () => void
   onSetRscriptPath: (path: string | null) => void | Promise<void>
+  onSetPythonPath: (path: string | null) => void | Promise<void>
   onSetHelperDock: (dock: HelperDock) => void
   onSetRLintEnabled: (enabled: boolean) => void
   onSetTheme: (theme: AppTheme) => void
@@ -153,6 +158,8 @@ export function CommandPalette({
   language,
   rscriptPath,
   rscriptResolved,
+  pythonPath,
+  pythonResolved,
   kernelAvailable,
   kernelMessage,
   helperDock,
@@ -162,6 +169,7 @@ export function CommandPalette({
   onRun,
   onNewProject,
   onSetRscriptPath,
+  onSetPythonPath,
   onSetHelperDock,
   onSetRLintEnabled,
   onSetTheme,
@@ -314,6 +322,8 @@ export function CommandPalette({
             language={language}
             rscriptPath={rscriptPath}
             rscriptResolved={rscriptResolved}
+            pythonPath={pythonPath}
+            pythonResolved={pythonResolved}
             kernelAvailable={kernelAvailable}
             kernelMessage={kernelMessage}
             helperDock={helperDock}
@@ -324,6 +334,7 @@ export function CommandPalette({
             onToggleLanguage={() => onRun('toggle-language')}
             onNewProject={onNewProject}
             onSetRscriptPath={onSetRscriptPath}
+            onSetPythonPath={onSetPythonPath}
             onSetHelperDock={onSetHelperDock}
             onSetRLintEnabled={onSetRLintEnabled}
             onSetTheme={onSetTheme}
@@ -338,6 +349,8 @@ function SettingsPanel({
   language,
   rscriptPath,
   rscriptResolved,
+  pythonPath,
+  pythonResolved,
   kernelAvailable,
   kernelMessage,
   helperDock,
@@ -348,13 +361,16 @@ function SettingsPanel({
   onToggleLanguage,
   onNewProject,
   onSetRscriptPath,
+  onSetPythonPath,
   onSetHelperDock,
   onSetRLintEnabled,
   onSetTheme,
 }: {
-  language: 'r' | 'javascript'
+  language: KernelLanguage
   rscriptPath: string | null
   rscriptResolved: string | null
+  pythonPath: string | null
+  pythonResolved: string | null
   kernelAvailable: boolean
   kernelMessage: string | null
   helperDock: HelperDock
@@ -365,11 +381,13 @@ function SettingsPanel({
   onToggleLanguage: () => void
   onNewProject: () => void
   onSetRscriptPath: (path: string | null) => void | Promise<void>
+  onSetPythonPath: (path: string | null) => void | Promise<void>
   onSetHelperDock: (dock: HelperDock) => void
   onSetRLintEnabled: (enabled: boolean) => void
   onSetTheme: (theme: AppTheme) => void
 }) {
   const [draft, setDraft] = useState(rscriptPath ?? '')
+  const [pythonDraft, setPythonDraft] = useState(pythonPath ?? '')
   const [busy, setBusy] = useState(false)
 
   const apply = async (next: string | null) => {
@@ -381,9 +399,23 @@ function SettingsPanel({
     }
   }
 
-  const statusText = kernelAvailable
-    ? `Using ${rscriptResolved ?? 'Rscript'}`
-    : kernelMessage ?? 'R kernel unavailable'
+  const applyPython = async (next: string | null) => {
+    setBusy(true)
+    try {
+      await onSetPythonPath(next)
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  const statusText =
+    language === 'javascript'
+      ? 'In-browser JavaScript (no process kernel)'
+      : kernelAvailable
+        ? language === 'python'
+          ? `Using ${pythonResolved ?? 'python3'}`
+          : `Using ${rscriptResolved ?? 'Rscript'}`
+        : kernelMessage ?? `${languageLabel(language)} kernel unavailable`
 
   return (
     <div className="palette-settings">
@@ -437,9 +469,12 @@ function SettingsPanel({
         <label className="palette-pref">
           <span className="palette-pref-label">Kernel language</span>
           <button type="button" className="palette-pref-action" onClick={onToggleLanguage}>
-            {language === 'r' ? 'R' : 'JavaScript'} · switch
+            {languageLabel(language)} · switch
           </button>
         </label>
+        <p className="palette-settings-note muted small">
+          Cycles R → Python → JavaScript. One kernel per project; polyglot handoff is later.
+        </p>
 
         <label className="palette-pref">
           <span className="palette-pref-label" id="settings-helper-dock-label">
@@ -527,14 +562,61 @@ function SettingsPanel({
               Clear
             </button>
           </div>
-          <p className={`palette-settings-status muted small ${kernelAvailable ? '' : 'is-warn'}`}>
+          <p className="palette-settings-note muted small">
+            Leave empty to find Rscript on PATH (or set <code>CELLO_RSCRIPT</code>).
+          </p>
+        </div>
+
+        <div className="palette-pref-stack">
+          <span className="palette-pref-label" id="settings-python-label">
+            Python path
+          </span>
+          <input
+            className="palette-pref-input"
+            type="text"
+            value={pythonDraft}
+            onChange={(event) => setPythonDraft(event.target.value)}
+            placeholder="Auto-discover from PATH"
+            spellCheck={false}
+            autoComplete="off"
+            aria-labelledby="settings-python-label"
+            disabled={busy}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void applyPython(pythonDraft.trim() || null)
+              }
+            }}
+          />
+          <div className="palette-pref-row">
+            <button
+              type="button"
+              className="palette-pref-action"
+              disabled={busy}
+              onClick={() => void applyPython(pythonDraft.trim() || null)}
+            >
+              Apply
+            </button>
+            <button
+              type="button"
+              className="palette-pref-action"
+              disabled={busy || (!pythonPath && !pythonDraft.trim())}
+              onClick={() => {
+                setPythonDraft('')
+                void applyPython(null)
+              }}
+            >
+              Clear
+            </button>
+          </div>
+          <p className={`palette-settings-status muted small ${kernelAvailable || language === 'javascript' ? '' : 'is-warn'}`}>
             {statusText}
           </p>
         </div>
 
         <p className="palette-settings-note muted small">
-          Desktop packaging will reuse this override. Leave empty to find Rscript on PATH (or set{' '}
-          <code>CELLO_RSCRIPT</code>).
+          Desktop packaging reuses these overrides. Leave Python empty to find{' '}
+          <code>python3</code> on PATH (or set <code>CELLO_PYTHON</code>).
         </p>
       </div>
     </div>

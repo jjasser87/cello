@@ -27,6 +27,8 @@
     "desktop:dist:win": "node scripts/dist-win.mjs",
     "desktop:dist:win:dir": "node scripts/dist-win.mjs --dir",
     "test:rscript-lookup": "node --experimental-strip-types --test server/findRscript.test.ts",
+    "test:python-lookup": "node --experimental-strip-types --test server/findPython.test.ts",
+    "test:python-kernel": "node --experimental-strip-types --test server/pythonKernelProcess.test.ts",
     "test:r-source-normalize": "node --experimental-strip-types --test server/normalizeRSource.test.ts",
     "test:cell-groups": "node --experimental-strip-types --test src/lib/cellGroups.test.ts",
     "test:flow-graph": "node --experimental-strip-types --test src/lib/flowGraph.test.ts",

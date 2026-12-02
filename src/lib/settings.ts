@@ -5,14 +5,16 @@
  * ```json
  * {
  *   "rscriptPath": "/usr/local/bin/Rscript" | null,
+ *   "pythonPath": "/usr/bin/python3" | null,
  *   "helperDock": "left" | "right" | "top" | "bottom",
  *   "rLintEnabled": false,
  *   "theme": "dark" | "bright"
  * }
  * ```
  *
- * `rscriptPath` is an optional override for the machine Rscript binary.
- * Cleared / null → kernel host auto-discovers via PATH (and CELLO_RSCRIPT).
+ * `rscriptPath` / `pythonPath` are optional overrides for machine interpreters.
+ * Cleared / null → kernel host auto-discovers via PATH (and CELLO_RSCRIPT /
+ * CELLO_PYTHON).
  *
  * `helperDock` places the ribbon panel cluster relative to the main editor
  * (default: right — helpers expand rightward).
@@ -33,6 +35,7 @@ export type AppTheme = 'dark' | 'bright'
 
 export type AppSettings = {
   rscriptPath: string | null
+  pythonPath: string | null
   helperDock: HelperDock
   /** Client-side R structural lint (parens / indent). Default off. */
   rLintEnabled: boolean
@@ -42,6 +45,7 @@ export type AppSettings = {
 
 const DEFAULTS: AppSettings = {
   rscriptPath: null,
+  pythonPath: null,
   helperDock: 'right',
   rLintEnabled: false,
   theme: 'dark',
@@ -58,7 +62,7 @@ export function isAppTheme(value: unknown): value is AppTheme {
   return typeof value === 'string' && (THEMES as readonly string[]).includes(value)
 }
 
-function normalizeRscriptPath(value: unknown): string | null {
+function normalizeExecutablePath(value: unknown): string | null {
   return typeof value === 'string' && value.trim() ? value.trim() : null
 }
 
@@ -80,7 +84,8 @@ export function loadSettings(): AppSettings {
     if (!raw) return { ...DEFAULTS }
     const parsed = JSON.parse(raw) as Partial<AppSettings>
     return {
-      rscriptPath: normalizeRscriptPath(parsed.rscriptPath),
+      rscriptPath: normalizeExecutablePath(parsed.rscriptPath),
+      pythonPath: normalizeExecutablePath(parsed.pythonPath),
       helperDock: normalizeHelperDock(parsed.helperDock),
       rLintEnabled: normalizeRLintEnabled(parsed.rLintEnabled),
       theme: normalizeTheme(parsed.theme),
@@ -96,7 +101,11 @@ export function saveSettings(partial: Partial<AppSettings>): AppSettings {
     rscriptPath:
       partial.rscriptPath === undefined
         ? current.rscriptPath
-        : normalizeRscriptPath(partial.rscriptPath),
+        : normalizeExecutablePath(partial.rscriptPath),
+    pythonPath:
+      partial.pythonPath === undefined
+        ? current.pythonPath
+        : normalizeExecutablePath(partial.pythonPath),
     helperDock:
       partial.helperDock === undefined
         ? current.helperDock

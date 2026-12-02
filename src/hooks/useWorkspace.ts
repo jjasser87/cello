@@ -1,10 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import {
-  configureKernelRscript,
-  evalOnRKernel,
+  configureKernel,
+  evalOnKernel,
   fetchKernelStatus,
-  resetRKernel,
-  runAllOnRKernel,
+  isProcessLanguage,
+  resetKernel as resetProcessKernel,
+  runAllOnKernel,
+  type KernelStatus,
 } from '../lib/kernelClient'
 import {
   applyTheme,
@@ -59,6 +61,7 @@ import {
   createId,
   cellsToScript,
   defaultScriptPath,
+  languageLabel,
   scriptToCells,
   starterScript,
 } from '../lib/script'
@@ -115,7 +118,7 @@ function buildFromProject(
     kernelStatus: extras?.kernelStatus ?? {
       available: false,
       version: null,
-      message: 'Checking R kernel…',
+      message: 'Checking kernel…',
     },
     history: [],
     historyIndex: -1,
@@ -153,9 +156,11 @@ function buildFresh(language: KernelLanguage = 'r', name = defaultProjectName())
     kernelStatus: {
       available: false,
       version: null,
-      message: 'Checking R kernel…',
+      message: 'Checking kernel…',
       rscriptPath: null,
       rscriptOverride: loadSettings().rscriptPath,
+      pythonPath: null,
+      pythonOverride: loadSettings().pythonPath,
     },
     history: [],
     historyIndex: -1,
@@ -185,6 +190,31 @@ function buildInitial(): WorkspaceState {
     return { ...buildFromProject(saved), flowMermaid: ui.flowMermaid }
   }
   return buildFresh('r')
+}
+
+function kernelStatusFromHost(
+  status: KernelStatus,
+  fallback?: Partial<WorkspaceState['kernelStatus']>,
+): WorkspaceState['kernelStatus'] {
+  return {
+    available: status.available,
+    version: status.version,
+    message: status.message ?? status.error ?? null,
+    rscriptPath: status.rscriptPath ?? fallback?.rscriptPath ?? null,
+    rscriptOverride: status.rscriptOverride ?? fallback?.rscriptOverride ?? null,
+    pythonPath: status.pythonPath ?? fallback?.pythonPath ?? null,
+    pythonOverride: status.pythonOverride ?? fallback?.pythonOverride ?? null,
+  }
+}
+
+async function syncProcessKernel(language: KernelLanguage): Promise<KernelStatus | null> {
+  if (!isProcessLanguage(language)) return null
+  const settings = loadSettings()
+  return configureKernel({
+    language,
+    rscriptPath: settings.rscriptPath,
+    pythonPath: settings.pythonPath,
+  })
 }
 
 function applyRunToState(
@@ -355,33 +385,41 @@ export function useWorkspace() {
   useEffect(() => {
     let cancelled = false
     void (async () => {
-      const savedPath = loadSettings().rscriptPath
-      let status =
-        savedPath != null
-          ? await configureKernelRscript(savedPath).catch(async () => fetchKernelStatus())
+      const settings = loadSettings()
+      const language = stateRef.current.language
+      let status: KernelStatus
+      try {
+        status = isProcessLanguage(language)
+          ? await configureKernel({
+              language,
+              rscriptPath: settings.rscriptPath,
+              pythonPath: settings.pythonPath,
+            })
           : await fetchKernelStatus()
-      if (cancelled) return
-      // If configure soft-failed at the network layer, still refresh status.
-      if (savedPath != null && status.rscriptOverride === undefined) {
+      } catch {
         status = await fetchKernelStatus()
       }
       if (cancelled) return
+      const label = languageLabel(isProcessLanguage(language) ? language : status.language)
       setState((prev) => ({
         ...prev,
-        kernelStatus: {
-          available: status.available,
-          version: status.version,
-          message: status.message ?? status.error ?? null,
-          rscriptPath: status.rscriptPath ?? null,
-          rscriptOverride: status.rscriptOverride ?? savedPath,
-        },
+        kernelStatus: kernelStatusFromHost(status, {
+          rscriptOverride: settings.rscriptPath,
+          pythonOverride: settings.pythonPath,
+        }),
         consoleLines: [
           ...prev.consoleLines,
           status.available
-            ? `R kernel ready${status.version ? ` (R ${status.version})` : ''}${
-                status.rscriptPath ? ` · ${status.rscriptPath}` : ''
+            ? `${label} kernel ready${status.version ? ` (${label} ${status.version})` : ''}${
+                language === 'python' && status.pythonPath
+                  ? ` · ${status.pythonPath}`
+                  : language === 'r' && status.rscriptPath
+                    ? ` · ${status.rscriptPath}`
+                    : ''
               }.`
-            : `R kernel unavailable — ${status.message ?? status.error ?? 'unknown reason'}. JS kernel remains available.`,
+            : isProcessLanguage(language)
+              ? `${label} kernel unavailable — ${status.message ?? status.error ?? 'unknown reason'}.`
+              : `Process kernel idle (using in-browser JS).`,
         ].slice(-200),
       }))
     })()
@@ -646,6 +684,12 @@ export function useWorkspace() {
       sharedRef.current = createSharedBag()
       const cells = scriptToCells(starterScript(language))
       const scriptPath = defaultScriptPath(language)
+      const switchNote =
+        language === 'r'
+          ? 'Switched to R kernel. Loaded the R starter script.'
+          : language === 'python'
+            ? 'Switched to Python kernel. Loaded the Python starter script.'
+            : 'Switched to in-browser JavaScript kernel. Loaded the JS starter script.'
       return {
         ...prev,
         language,
@@ -661,21 +705,27 @@ export function useWorkspace() {
         activePlotId: null,
         activeTableId: null,
         activeConsoleId: null,
-        consoleLines: [
-          ...prev.consoleLines,
-          language === 'r'
-            ? 'Switched to R kernel. Loaded the R starter script.'
-            : 'Switched to in-browser JavaScript kernel. Loaded the JS starter script.',
-        ].slice(-200),
+        consoleLines: [...prev.consoleLines, switchNote].slice(-200),
         activePanel: 'cells',
         sidePanelOpen: false,
         flowMermaid: null,
       }
     })
-    if (language === 'r') {
-      void resetRKernel().catch(() => {
-        /* status banner already covers unavailability */
-      })
+    if (isProcessLanguage(language)) {
+      void syncProcessKernel(language)
+        .then(async (status) => {
+          if (!status) return
+          setState((prev) => ({
+            ...prev,
+            kernelStatus: kernelStatusFromHost(status, prev.kernelStatus),
+          }))
+          await resetProcessKernel().catch(() => {
+            /* status banner already covers unavailability */
+          })
+        })
+        .catch(() => {
+          /* ignore */
+        })
     }
   }, [])
 
@@ -690,16 +740,28 @@ export function useWorkspace() {
         ...fresh,
         kernelStatus: prev.kernelStatus,
         consoleLines: [
-          `New project “${fresh.meta.name}” (${lang === 'r' ? 'R' : 'JS'}).`,
+          `New project “${fresh.meta.name}” (${languageLabel(lang)}).`,
         ],
         activePanel: 'files',
         sidePanelOpen: true,
       }
     })
-    if (lang === 'r') {
-      void resetRKernel().catch(() => {
-        /* status banner already covers unavailability */
-      })
+    if (isProcessLanguage(lang)) {
+      void syncProcessKernel(lang)
+        .then(async (status) => {
+          if (status) {
+            setState((prev) => ({
+              ...prev,
+              kernelStatus: kernelStatusFromHost(status, prev.kernelStatus),
+            }))
+          }
+          await resetProcessKernel().catch(() => {
+            /* status banner already covers unavailability */
+          })
+        })
+        .catch(() => {
+          /* ignore */
+        })
     }
   }, [])
 
@@ -718,10 +780,22 @@ export function useWorkspace() {
       })
       return { ...next, activePanel: 'files', sidePanelOpen: true }
     })
-    if (parsed.project.language === 'r') {
-      void resetRKernel().catch(() => {
-        /* ignore */
-      })
+    if (isProcessLanguage(parsed.project.language)) {
+      void syncProcessKernel(parsed.project.language)
+        .then(async (status) => {
+          if (status) {
+            setState((prev) => ({
+              ...prev,
+              kernelStatus: kernelStatusFromHost(status, prev.kernelStatus),
+            }))
+          }
+          await resetProcessKernel().catch(() => {
+            /* ignore */
+          })
+        })
+        .catch(() => {
+          /* ignore */
+        })
     }
     return { ok: true }
   }, [])
@@ -863,10 +937,22 @@ export function useWorkspace() {
       }
     })
 
-    if (parsed.project.language === 'r') {
-      void resetRKernel().catch(() => {
-        /* ignore */
-      })
+    if (isProcessLanguage(parsed.project.language)) {
+      void syncProcessKernel(parsed.project.language)
+        .then(async (status) => {
+          if (status) {
+            setState((prev) => ({
+              ...prev,
+              kernelStatus: kernelStatusFromHost(status, prev.kernelStatus),
+            }))
+          }
+          await resetProcessKernel().catch(() => {
+            /* ignore */
+          })
+        })
+        .catch(() => {
+          /* ignore */
+        })
     }
     return { ok: true, created: picked.created }
   }, [])
@@ -1087,8 +1173,8 @@ export function useWorkspace() {
           const latest = stateRef.current
           let result: RunArtifacts
           try {
-            if (latest.language === 'r') {
-              result = await evalOnRKernel(kid.code, kid.id)
+            if (isProcessLanguage(latest.language)) {
+              result = await evalOnKernel(kid.code, kid.id)
             } else {
               result = runCellCode(kid.code, sharedRef.current, { cellId: kid.id })
             }
@@ -1142,8 +1228,8 @@ export function useWorkspace() {
 
     try {
       let result: RunArtifacts
-      if (snapshot.language === 'r') {
-        result = await evalOnRKernel(cell.code, id)
+      if (isProcessLanguage(snapshot.language)) {
+        result = await evalOnKernel(cell.code, id)
       } else {
         result = runCellCode(cell.code, sharedRef.current, { cellId: id })
       }
@@ -1195,8 +1281,8 @@ export function useWorkspace() {
     }))
 
     try {
-      if (snapshot.language === 'r') {
-        const { results, stopped } = await runAllOnRKernel(
+      if (isProcessLanguage(snapshot.language)) {
+        const { results, stopped } = await runAllOnKernel(
           cells.map((cell) => ({ id: cell.id, code: cell.code })),
         )
 
@@ -1511,14 +1597,17 @@ export function useWorkspace() {
 
   const resetKernel = useCallback(async () => {
     sharedRef.current = createSharedBag()
-    if (stateRef.current.language === 'r') {
+    if (isProcessLanguage(stateRef.current.language)) {
       try {
-        await resetRKernel()
+        await resetProcessKernel()
       } catch (err) {
         const message = err instanceof Error ? err.message : String(err)
         setState((prev) => ({
           ...prev,
-          consoleLines: [...prev.consoleLines, `R reset failed: ${message}`].slice(-200),
+          consoleLines: [
+            ...prev.consoleLines,
+            `${languageLabel(stateRef.current.language)} reset failed: ${message}`,
+          ].slice(-200),
         }))
       }
     }
@@ -1793,9 +1882,14 @@ export function useWorkspace() {
   const importScript = useCallback((text: string) => {
     sharedRef.current = createSharedBag()
     const cells = scriptToCells(text)
+    // `# %%` is shared by R and Python — keep Python when already on that kernel.
     const language: KernelLanguage = /^\s*#\s*%%/m.test(text)
-      ? 'r'
-      : stateRef.current.language
+      ? stateRef.current.language === 'python'
+        ? 'python'
+        : 'r'
+      : /^\s*\/\/\s*%%/m.test(text)
+        ? 'javascript'
+        : stateRef.current.language
     setState((prev) => ({
       ...prev,
       language,
@@ -1812,7 +1906,9 @@ export function useWorkspace() {
       activeTableId: null,
       activeConsoleId: null,
       consoleLines: [
-        `Imported script with ${language === 'r' ? '# %%' : '// %%'} cell markers.`,
+        `Imported script with ${
+          language === 'javascript' ? '// %%' : '# %%'
+        } cell markers.`,
       ],
       activePanel: 'cells',
       sidePanelOpen: false,
@@ -1824,23 +1920,24 @@ export function useWorkspace() {
   const setRscriptPath = useCallback(async (rscriptPath: string | null) => {
     const saved = saveSettings({ rscriptPath })
     try {
-      const status = await configureKernelRscript(saved.rscriptPath)
+      const status = await configureKernel({
+        language: stateRef.current.language === 'python' ? 'python' : 'r',
+        rscriptPath: saved.rscriptPath,
+        pythonPath: saved.pythonPath,
+      })
       setState((prev) => ({
         ...prev,
-        kernelStatus: {
-          available: status.available,
-          version: status.version,
-          message: status.message ?? status.error ?? null,
-          rscriptPath: status.rscriptPath ?? null,
-          rscriptOverride: status.rscriptOverride ?? saved.rscriptPath,
-        },
+        kernelStatus: kernelStatusFromHost(status, {
+          rscriptOverride: saved.rscriptPath,
+          pythonOverride: saved.pythonPath,
+        }),
         consoleLines: [
           ...prev.consoleLines,
           saved.rscriptPath
-            ? status.available
+            ? status.available || prev.language !== 'r'
               ? `R path set to ${status.rscriptPath ?? saved.rscriptPath}.`
               : `R path set to ${saved.rscriptPath}, but kernel failed: ${status.message ?? status.error ?? 'unknown'}.`
-            : status.available
+            : status.available || prev.language !== 'r'
               ? `R path cleared — using ${status.rscriptPath ?? 'auto-discovery'}.`
               : `R path cleared — ${status.message ?? status.error ?? 'R still unavailable'}.`,
         ].slice(-200),
@@ -1851,11 +1948,53 @@ export function useWorkspace() {
         ...prev,
         kernelStatus: {
           ...prev.kernelStatus,
-          available: false,
-          message,
+          available: prev.language === 'r' ? false : prev.kernelStatus.available,
+          message: prev.language === 'r' ? message : prev.kernelStatus.message,
           rscriptOverride: saved.rscriptPath,
         },
         consoleLines: [...prev.consoleLines, `Could not apply R path: ${message}`].slice(-200),
+      }))
+    }
+  }, [])
+
+  const setPythonPath = useCallback(async (pythonPath: string | null) => {
+    const saved = saveSettings({ pythonPath })
+    try {
+      const status = await configureKernel({
+        language: stateRef.current.language === 'python' ? 'python' : 'r',
+        rscriptPath: saved.rscriptPath,
+        pythonPath: saved.pythonPath,
+      })
+      setState((prev) => ({
+        ...prev,
+        kernelStatus: kernelStatusFromHost(status, {
+          rscriptOverride: saved.rscriptPath,
+          pythonOverride: saved.pythonPath,
+        }),
+        consoleLines: [
+          ...prev.consoleLines,
+          saved.pythonPath
+            ? status.available || prev.language !== 'python'
+              ? `Python path set to ${status.pythonPath ?? saved.pythonPath}.`
+              : `Python path set to ${saved.pythonPath}, but kernel failed: ${status.message ?? status.error ?? 'unknown'}.`
+            : status.available || prev.language !== 'python'
+              ? `Python path cleared — using ${status.pythonPath ?? 'auto-discovery'}.`
+              : `Python path cleared — ${status.message ?? status.error ?? 'Python still unavailable'}.`,
+        ].slice(-200),
+      }))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setState((prev) => ({
+        ...prev,
+        kernelStatus: {
+          ...prev.kernelStatus,
+          available: prev.language === 'python' ? false : prev.kernelStatus.available,
+          message: prev.language === 'python' ? message : prev.kernelStatus.message,
+          pythonOverride: saved.pythonPath,
+        },
+        consoleLines: [...prev.consoleLines, `Could not apply Python path: ${message}`].slice(
+          -200,
+        ),
       }))
     }
   }, [])
@@ -1895,6 +2034,7 @@ export function useWorkspace() {
     moveCell,
     setLanguage,
     setRscriptPath,
+    setPythonPath,
     setHelperDock,
     setRLintEnabled,
     setTheme,

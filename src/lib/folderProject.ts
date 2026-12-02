@@ -26,12 +26,15 @@ function createId(prefix: string): string {
 }
 
 export function defaultScriptPath(language: KernelLanguage): string {
-  return language === 'r' ? 'analysis.R' : 'analysis.js'
+  if (language === 'r') return 'analysis.R'
+  if (language === 'python') return 'analysis.py'
+  return 'analysis.js'
 }
 
 /** Kernel source extensions — adapters add rows here; layout stays language-agnostic. */
 const SOURCE_EXTENSIONS: Record<KernelLanguage, readonly string[]> = {
   r: ['.R', '.r'],
+  python: ['.py'],
   javascript: ['.js', '.mjs', '.cjs'],
 }
 
@@ -40,7 +43,9 @@ function starterCells(language: KernelLanguage): PersistedCell[] {
   const code =
     language === 'r'
       ? '# %% Untitled\nx <- 1:5\nx\n'
-      : '// %% Untitled\nconst x = [1, 2, 3]\nx\n'
+      : language === 'python'
+        ? '# %% Untitled\nx = [1, 2, 3]\nx\n'
+        : '// %% Untitled\nconst x = [1, 2, 3]\nx\n'
   return [
     {
       id,
@@ -235,7 +240,7 @@ export function isKernelSourcePath(
 /**
  * Where Save should mirror cell sources on disk.
  * Prefers the active `scriptPath` when it is a kernel source file; otherwise the
- * language default (`analysis.R` / `analysis.js`). Never targets the manifest or sidecar.
+ * language default (`analysis.R` / `analysis.py` / `analysis.js`). Never targets the manifest or sidecar.
  *
  * Existing folders often have `scriptPath: "cello.json"` from clicking the manifest
  * in the File panel — that must still resolve to `analysis.R`, not skip the write.

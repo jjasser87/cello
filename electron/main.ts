@@ -1,7 +1,7 @@
 /**
  * Cello Electron main process.
  *
- * Hosts the same R kernel HTTP API as the Vite plugin (`createKernelSession`)
+ * Hosts the same kernel HTTP API as the Vite plugin (`createKernelSession`)
  * on a loopback server, then loads the built Vite UI from `dist/`.
  * Day-to-day development stays `npm run dev` (web + Vite middleware).
  */
@@ -73,9 +73,9 @@ function preloadScript(): string {
 }
 
 /**
- * Packaged installs keep `worker.R` in `resources/kernel/r` (outside asar so
- * Rscript can read it) and install R packages under userData (Program Files
- * is not writable).
+ * Packaged installs keep process workers in `resources/kernel/{r,python}`
+ * (outside asar so interpreters can read them) and install R packages under
+ * userData (Program Files is not writable).
  */
 function kernelSessionOptions() {
   if (!app.isPackaged) return {}
@@ -83,6 +83,7 @@ function kernelSessionOptions() {
     root: appRoot(),
     workerPath: path.join(process.resourcesPath, 'kernel', 'r', 'worker.R'),
     libDir: path.join(app.getPath('userData'), 'r-lib'),
+    pythonWorkerPath: path.join(process.resourcesPath, 'kernel', 'python', 'worker.py'),
   }
 }
 

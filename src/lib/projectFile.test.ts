@@ -53,6 +53,50 @@ describe('cello-project v1', () => {
     assert.equal(parsed.project.activePanel, 'files')
   })
 
+  it('accepts python language and .py script path', () => {
+    const files = defaultProjectFiles('demo', 'python')
+    const doc = serializeProject({
+      cells: [
+        {
+          id: 'cell_a',
+          name: 'Load',
+          code: 'x = 1',
+          status: 'idle',
+          explanation: '',
+          comments: [],
+        },
+      ],
+      activeCellId: 'cell_a',
+      activePanel: 'files',
+      language: 'python',
+      scriptPath: 'analysis.py',
+      files,
+      meta: { name: 'demo', createdAt: 10, updatedAt: 10 },
+    }, 99)
+    assert.equal(doc.language, 'python')
+    assert.equal(doc.scriptPath, 'analysis.py')
+    const parsed = parseProject(stringifyProject(doc))
+    assert.equal(parsed.ok, true)
+    if (!parsed.ok) return
+    assert.equal(parsed.project.language, 'python')
+  })
+
+  it('infers python from .py scriptPath when language is missing', () => {
+    const parsed = parseProject({
+      format: PROJECT_FORMAT,
+      version: PROJECT_VERSION,
+      meta: { name: 'demo', createdAt: 1, updatedAt: 1 },
+      scriptPath: 'analysis.py',
+      activeCellId: 'cell_1',
+      activePanel: 'cells',
+      cells: [{ id: 'cell_1', name: 'A', code: 'x = 1' }],
+      files: defaultProjectFiles('demo', 'python'),
+    })
+    assert.equal(parsed.ok, true)
+    if (!parsed.ok) return
+    assert.equal(parsed.project.language, 'python')
+  })
+
   it('migrates legacy v0 localStorage payloads', () => {
     const legacy = {
       cells: [{ id: 'cell_1', name: 'A', code: '1 + 1' }],

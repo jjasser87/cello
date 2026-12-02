@@ -37,10 +37,11 @@ describe('app settings', () => {
     delete globalThis.localStorage
   })
 
-  it('defaults helperDock to right, rLintEnabled off, theme dark, rscriptPath null', async () => {
+  it('defaults helperDock to right, rLintEnabled off, theme dark, paths null', async () => {
     const { loadSettings } = await import('./settings.ts')
     assert.deepEqual(loadSettings(), {
       rscriptPath: null,
+      pythonPath: null,
       helperDock: 'right',
       rLintEnabled: false,
       theme: 'dark',
@@ -71,10 +72,30 @@ describe('app settings', () => {
     saveSettings({ helperDock: 'left' })
     assert.deepEqual(loadSettings(), {
       rscriptPath: '/opt/R/bin/Rscript',
+      pythonPath: null,
       helperDock: 'left',
       rLintEnabled: false,
       theme: 'dark',
     })
+  })
+
+  it('persists and restores pythonPath', async () => {
+    const { loadSettings, saveSettings } = await import('./settings.ts')
+    const saved = saveSettings({ pythonPath: '/usr/bin/python3' })
+    assert.equal(saved.pythonPath, '/usr/bin/python3')
+    assert.equal(loadSettings().pythonPath, '/usr/bin/python3')
+    saveSettings({ pythonPath: null })
+    assert.equal(loadSettings().pythonPath, null)
+  })
+
+  it('defaults missing pythonPath to null when loading legacy settings', async () => {
+    const { loadSettings } = await import('./settings.ts')
+    localStorage.setItem(
+      'cello.settings.v0',
+      JSON.stringify({ rscriptPath: '/usr/bin/Rscript', helperDock: 'right' }),
+    )
+    assert.equal(loadSettings().pythonPath, null)
+    assert.equal(loadSettings().rscriptPath, '/usr/bin/Rscript')
   })
 
   it('persists rLintEnabled (default off)', async () => {

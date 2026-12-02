@@ -1,0 +1,82 @@
+/**
+ * Shared process-kernel contract for Cello adapters (R, Python, …).
+ *
+ * Kernels speak NDJSON over stdin/stdout with the same ops the host routes:
+ * `ready` boot, then `eval` | `reset` | `cwd` | `complete` | `ping`.
+ * Result payloads are normalized via `normalizeKernelResult.ts`.
+ *
+ * JavaScript stays an in-browser runtime and is not a process kernel.
+ */
+
+import type {
+  KernelCompleteResult,
+  KernelRunResult,
+} from './normalizeKernelResult.ts'
+
+/** Process kernels hosted by Node (desktop / Vite middleware). */
+export type ProcessKernelLanguage = 'r' | 'python'
+
+/** All project languages (process + in-browser). */
+export type KernelLanguage = ProcessKernelLanguage | 'javascript'
+
+export function isProcessKernelLanguage(
+  value: unknown,
+): value is ProcessKernelLanguage {
+  return value === 'r' || value === 'python'
+}
+
+export function isKernelLanguage(value: unknown): value is KernelLanguage {
+  return value === 'r' || value === 'python' || value === 'javascript'
+}
+
+export type ProcessKernelStatus = {
+  available: boolean
+  language: ProcessKernelLanguage
+  version: string | null
+  message: string | null
+  lastError: string | null
+  /** Resolved interpreter path (Rscript / python). */
+  executablePath: string | null
+  /** Settings override currently applied (`null` = auto-discover). */
+  executableOverride: string | null
+  projectCwd: string | null
+}
+
+/**
+ * Minimal adapter surface every process kernel implements.
+ * HTTP routing lives in the shared session — kernels stay language-specific.
+ */
+export type ProcessKernel = {
+  status: () => ProcessKernelStatus
+  setProjectCwd: (cwd: string | null) => Promise<ProcessKernelStatus>
+  configure: (executablePath: string | null) => Promise<ProcessKernelStatus>
+  ensureStarted: () => Promise<void>
+  eval: (code: string, cellId: string) => Promise<KernelRunResult>
+  reset: () => Promise<KernelRunResult>
+  complete: (code: string, cursor: number) => Promise<KernelCompleteResult>
+  runAll: (
+    cells: { id: string; code: string }[],
+  ) => Promise<{ results: KernelRunResult[]; stopped: boolean }>
+  stop: () => void
+}
+
+export type KernelConfigBody = {
+  /** Active process kernel for the opened project (`javascript` is client-only). */
+  language?: ProcessKernelLanguage | null
+  rscriptPath?: string | null
+  pythonPath?: string | null
+}
+
+/** Combined status returned by `/api/kernel/status` and `/api/kernel/config`. */
+export type KernelHostStatus = {
+  available: boolean
+  language: ProcessKernelLanguage
+  version: string | null
+  message: string | null
+  lastError: string | null
+  rscriptPath: string | null
+  rscriptOverride: string | null
+  pythonPath: string | null
+  pythonOverride: string | null
+  projectCwd: string | null
+}
