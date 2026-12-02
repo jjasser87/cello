@@ -18,11 +18,21 @@ function installDom(): Window {
   }
   assign('window', window)
   assign('document', window.document)
+  // measureDesktopFitSize uses `instanceof HTMLElement` + getComputedStyle.
+  assign('HTMLElement', window.HTMLElement)
+  assign('Element', window.Element)
+  assign('getComputedStyle', window.getComputedStyle.bind(window))
   return window
 }
 
 function clearDom(): void {
-  for (const key of ['window', 'document'] as const) {
+  for (const key of [
+    'window',
+    'document',
+    'HTMLElement',
+    'Element',
+    'getComputedStyle',
+  ] as const) {
     try {
       // eslint-disable-next-line @typescript-eslint/no-dynamic-delete
       delete (globalThis as Record<string, unknown>)[key]
@@ -58,8 +68,38 @@ describe('desktop module contract', () => {
 
   it('measureDesktopFitSize is null without a DOM cluster (no viewport fallback)', async () => {
     const mod = await import('./desktop.ts')
-    // Legacy measure helper: without .workspace-cluster, do not invent a size.
+    // Without .workspace-cluster, do not invent a size.
     assert.equal(mod.measureDesktopFitSize(), null)
+  })
+
+  it('measureDesktopFitSize returns cluster + padding + drag strip', async () => {
+    const window = installDom()
+    const { document } = window
+    document.documentElement.innerHTML = `
+      <body>
+        <div class="window-chrome-drag" style="height: 38px; width: 100px;"></div>
+        <div class="workspace panel-open" data-dock="right" style="padding: 10px 12px;">
+          <div class="workspace-cluster" style="width: 800px; height: 400px;"></div>
+        </div>
+      </body>
+    `
+    const cluster = document.querySelector('.workspace-cluster')
+    const drag = document.querySelector('.window-chrome-drag')
+    // happy-dom may not lay out CSS sizes; stub rects for the measure contract.
+    if (cluster) {
+      cluster.getBoundingClientRect = () =>
+        ({ width: 800, height: 400, top: 0, left: 0, bottom: 400, right: 800, x: 0, y: 0, toJSON() {} })
+    }
+    if (drag) {
+      drag.getBoundingClientRect = () =>
+        ({ width: 100, height: 38, top: 0, left: 0, bottom: 38, right: 100, x: 0, y: 0, toJSON() {} })
+    }
+
+    const mod = await import('./desktop.ts')
+    const size = mod.measureDesktopFitSize()
+    assert.ok(size)
+    assert.equal(size!.width, 800 + 12 + 12)
+    assert.equal(size!.height, 38 + 400 + 10 + 10)
   })
 
   it('markDesktopDocument adds is-desktop-darwin when platform is darwin', async () => {

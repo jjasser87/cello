@@ -4,11 +4,21 @@
 
 import type { DiskEntry } from './projectFs'
 
+export type DesktopContentSizeMode = 'exact' | 'grow'
+
 export type CelloDesktopApi = {
   isDesktop: true
   /** Electron process.platform when preload exposes it (`darwin` / `win32` / …). */
   platform?: string
-  setContentSize: (width: number, height: number) => Promise<unknown>
+  /**
+   * Resize the OS window to the measured cell+helper cluster.
+   * `mode: 'grow'` only expands (helper open); `exact` may shrink (collapse).
+   */
+  setContentSize: (
+    width: number,
+    height: number,
+    options?: { mode?: DesktopContentSizeMode },
+  ) => Promise<unknown>
   minimize: () => Promise<unknown>
   maximizeToggle: () => Promise<unknown>
   close: () => Promise<unknown>
@@ -91,9 +101,11 @@ export function markDesktopDocument(): void {
 }
 
 /**
- * Legacy hug-window measure (cluster + padding + drag strip).
- * Kept for tests / callers; the desktop shell no longer drives OS size from
- * this — the UI fills the user-resized window and the editor stays 80ch.
+ * Measure the desktop fit size (cluster + workspace padding + drag strip).
+ * Width follows the max-content cluster (editor 80ch + ribbon + open helper).
+ * Height uses the laid-out cluster, and for top/bottom docks also ensures the
+ * intrinsic ribbon-track + panel chrome is requested so flex-fill does not hide
+ * the extra helper height from getBoundingClientRect.
  */
 export function measureDesktopFitSize(): { width: number; height: number } | null {
   if (typeof document === 'undefined') return null
@@ -115,8 +127,30 @@ export function measureDesktopFitSize(): { width: number; height: number } | nul
     drag instanceof HTMLElement ? drag.getBoundingClientRect().height : 0
 
   // ceil avoids subpixel clipping under DPI scaling.
-  const width = Math.ceil(clusterRect.width + padX)
-  const height = Math.ceil(dragH + clusterRect.height + padY)
+  let width = Math.ceil(clusterRect.width + padX)
+  let height = Math.ceil(dragH + clusterRect.height + padY)
+
+  // Top/bottom helpers: flex-fill can make clusterRect.height == window height
+  // even when the panel chrome needs more vertical room. Request the intrinsic
+  // minimum (ribbon track + bar + panel) so the OS window can grow.
+  if (workspace instanceof HTMLElement) {
+    const dock = workspace.dataset.dock ?? 'right'
+    const panelOpen = workspace.classList.contains('panel-open')
+    if (panelOpen && (dock === 'top' || dock === 'bottom')) {
+      const rootStyles = getComputedStyle(document.documentElement)
+      const panelH = parseFloat(rootStyles.getPropertyValue('--panel-height')) || 280
+      const barH = parseFloat(rootStyles.getPropertyValue('--ribbon-bar-size')) || 42
+      const lane = document.querySelector('.workspace-lane')
+      let trackMin = 220
+      if (lane instanceof HTMLElement) {
+        const minH = parseFloat(getComputedStyle(lane).minHeight)
+        if (Number.isFinite(minH) && minH > 0) trackMin = minH
+      }
+      const intrinsic = Math.ceil(dragH + padY + trackMin + barH + panelH)
+      height = Math.max(height, intrinsic)
+    }
+  }
+
   if (!Number.isFinite(width) || !Number.isFinite(height)) return null
   if (width < 200 || height < 200) return null
   return { width, height }
