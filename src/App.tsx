@@ -45,8 +45,8 @@ export default function App() {
   const [newProjectOpen, setNewProjectOpen] = useState(false)
   const openProjectInputRef = useRef<HTMLInputElement>(null)
 
-  // Electron: mark desktop chrome. Window size is OS-driven; UI fills it.
-  // Editor stays 80ch and scrolls internally (content never grows the window).
+  // Electron: grow/shrink the OS window with helper open/close; skip when
+  // maximized so fill-on-maximize still works. Editor stays 80ch.
   useDesktopWindowFit({
     sidePanelOpen: state.sidePanelOpen,
     activePanel: state.activePanel,

@@ -341,8 +341,10 @@ function windowFromEvent(event: IpcMainInvokeEvent): BrowserWindow | null {
 }
 
 function registerWindowIpc() {
-  // Legacy hug-window IPC: kept for preload compat. UI now fills the OS window
-  // (editor stays 80ch), so content-size requests never resize the frame.
+  // Fit OS window to the cell + helper cluster when helpers open/close.
+  // Maximized / fullscreen: leave the frame alone so the UI can fill it
+  // (editor stays 80ch). `mode: 'grow'` only expands (helper open);
+  // `exact` may shrink on collapse / initial hug.
   ipcMain.handle('cello:set-content-size', (event, payload: unknown) => {
     const win = windowFromEvent(event)
     if (!win) return { ok: false as const }
@@ -355,11 +357,29 @@ function registerWindowIpc() {
       return { ok: false as const }
     }
 
+    if (win.isMaximized() || win.isFullScreen()) {
+      if (!windowShown) {
+        windowShown = true
+        win.show()
+      }
+      return { ok: true as const, width, height, skipped: 'maximized' as const }
+    }
+
+    const mode = body.mode === 'grow' ? 'grow' : 'exact'
+    const [curW, curH] = win.getContentSize()
+    // Height: never shrink below current — preserve user/maximize-fill height
+    // between helper toggles. Width: grow-only when opening; exact on collapse.
+    const nextW = mode === 'grow' ? Math.max(curW, width) : width
+    const nextH = Math.max(curH, height)
+
+    if (Math.abs(curW - nextW) > 1 || Math.abs(curH - nextH) > 1) {
+      win.setContentSize(nextW, nextH)
+    }
     if (!windowShown) {
       windowShown = true
       win.show()
     }
-    return { ok: true as const, width, height, skipped: 'os-sized' as const }
+    return { ok: true as const, width: nextW, height: nextH, mode }
   })
 
   ipcMain.handle('cello:window-minimize', (event) => {

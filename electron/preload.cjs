@@ -11,11 +11,16 @@ contextBridge.exposeInMainWorld('celloDesktop', {
   /** Node process.platform — used for macOS traffic-light layout CSS. */
   platform: process.platform,
   /**
-   * Legacy hug-window bridge. Main ignores resize and keeps the OS window size;
-   * the UI fills the window while the editor stays 80ch.
+   * Fit the OS window to the cell + helper cluster.
+   * `options.mode`: 'grow' (helper open — never shrink) or 'exact' (collapse /
+   * initial hug). Maximized / fullscreen are skipped in main.
    */
-  setContentSize(width, height) {
-    return ipcRenderer.invoke('cello:set-content-size', { width, height })
+  setContentSize(width, height, options) {
+    const mode =
+      options && (options.mode === 'grow' || options.mode === 'exact')
+        ? options.mode
+        : 'exact'
+    return ipcRenderer.invoke('cello:set-content-size', { width, height, mode })
   },
   minimize() {
     return ipcRenderer.invoke('cello:window-minimize')
