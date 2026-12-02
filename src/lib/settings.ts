@@ -6,15 +6,16 @@
  * {
  *   "rscriptPath": "/usr/local/bin/Rscript" | null,
  *   "pythonPath": "/usr/bin/python3" | null,
+ *   "juliaPath": "/usr/bin/julia" | null,
  *   "helperDock": "left" | "right" | "top" | "bottom",
  *   "rLintEnabled": false,
  *   "theme": "dark" | "bright"
  * }
  * ```
  *
- * `rscriptPath` / `pythonPath` are optional overrides for machine interpreters.
- * Cleared / null → kernel host auto-discovers via PATH (and CELLO_RSCRIPT /
- * CELLO_PYTHON).
+ * `rscriptPath` / `pythonPath` / `juliaPath` are optional overrides for machine
+ * interpreters. Cleared / null → kernel host auto-discovers via PATH (and
+ * CELLO_RSCRIPT / CELLO_PYTHON / CELLO_JULIA).
  *
  * `helperDock` places the ribbon panel cluster relative to the main editor
  * (default: right — helpers expand rightward).
@@ -36,6 +37,7 @@ export type AppTheme = 'dark' | 'bright'
 export type AppSettings = {
   rscriptPath: string | null
   pythonPath: string | null
+  juliaPath: string | null
   helperDock: HelperDock
   /** Client-side R structural lint (parens / indent). Default off. */
   rLintEnabled: boolean
@@ -46,6 +48,7 @@ export type AppSettings = {
 const DEFAULTS: AppSettings = {
   rscriptPath: null,
   pythonPath: null,
+  juliaPath: null,
   helperDock: 'right',
   rLintEnabled: false,
   theme: 'dark',
@@ -86,6 +89,7 @@ export function loadSettings(): AppSettings {
     return {
       rscriptPath: normalizeExecutablePath(parsed.rscriptPath),
       pythonPath: normalizeExecutablePath(parsed.pythonPath),
+      juliaPath: normalizeExecutablePath(parsed.juliaPath),
       helperDock: normalizeHelperDock(parsed.helperDock),
       rLintEnabled: normalizeRLintEnabled(parsed.rLintEnabled),
       theme: normalizeTheme(parsed.theme),
@@ -106,6 +110,10 @@ export function saveSettings(partial: Partial<AppSettings>): AppSettings {
       partial.pythonPath === undefined
         ? current.pythonPath
         : normalizeExecutablePath(partial.pythonPath),
+    juliaPath:
+      partial.juliaPath === undefined
+        ? current.juliaPath
+        : normalizeExecutablePath(partial.juliaPath),
     helperDock:
       partial.helperDock === undefined
         ? current.helperDock

@@ -78,6 +78,7 @@ describe('cello-project v1', () => {
     const parsed = parseProject(stringifyProject(doc))
     assert.equal(parsed.ok, true)
     if (!parsed.ok) return
+
     assert.equal(parsed.project.language, 'python')
   })
 
@@ -95,6 +96,50 @@ describe('cello-project v1', () => {
     assert.equal(parsed.ok, true)
     if (!parsed.ok) return
     assert.equal(parsed.project.language, 'python')
+  })
+
+  it('accepts julia language and .jl script path', () => {
+    const files = defaultProjectFiles('demo', 'julia')
+    const doc = serializeProject({
+      cells: [
+        {
+          id: 'cell_a',
+          name: 'Load',
+          code: 'x = 1',
+          status: 'idle',
+          explanation: '',
+          comments: [],
+        },
+      ],
+      activeCellId: 'cell_a',
+      activePanel: 'files',
+      language: 'julia',
+      scriptPath: 'analysis.jl',
+      files,
+      meta: { name: 'demo', createdAt: 10, updatedAt: 10 },
+    }, 99)
+    assert.equal(doc.language, 'julia')
+    assert.equal(doc.scriptPath, 'analysis.jl')
+    const parsed = parseProject(stringifyProject(doc))
+    assert.equal(parsed.ok, true)
+    if (!parsed.ok) return
+    assert.equal(parsed.project.language, 'julia')
+  })
+
+  it('infers julia from .jl scriptPath when language is missing', () => {
+    const parsed = parseProject({
+      format: PROJECT_FORMAT,
+      version: PROJECT_VERSION,
+      meta: { name: 'demo', createdAt: 1, updatedAt: 1 },
+      scriptPath: 'analysis.jl',
+      activeCellId: 'cell_1',
+      activePanel: 'cells',
+      cells: [{ id: 'cell_1', name: 'A', code: 'x = 1' }],
+      files: defaultProjectFiles('demo', 'julia'),
+    })
+    assert.equal(parsed.ok, true)
+    if (!parsed.ok) return
+    assert.equal(parsed.project.language, 'julia')
   })
 
   it('migrates legacy v0 localStorage payloads', () => {

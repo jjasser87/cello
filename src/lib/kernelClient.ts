@@ -7,7 +7,7 @@ export type { KernelLanguage }
 
 export interface KernelStatus {
   available: boolean
-  language: 'r' | 'python'
+  language: 'r' | 'python' | 'julia'
   version: string | null
   message?: string | null
   lastError?: string | null
@@ -20,6 +20,10 @@ export interface KernelStatus {
   pythonPath?: string | null
   /** Settings override currently applied on the host (`null` = auto-discover). */
   pythonOverride?: string | null
+  /** Resolved Julia path the host is using (or last attempted). */
+  juliaPath?: string | null
+  /** Settings override currently applied on the host (`null` = auto-discover). */
+  juliaOverride?: string | null
 }
 
 interface ApiRunResult {
@@ -169,14 +173,17 @@ export async function fetchKernelStatus(): Promise<KernelStatus> {
       rscriptOverride: null,
       pythonPath: null,
       pythonOverride: null,
+      juliaPath: null,
+      juliaOverride: null,
     }
   }
 }
 
 export type KernelConfigInput = {
-  language?: 'r' | 'python'
+  language?: 'r' | 'python' | 'julia'
   rscriptPath?: string | null
   pythonPath?: string | null
+  juliaPath?: string | null
 }
 
 /** Apply language / interpreter overrides on the Vite / Electron kernel host. */
@@ -196,7 +203,7 @@ export async function configureKernelRscript(
   return configureKernel({ rscriptPath })
 }
 
-/** Process-kernel eval (R or Python — whichever the host has active). */
+/** Process-kernel eval (R, Python, or Julia — whichever the host has active). */
 export async function evalOnKernel(code: string, cellId: string): Promise<RunArtifacts> {
   const res = await fetch('/api/kernel/eval', {
     method: 'POST',
@@ -258,6 +265,16 @@ export async function runAllOnRKernel(
   return runAllOnKernel(cells)
 }
 
-export function isProcessLanguage(language: KernelLanguage): language is 'r' | 'python' {
-  return language === 'r' || language === 'python'
+export function isProcessLanguage(
+  language: KernelLanguage,
+): language is 'r' | 'python' | 'julia' {
+  return language === 'r' || language === 'python' || language === 'julia'
+}
+
+/** Active process-kernel language for configure calls (JS falls back to R). */
+export function processLanguageOrDefault(
+  language: KernelLanguage,
+): 'r' | 'python' | 'julia' {
+  if (language === 'python' || language === 'julia' || language === 'r') return language
+  return 'r'
 }

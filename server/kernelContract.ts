@@ -1,5 +1,5 @@
 /**
- * Shared process-kernel contract for Cello adapters (R, Python, …).
+ * Shared process-kernel contract for Cello adapters (R, Python, Julia, …).
  *
  * Kernels speak NDJSON over stdin/stdout with the same ops the host routes:
  * `ready` boot, then `eval` | `reset` | `cwd` | `complete` | `ping`.
@@ -14,7 +14,7 @@ import type {
 } from './normalizeKernelResult.ts'
 
 /** Process kernels hosted by Node (desktop / Vite middleware). */
-export type ProcessKernelLanguage = 'r' | 'python'
+export type ProcessKernelLanguage = 'r' | 'python' | 'julia'
 
 /** All project languages (process + in-browser). */
 export type KernelLanguage = ProcessKernelLanguage | 'javascript'
@@ -22,11 +22,16 @@ export type KernelLanguage = ProcessKernelLanguage | 'javascript'
 export function isProcessKernelLanguage(
   value: unknown,
 ): value is ProcessKernelLanguage {
-  return value === 'r' || value === 'python'
+  return value === 'r' || value === 'python' || value === 'julia'
 }
 
 export function isKernelLanguage(value: unknown): value is KernelLanguage {
-  return value === 'r' || value === 'python' || value === 'javascript'
+  return (
+    value === 'r' ||
+    value === 'python' ||
+    value === 'julia' ||
+    value === 'javascript'
+  )
 }
 
 export type ProcessKernelStatus = {
@@ -35,7 +40,7 @@ export type ProcessKernelStatus = {
   version: string | null
   message: string | null
   lastError: string | null
-  /** Resolved interpreter path (Rscript / python). */
+  /** Resolved interpreter path (Rscript / python / julia). */
   executablePath: string | null
   /** Settings override currently applied (`null` = auto-discover). */
   executableOverride: string | null
@@ -65,6 +70,7 @@ export type KernelConfigBody = {
   language?: ProcessKernelLanguage | null
   rscriptPath?: string | null
   pythonPath?: string | null
+  juliaPath?: string | null
 }
 
 /** Combined status returned by `/api/kernel/status` and `/api/kernel/config`. */
@@ -78,5 +84,7 @@ export type KernelHostStatus = {
   rscriptOverride: string | null
   pythonPath: string | null
   pythonOverride: string | null
+  juliaPath: string | null
+  juliaOverride: string | null
   projectCwd: string | null
 }

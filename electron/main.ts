@@ -73,7 +73,7 @@ function preloadScript(): string {
 }
 
 /**
- * Packaged installs keep process workers in `resources/kernel/{r,python}`
+ * Packaged installs keep process workers in `resources/kernel/{r,python,julia}`
  * (outside asar so interpreters can read them) and install R packages under
  * userData (Program Files is not writable).
  */
@@ -84,6 +84,7 @@ function kernelSessionOptions() {
     workerPath: path.join(process.resourcesPath, 'kernel', 'r', 'worker.R'),
     libDir: path.join(app.getPath('userData'), 'r-lib'),
     pythonWorkerPath: path.join(process.resourcesPath, 'kernel', 'python', 'worker.py'),
+    juliaWorkerPath: path.join(process.resourcesPath, 'kernel', 'julia', 'worker.jl'),
   }
 }
 

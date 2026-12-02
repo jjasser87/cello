@@ -779,11 +779,23 @@ export function CellEditor({
           title={
             kernelDetail ??
             kernelHint ??
-            (language === 'r' ? 'R' : language === 'python' ? 'Python' : 'JS')
+            (language === 'r'
+              ? 'R'
+              : language === 'python'
+                ? 'Python'
+                : language === 'julia'
+                  ? 'Julia'
+                  : 'JS')
           }
         >
           {kernelHint ??
-            (language === 'r' ? 'R' : language === 'python' ? 'Python' : 'JS')}
+            (language === 'r'
+              ? 'R'
+              : language === 'python'
+                ? 'Python'
+                : language === 'julia'
+                  ? 'Julia'
+                  : 'JS')}
         </span>
       </nav>
     </section>

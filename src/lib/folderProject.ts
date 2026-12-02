@@ -28,6 +28,7 @@ function createId(prefix: string): string {
 export function defaultScriptPath(language: KernelLanguage): string {
   if (language === 'r') return 'analysis.R'
   if (language === 'python') return 'analysis.py'
+  if (language === 'julia') return 'analysis.jl'
   return 'analysis.js'
 }
 
@@ -35,6 +36,7 @@ export function defaultScriptPath(language: KernelLanguage): string {
 const SOURCE_EXTENSIONS: Record<KernelLanguage, readonly string[]> = {
   r: ['.R', '.r'],
   python: ['.py'],
+  julia: ['.jl'],
   javascript: ['.js', '.mjs', '.cjs'],
 }
 
@@ -45,7 +47,9 @@ function starterCells(language: KernelLanguage): PersistedCell[] {
       ? '# %% Untitled\nx <- 1:5\nx\n'
       : language === 'python'
         ? '# %% Untitled\nx = [1, 2, 3]\nx\n'
-        : '// %% Untitled\nconst x = [1, 2, 3]\nx\n'
+        : language === 'julia'
+          ? '# %% Untitled\nx = [1, 2, 3]\nx\n'
+          : '// %% Untitled\nconst x = [1, 2, 3]\nx\n'
   return [
     {
       id,

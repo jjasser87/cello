@@ -2,7 +2,11 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { resolveKernelPaths, resolvePythonKernelPaths } from './rKernelHost.ts'
+import {
+  resolveKernelPaths,
+  resolvePythonKernelPaths,
+  resolveJuliaKernelPaths,
+} from './rKernelHost.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -29,5 +33,12 @@ describe('resolvePythonKernelPaths (via host re-export)', () => {
   it('defaults to repo kernel/python worker', () => {
     const paths = resolvePythonKernelPaths()
     assert.equal(paths.worker, path.join(ROOT, 'kernel', 'python', 'worker.py'))
+  })
+})
+
+describe('resolveJuliaKernelPaths (via host re-export)', () => {
+  it('defaults to repo kernel/julia worker', () => {
+    const paths = resolveJuliaKernelPaths()
+    assert.equal(paths.worker, path.join(ROOT, 'kernel', 'julia', 'worker.jl'))
   })
 })

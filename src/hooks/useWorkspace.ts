@@ -4,6 +4,7 @@ import {
   evalOnKernel,
   fetchKernelStatus,
   isProcessLanguage,
+  processLanguageOrDefault,
   resetKernel as resetProcessKernel,
   runAllOnKernel,
   type KernelStatus,
@@ -161,6 +162,8 @@ function buildFresh(language: KernelLanguage = 'r', name = defaultProjectName())
       rscriptOverride: loadSettings().rscriptPath,
       pythonPath: null,
       pythonOverride: loadSettings().pythonPath,
+      juliaPath: null,
+      juliaOverride: loadSettings().juliaPath,
     },
     history: [],
     historyIndex: -1,
@@ -204,6 +207,8 @@ function kernelStatusFromHost(
     rscriptOverride: status.rscriptOverride ?? fallback?.rscriptOverride ?? null,
     pythonPath: status.pythonPath ?? fallback?.pythonPath ?? null,
     pythonOverride: status.pythonOverride ?? fallback?.pythonOverride ?? null,
+    juliaPath: status.juliaPath ?? fallback?.juliaPath ?? null,
+    juliaOverride: status.juliaOverride ?? fallback?.juliaOverride ?? null,
   }
 }
 
@@ -214,6 +219,7 @@ async function syncProcessKernel(language: KernelLanguage): Promise<KernelStatus
     language,
     rscriptPath: settings.rscriptPath,
     pythonPath: settings.pythonPath,
+    juliaPath: settings.juliaPath,
   })
 }
 
@@ -394,6 +400,7 @@ export function useWorkspace() {
               language,
               rscriptPath: settings.rscriptPath,
               pythonPath: settings.pythonPath,
+              juliaPath: settings.juliaPath,
             })
           : await fetchKernelStatus()
       } catch {
@@ -406,6 +413,7 @@ export function useWorkspace() {
         kernelStatus: kernelStatusFromHost(status, {
           rscriptOverride: settings.rscriptPath,
           pythonOverride: settings.pythonPath,
+          juliaOverride: settings.juliaPath,
         }),
         consoleLines: [
           ...prev.consoleLines,
@@ -413,9 +421,11 @@ export function useWorkspace() {
             ? `${label} kernel ready${status.version ? ` (${label} ${status.version})` : ''}${
                 language === 'python' && status.pythonPath
                   ? ` · ${status.pythonPath}`
-                  : language === 'r' && status.rscriptPath
-                    ? ` · ${status.rscriptPath}`
-                    : ''
+                  : language === 'julia' && status.juliaPath
+                    ? ` · ${status.juliaPath}`
+                    : language === 'r' && status.rscriptPath
+                      ? ` · ${status.rscriptPath}`
+                      : ''
               }.`
             : isProcessLanguage(language)
               ? `${label} kernel unavailable — ${status.message ?? status.error ?? 'unknown reason'}.`
@@ -689,7 +699,9 @@ export function useWorkspace() {
           ? 'Switched to R kernel. Loaded the R starter script.'
           : language === 'python'
             ? 'Switched to Python kernel. Loaded the Python starter script.'
-            : 'Switched to in-browser JavaScript kernel. Loaded the JS starter script.'
+            : language === 'julia'
+              ? 'Switched to Julia kernel. Loaded the Julia starter script.'
+              : 'Switched to in-browser JavaScript kernel. Loaded the JS starter script.'
       return {
         ...prev,
         language,
@@ -1882,10 +1894,10 @@ export function useWorkspace() {
   const importScript = useCallback((text: string) => {
     sharedRef.current = createSharedBag()
     const cells = scriptToCells(text)
-    // `# %%` is shared by R and Python — keep Python when already on that kernel.
+    // `# %%` is shared by R / Python / Julia — keep current process kernel when set.
     const language: KernelLanguage = /^\s*#\s*%%/m.test(text)
-      ? stateRef.current.language === 'python'
-        ? 'python'
+      ? stateRef.current.language === 'python' || stateRef.current.language === 'julia'
+        ? stateRef.current.language
         : 'r'
       : /^\s*\/\/\s*%%/m.test(text)
         ? 'javascript'
@@ -1921,15 +1933,17 @@ export function useWorkspace() {
     const saved = saveSettings({ rscriptPath })
     try {
       const status = await configureKernel({
-        language: stateRef.current.language === 'python' ? 'python' : 'r',
+        language: processLanguageOrDefault(stateRef.current.language),
         rscriptPath: saved.rscriptPath,
         pythonPath: saved.pythonPath,
+        juliaPath: saved.juliaPath,
       })
       setState((prev) => ({
         ...prev,
         kernelStatus: kernelStatusFromHost(status, {
           rscriptOverride: saved.rscriptPath,
           pythonOverride: saved.pythonPath,
+          juliaOverride: saved.juliaPath,
         }),
         consoleLines: [
           ...prev.consoleLines,
@@ -1961,15 +1975,17 @@ export function useWorkspace() {
     const saved = saveSettings({ pythonPath })
     try {
       const status = await configureKernel({
-        language: stateRef.current.language === 'python' ? 'python' : 'r',
+        language: processLanguageOrDefault(stateRef.current.language),
         rscriptPath: saved.rscriptPath,
         pythonPath: saved.pythonPath,
+        juliaPath: saved.juliaPath,
       })
       setState((prev) => ({
         ...prev,
         kernelStatus: kernelStatusFromHost(status, {
           rscriptOverride: saved.rscriptPath,
           pythonOverride: saved.pythonPath,
+          juliaOverride: saved.juliaPath,
         }),
         consoleLines: [
           ...prev.consoleLines,
@@ -1993,6 +2009,50 @@ export function useWorkspace() {
           pythonOverride: saved.pythonPath,
         },
         consoleLines: [...prev.consoleLines, `Could not apply Python path: ${message}`].slice(
+          -200,
+        ),
+      }))
+    }
+  }, [])
+
+  const setJuliaPath = useCallback(async (juliaPath: string | null) => {
+    const saved = saveSettings({ juliaPath })
+    try {
+      const status = await configureKernel({
+        language: processLanguageOrDefault(stateRef.current.language),
+        rscriptPath: saved.rscriptPath,
+        pythonPath: saved.pythonPath,
+        juliaPath: saved.juliaPath,
+      })
+      setState((prev) => ({
+        ...prev,
+        kernelStatus: kernelStatusFromHost(status, {
+          rscriptOverride: saved.rscriptPath,
+          pythonOverride: saved.pythonPath,
+          juliaOverride: saved.juliaPath,
+        }),
+        consoleLines: [
+          ...prev.consoleLines,
+          saved.juliaPath
+            ? status.available || prev.language !== 'julia'
+              ? `Julia path set to ${status.juliaPath ?? saved.juliaPath}.`
+              : `Julia path set to ${saved.juliaPath}, but kernel failed: ${status.message ?? status.error ?? 'unknown'}.`
+            : status.available || prev.language !== 'julia'
+              ? `Julia path cleared — using ${status.juliaPath ?? 'auto-discovery'}.`
+              : `Julia path cleared — ${status.message ?? status.error ?? 'Julia still unavailable'}.`,
+        ].slice(-200),
+      }))
+    } catch (err) {
+      const message = err instanceof Error ? err.message : String(err)
+      setState((prev) => ({
+        ...prev,
+        kernelStatus: {
+          ...prev.kernelStatus,
+          available: prev.language === 'julia' ? false : prev.kernelStatus.available,
+          message: prev.language === 'julia' ? message : prev.kernelStatus.message,
+          juliaOverride: saved.juliaPath,
+        },
+        consoleLines: [...prev.consoleLines, `Could not apply Julia path: ${message}`].slice(
           -200,
         ),
       }))
@@ -2035,6 +2095,7 @@ export function useWorkspace() {
     setLanguage,
     setRscriptPath,
     setPythonPath,
+    setJuliaPath,
     setHelperDock,
     setRLintEnabled,
     setTheme,

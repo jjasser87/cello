@@ -368,6 +368,7 @@ export default function App() {
                   >
                     <option value="r">R</option>
                     <option value="python">Python</option>
+                    <option value="julia">Julia</option>
                     <option value="javascript">JS</option>
                   </select>
                 </label>
@@ -489,6 +490,8 @@ export default function App() {
           rscriptResolved={state.kernelStatus.rscriptPath ?? null}
           pythonPath={state.kernelStatus.pythonOverride ?? null}
           pythonResolved={state.kernelStatus.pythonPath ?? null}
+          juliaPath={state.kernelStatus.juliaOverride ?? null}
+          juliaResolved={state.kernelStatus.juliaPath ?? null}
           kernelAvailable={state.kernelStatus.available}
           kernelMessage={state.kernelStatus.message}
           helperDock={state.helperDock}
@@ -499,6 +502,7 @@ export default function App() {
           onNewProject={beginNewProject}
           onSetRscriptPath={api.setRscriptPath}
           onSetPythonPath={api.setPythonPath}
+          onSetJuliaPath={api.setJuliaPath}
           onSetHelperDock={api.setHelperDock}
           onSetRLintEnabled={api.setRLintEnabled}
           onSetTheme={api.setTheme}

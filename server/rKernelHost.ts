@@ -28,8 +28,14 @@ import {
   resolvePythonKernelPaths,
   type CreatePythonKernelOptions,
 } from './pythonKernelProcess.ts'
+import {
+  JuliaKernelProcess,
+  normalizeJuliaSource,
+  resolveJuliaKernelPaths,
+  type CreateJuliaKernelOptions,
+} from './juliaKernelProcess.ts'
 
-export type KernelLanguage = 'r' | 'python' | 'javascript'
+export type KernelLanguage = 'r' | 'python' | 'julia' | 'javascript'
 export type {
   KernelCompleteResult,
   KernelCompletionItem,
@@ -41,7 +47,7 @@ export type {
   ProcessKernelLanguage,
 }
 export { normalizeCompletions, normalizeResult, isProcessKernelLanguage }
-export { resolvePythonKernelPaths }
+export { resolvePythonKernelPaths, resolveJuliaKernelPaths }
 
 interface Pending {
   resolve: (value: Record<string, unknown>) => void
@@ -68,6 +74,8 @@ export type CreateKernelSessionOptions = {
   libDir?: string
   /** Packaged Python worker path (outside asar). */
   pythonWorkerPath?: string
+  /** Packaged Julia worker path (outside asar). */
+  juliaWorkerPath?: string
 }
 
 function defaultRoot(): string {
@@ -500,7 +508,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
 /**
  * Shared multi-language kernel session for Vite middleware and Electron.
  * Same `/api/kernel/*` JSON contracts in both hosts. Active process kernel
- * is R or Python (one per project); JavaScript stays client-side.
+ * is R, Python, or Julia (one per project); JavaScript stays client-side.
  */
 export type KernelSession = {
   ensureStarted: () => Promise<void>
@@ -515,12 +523,15 @@ export type KernelSession = {
   handleApi: (req: IncomingMessage, res: ServerResponse) => Promise<boolean>
 }
 
+type ActiveProcess = RKernelProcess | PythonKernelProcess | JuliaKernelProcess
+
 function hostStatus(
   active: ProcessKernelLanguage,
   r: ReturnType<RKernelProcess['status']>,
   py: ReturnType<PythonKernelProcess['status']>,
+  jl: ReturnType<JuliaKernelProcess['status']>,
 ): KernelHostStatus {
-  const current = active === 'python' ? py : r
+  const current = active === 'python' ? py : active === 'julia' ? jl : r
   return {
     available: current.available,
     language: active,
@@ -531,8 +542,16 @@ function hostStatus(
     rscriptOverride: r.rscriptOverride,
     pythonPath: py.executablePath,
     pythonOverride: py.executableOverride,
+    juliaPath: jl.executablePath,
+    juliaOverride: jl.executableOverride,
     projectCwd: current.projectCwd,
   }
+}
+
+function normalizeSourceFor(language: ProcessKernelLanguage, code: string): string {
+  if (language === 'python') return normalizePythonSource(code)
+  if (language === 'julia') return normalizeJuliaSource(code)
+  return normalizeRSource(code)
 }
 
 export function createKernelSession(options: CreateKernelSessionOptions = {}): KernelSession {
@@ -542,13 +561,28 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
     workerPath: options.pythonWorkerPath,
   }
   const pyKernel = new PythonKernelProcess(resolvePythonKernelPaths(pythonOptions))
+  const juliaOptions: CreateJuliaKernelOptions = {
+    root: options.root,
+    workerPath: options.juliaWorkerPath,
+  }
+  const jlKernel = new JuliaKernelProcess(resolveJuliaKernelPaths(juliaOptions))
   let activeLanguage: ProcessKernelLanguage = 'r'
   let sharedProjectCwd: string | null = null
 
-  const activeKernel = () => (activeLanguage === 'python' ? pyKernel : rKernel)
+  const activeKernel = (): ActiveProcess => {
+    if (activeLanguage === 'python') return pyKernel
+    if (activeLanguage === 'julia') return jlKernel
+    return rKernel
+  }
 
   const status = (): KernelHostStatus =>
-    hostStatus(activeLanguage, rKernel.status(), pyKernel.status())
+    hostStatus(activeLanguage, rKernel.status(), pyKernel.status(), jlKernel.status())
+
+  const stopSiblings = (keep: ProcessKernelLanguage) => {
+    if (keep !== 'r') rKernel.stop()
+    if (keep !== 'python') pyKernel.stop()
+    if (keep !== 'julia') jlKernel.stop()
+  }
 
   const setLanguage = async (
     language: ProcessKernelLanguage,
@@ -561,25 +595,15 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
       }
       return status()
     }
-    // Stop the idle sibling so only one process kernel runs for the project.
-    if (language === 'python') {
-      rKernel.stop()
-      activeLanguage = 'python'
-      if (sharedProjectCwd) await pyKernel.setProjectCwd(sharedProjectCwd)
-      try {
-        await pyKernel.ensureStarted()
-      } catch {
-        /* status */
-      }
-    } else {
-      pyKernel.stop()
-      activeLanguage = 'r'
-      if (sharedProjectCwd) await rKernel.setProjectCwd(sharedProjectCwd)
-      try {
-        await rKernel.ensureStarted()
-      } catch {
-        /* status */
-      }
+    // Stop idle siblings so only one process kernel runs for the project.
+    stopSiblings(language)
+    activeLanguage = language
+    const kernel = activeKernel()
+    if (sharedProjectCwd) await kernel.setProjectCwd(sharedProjectCwd)
+    try {
+      await kernel.ensureStarted()
+    } catch {
+      /* status */
     }
     return status()
   }
@@ -589,6 +613,7 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
     stop: () => {
       rKernel.stop()
       pyKernel.stop()
+      jlKernel.stop()
     },
     status,
     setLanguage,
@@ -597,6 +622,7 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
         typeof cwd === 'string' && cwd.trim() ? path.resolve(cwd.trim()) : null
       await rKernel.setProjectCwd(sharedProjectCwd)
       await pyKernel.setProjectCwd(sharedProjectCwd)
+      await jlKernel.setProjectCwd(sharedProjectCwd)
       return status()
     },
     async handleApi(req, res) {
@@ -621,6 +647,7 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
             language?: string | null
             rscriptPath?: string | null
             pythonPath?: string | null
+            juliaPath?: string | null
           }
 
           if (body.language !== undefined && body.language !== null) {
@@ -644,6 +671,11 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
             const pathValue = raw === null ? null : String(raw)
             await pyKernel.configure(pathValue)
           }
+          if (body.juliaPath !== undefined) {
+            const raw = body.juliaPath
+            const pathValue = raw === null ? null : String(raw)
+            await jlKernel.configure(pathValue)
+          }
 
           // Warm the active kernel after path / language changes.
           try {
@@ -664,6 +696,7 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
               cwdValue && cwdValue.trim() ? path.resolve(cwdValue.trim()) : null
             await rKernel.setProjectCwd(sharedProjectCwd)
             await pyKernel.setProjectCwd(sharedProjectCwd)
+            await jlKernel.setProjectCwd(sharedProjectCwd)
             return status()
           })()
           sendJson(res, 200, next)
@@ -691,12 +724,10 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
             cells?: { id: string; code: string }[]
           }
           const cells = Array.isArray(body.cells) ? body.cells : []
-          const normalize =
-            activeLanguage === 'python' ? normalizePythonSource : normalizeRSource
           const result = await activeKernel().runAll(
             cells.map((cell) => ({
               id: String(cell.id),
-              code: normalize(String(cell.code ?? '')),
+              code: normalizeSourceFor(activeLanguage, String(cell.code ?? '')),
             })),
           )
           sendJson(res, 200, result)
@@ -706,12 +737,11 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
         if (req.method === 'POST' && url === '/api/kernel/complete') {
           const body = (await readJson(req)) as { code?: string; cursor?: number }
           const code = String(body.code ?? '')
-          const normalize =
-            activeLanguage === 'python' ? normalizePythonSource : normalizeRSource
+          const normalized = normalizeSourceFor(activeLanguage, code)
           const cursor =
             typeof body.cursor === 'number' && Number.isFinite(body.cursor)
               ? Math.max(0, Math.floor(body.cursor))
-              : normalize(code).length
+              : normalized.length
           try {
             const result = await activeKernel().complete(code, cursor)
             sendJson(res, 200, result)

@@ -25,6 +25,8 @@ extraResources:
     to: kernel/r/worker.R
   - from: kernel/python/worker.py
     to: kernel/python/worker.py
+  - from: kernel/julia/worker.jl
+    to: kernel/julia/worker.jl
 
 asar: true
 npmRebuild: false

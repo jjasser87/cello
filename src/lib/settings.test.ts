@@ -42,6 +42,7 @@ describe('app settings', () => {
     assert.deepEqual(loadSettings(), {
       rscriptPath: null,
       pythonPath: null,
+      juliaPath: null,
       helperDock: 'right',
       rLintEnabled: false,
       theme: 'dark',
@@ -73,6 +74,7 @@ describe('app settings', () => {
     assert.deepEqual(loadSettings(), {
       rscriptPath: '/opt/R/bin/Rscript',
       pythonPath: null,
+      juliaPath: null,
       helperDock: 'left',
       rLintEnabled: false,
       theme: 'dark',
@@ -88,13 +90,23 @@ describe('app settings', () => {
     assert.equal(loadSettings().pythonPath, null)
   })
 
-  it('defaults missing pythonPath to null when loading legacy settings', async () => {
+  it('persists and restores juliaPath', async () => {
+    const { loadSettings, saveSettings } = await import('./settings.ts')
+    const saved = saveSettings({ juliaPath: '/usr/bin/julia' })
+    assert.equal(saved.juliaPath, '/usr/bin/julia')
+    assert.equal(loadSettings().juliaPath, '/usr/bin/julia')
+    saveSettings({ juliaPath: null })
+    assert.equal(loadSettings().juliaPath, null)
+  })
+
+  it('defaults missing pythonPath/juliaPath to null when loading legacy settings', async () => {
     const { loadSettings } = await import('./settings.ts')
     localStorage.setItem(
       'cello.settings.v0',
       JSON.stringify({ rscriptPath: '/usr/bin/Rscript', helperDock: 'right' }),
     )
     assert.equal(loadSettings().pythonPath, null)
+    assert.equal(loadSettings().juliaPath, null)
     assert.equal(loadSettings().rscriptPath, '/usr/bin/Rscript')
   })
 

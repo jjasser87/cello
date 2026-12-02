@@ -9,14 +9,14 @@ Cello is a minimalist, cell-based development environment. The main window stays
 - Dark / charcoal shell with warm cello-wood accents
 - No top header chrome — the active cell owns the viewport
 - Side ribbon collapsed by default; click a mode to expand (click again / Collapse to return)
-- Plain-text scripts with `# %%` (R / Python) or `// %%` (JS) cell markers
+- Plain-text scripts with `# %%` (R / Python / Julia) or `// %%` (JS) cell markers
 - Focused cell editor with rename / reorder / run
 - Panels: Cells, Explain, History, Plot, Files, Env, Data, Flow (auto Mermaid-style cell graph), Console, Agent — fixed size, no nested scrollbar chrome (Flow grows with the cell / page scroll)
 - **Explain** — per-cell Markdown purpose doc (Purpose / Inputs / Outputs / …) plus feedback comments for focus auditing
-- **R and Python kernels** (local process via Vite / Electron host) plus in-browser JavaScript fallback — one language per project
+- **R, Python, and Julia kernels** (local process via Vite / Electron host) plus in-browser JavaScript fallback — one language per project
 - `cello.plot` / `cello.table` helpers across kernels
-- Native R graphics capture: base `plot()` / printed `ggplot()` appear in Plot (PNG via the R worker); Python captures matplotlib figures when matplotlib is installed
-- Native table capture: R `data.frame` / tibble / `matrix`, Python list-of-dicts (and pandas DataFrame when installed), plus `cello.table`
+- Native R graphics capture: base `plot()` / printed `ggplot()` appear in Plot (PNG via the R worker); Python captures matplotlib figures when matplotlib is installed; Julia ships structured `cello.plot` (Plots.jl PNG deferred)
+- Native table capture: R `data.frame` / tibble / `matrix`, Python list-of-dicts (and pandas DataFrame when installed), Julia `Vector{Dict}` / `NamedTuple` rows, plus `cello.table`
 - Plot + data panels auto-expand when a cell produces them
 - **History** is code history only (prior cell source); selecting a version restores that source into the cell
 - **Plot / Console / Data** each retain prior outputs for the selected cell; selecting an older item restores the code that produced it
@@ -25,11 +25,12 @@ Cello is a minimalist, cell-based development environment. The main window stays
 - **Files** ribbon panel — real disk tree when a folder project is open; New / Save / **Open folder** / Open `.cello` from the command palette
 - Folder projects (structure B): lean **`cello.json`** + **`.cello/`** sidecar; downloadable **`.cello`** JSON still works for in-memory projects; autosave uses the same schema in `localStorage`
 
-## Develop (with R or Python)
+## Develop (with R, Python, or Julia)
 
 1. Install the interpreter you want:
    - **R** — `Rscript` on `PATH`, Settings → R path, or `CELLO_RSCRIPT`
    - **Python** — `python3` on `PATH`, Settings → Python path, or `CELLO_PYTHON`
+   - **Julia** — `julia` on `PATH`, Settings → Julia path, or `CELLO_JULIA`
 2. From the repo:
 
 ```bash
@@ -37,7 +38,7 @@ npm install
 npm run dev
 ```
 
-On first start the Vite plugin probes the default R worker (and installs `jsonlite` into `kernel/r/.lib/` when needed). Switch **Lang** to **Python** to start the Python worker on demand. Use **Run** / **Run all**.
+On first start the Vite plugin probes the default R worker (and installs `jsonlite` into `kernel/r/.lib/` when needed). Switch **Lang** to **Python** or **Julia** to start that worker on demand. Use **Run** / **Run all**.
 
 Kernel helpers in R:
 
@@ -74,12 +75,12 @@ If R was built without PNG (or the PNG device cannot open), the cell still runs 
 
 API used by the UI (Vite dev middleware and Electron desktop host):
 
-- `GET /api/kernel/status` (includes active `language`, `rscriptPath` / `pythonPath` overrides)
-- `POST /api/kernel/config` `{ "language"?: "r"|"python", "rscriptPath"?: string|null, "pythonPath"?: string|null }` — language + Settings overrides
+- `GET /api/kernel/status` (includes active `language`, `rscriptPath` / `pythonPath` / `juliaPath` overrides)
+- `POST /api/kernel/config` `{ "language"?: "r"|"python"|"julia", "rscriptPath"?: string|null, "pythonPath"?: string|null, "juliaPath"?: string|null }` — language + Settings overrides
 - `POST /api/kernel/eval` `{ "code", "cellId" }`
 - `POST /api/kernel/reset`
 - `POST /api/kernel/run-all` `{ "cells": [{ "id", "code" }] }`
-- `POST /api/kernel/complete` `{ "code", "cursor" }` (R only today; Python returns an empty list)
+- `POST /api/kernel/complete` `{ "code", "cursor" }` (R only today; Python / Julia return an empty list)
 
 ## Desktop (Electron)
 
@@ -97,8 +98,8 @@ That builds the Vite UI into `dist/`, then launches Electron. `npm run desktop` 
 The Electron main process starts a **loopback-only** HTTP host that:
 
 1. Serves the built UI from `dist/`
-2. Runs the same R kernel session as the Vite plugin (`createKernelSession` in `server/rKernelHost.ts`) on `/api/kernel/*`
-3. Uses the **machine-installed R** (Settings → R path / `CELLO_RSCRIPT` / PATH)
+2. Runs the same multi-language kernel session as the Vite plugin (`createKernelSession` in `server/rKernelHost.ts`) on `/api/kernel/*`
+3. Uses the **machine-installed** R / Python / Julia (Settings paths / `CELLO_RSCRIPT` / `CELLO_PYTHON` / `CELLO_JULIA` / PATH)
 
 If you already have a fresh `dist/`:
 

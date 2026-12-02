@@ -127,7 +127,7 @@ function buildCommands(language: KernelLanguage): CommandItem[] {
     {
       id: 'settings',
       label: 'Settings…',
-      hint: 'Theme · R/Python path · helper dock · lint',
+      hint: 'Theme · R/Python/Julia path · helper dock · lint',
       group: 'Settings',
     },
   ]
@@ -139,6 +139,8 @@ interface CommandPaletteProps {
   rscriptResolved: string | null
   pythonPath: string | null
   pythonResolved: string | null
+  juliaPath: string | null
+  juliaResolved: string | null
   kernelAvailable: boolean
   kernelMessage: string | null
   helperDock: HelperDock
@@ -149,6 +151,7 @@ interface CommandPaletteProps {
   onNewProject: () => void
   onSetRscriptPath: (path: string | null) => void | Promise<void>
   onSetPythonPath: (path: string | null) => void | Promise<void>
+  onSetJuliaPath: (path: string | null) => void | Promise<void>
   onSetHelperDock: (dock: HelperDock) => void
   onSetRLintEnabled: (enabled: boolean) => void
   onSetTheme: (theme: AppTheme) => void
@@ -160,6 +163,8 @@ export function CommandPalette({
   rscriptResolved,
   pythonPath,
   pythonResolved,
+  juliaPath,
+  juliaResolved,
   kernelAvailable,
   kernelMessage,
   helperDock,
@@ -170,6 +175,7 @@ export function CommandPalette({
   onNewProject,
   onSetRscriptPath,
   onSetPythonPath,
+  onSetJuliaPath,
   onSetHelperDock,
   onSetRLintEnabled,
   onSetTheme,
@@ -324,6 +330,8 @@ export function CommandPalette({
             rscriptResolved={rscriptResolved}
             pythonPath={pythonPath}
             pythonResolved={pythonResolved}
+            juliaPath={juliaPath}
+            juliaResolved={juliaResolved}
             kernelAvailable={kernelAvailable}
             kernelMessage={kernelMessage}
             helperDock={helperDock}
@@ -335,6 +343,7 @@ export function CommandPalette({
             onNewProject={onNewProject}
             onSetRscriptPath={onSetRscriptPath}
             onSetPythonPath={onSetPythonPath}
+            onSetJuliaPath={onSetJuliaPath}
             onSetHelperDock={onSetHelperDock}
             onSetRLintEnabled={onSetRLintEnabled}
             onSetTheme={onSetTheme}
@@ -351,6 +360,8 @@ function SettingsPanel({
   rscriptResolved,
   pythonPath,
   pythonResolved,
+  juliaPath,
+  juliaResolved,
   kernelAvailable,
   kernelMessage,
   helperDock,
@@ -362,6 +373,7 @@ function SettingsPanel({
   onNewProject,
   onSetRscriptPath,
   onSetPythonPath,
+  onSetJuliaPath,
   onSetHelperDock,
   onSetRLintEnabled,
   onSetTheme,
@@ -371,6 +383,8 @@ function SettingsPanel({
   rscriptResolved: string | null
   pythonPath: string | null
   pythonResolved: string | null
+  juliaPath: string | null
+  juliaResolved: string | null
   kernelAvailable: boolean
   kernelMessage: string | null
   helperDock: HelperDock
@@ -382,12 +396,14 @@ function SettingsPanel({
   onNewProject: () => void
   onSetRscriptPath: (path: string | null) => void | Promise<void>
   onSetPythonPath: (path: string | null) => void | Promise<void>
+  onSetJuliaPath: (path: string | null) => void | Promise<void>
   onSetHelperDock: (dock: HelperDock) => void
   onSetRLintEnabled: (enabled: boolean) => void
   onSetTheme: (theme: AppTheme) => void
 }) {
   const [draft, setDraft] = useState(rscriptPath ?? '')
   const [pythonDraft, setPythonDraft] = useState(pythonPath ?? '')
+  const [juliaDraft, setJuliaDraft] = useState(juliaPath ?? '')
   const [busy, setBusy] = useState(false)
 
   const apply = async (next: string | null) => {
@@ -408,13 +424,24 @@ function SettingsPanel({
     }
   }
 
+  const applyJulia = async (next: string | null) => {
+    setBusy(true)
+    try {
+      await onSetJuliaPath(next)
+    } finally {
+      setBusy(false)
+    }
+  }
+
   const statusText =
     language === 'javascript'
       ? 'In-browser JavaScript (no process kernel)'
       : kernelAvailable
         ? language === 'python'
           ? `Using ${pythonResolved ?? 'python3'}`
-          : `Using ${rscriptResolved ?? 'Rscript'}`
+          : language === 'julia'
+            ? `Using ${juliaResolved ?? 'julia'}`
+            : `Using ${rscriptResolved ?? 'Rscript'}`
         : kernelMessage ?? `${languageLabel(language)} kernel unavailable`
 
   return (
@@ -473,7 +500,8 @@ function SettingsPanel({
           </button>
         </label>
         <p className="palette-settings-note muted small">
-          Cycles R → Python → JavaScript. One kernel per project; polyglot handoff is later.
+          Cycles R → Python → Julia → JavaScript. One kernel per project; polyglot handoff is
+          later.
         </p>
 
         <label className="palette-pref">
@@ -614,9 +642,57 @@ function SettingsPanel({
           </p>
         </div>
 
+        <div className="palette-pref-stack">
+          <span className="palette-pref-label" id="settings-julia-label">
+            Julia path
+          </span>
+          <input
+            className="palette-pref-input"
+            type="text"
+            value={juliaDraft}
+            onChange={(event) => setJuliaDraft(event.target.value)}
+            placeholder="Auto-discover from PATH"
+            spellCheck={false}
+            autoComplete="off"
+            aria-labelledby="settings-julia-label"
+            disabled={busy}
+            onKeyDown={(event) => {
+              if (event.key === 'Enter') {
+                event.preventDefault()
+                void applyJulia(juliaDraft.trim() || null)
+              }
+            }}
+          />
+          <div className="palette-pref-row">
+            <button
+              type="button"
+              className="palette-pref-action"
+              disabled={busy}
+              onClick={() => void applyJulia(juliaDraft.trim() || null)}
+            >
+              Apply
+            </button>
+            <button
+              type="button"
+              className="palette-pref-action"
+              disabled={busy || (!juliaPath && !juliaDraft.trim())}
+              onClick={() => {
+                setJuliaDraft('')
+                void applyJulia(null)
+              }}
+            >
+              Clear
+            </button>
+          </div>
+          <p className="palette-settings-note muted small">
+            Leave empty to find <code>julia</code> on PATH (or set <code>CELLO_JULIA</code>).
+          </p>
+        </div>
+
         <p className="palette-settings-note muted small">
           Desktop packaging reuses these overrides. Leave Python empty to find{' '}
-          <code>python3</code> on PATH (or set <code>CELLO_PYTHON</code>).
+          <code>python3</code> on PATH (or set <code>CELLO_PYTHON</code>); same for Julia and{' '}
+          <code>CELLO_JULIA</code>.
         </p>
       </div>
     </div>
