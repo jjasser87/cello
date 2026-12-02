@@ -1,7 +1,6 @@
 export type PanelId =
   | 'cells'
   | 'explain'
-  | 'history'
   | 'plot'
   | 'files'
   | 'env'
@@ -59,7 +58,7 @@ export interface Cell {
   comments: ExplanationComment[]
 }
 
-/** Code-history entry: prior cell source for a run (History panel). */
+/** Code-history entry: prior cell source / code runs (sidecar + restore links). */
 export interface HistoryEntry {
   id: string
   cellId: string
@@ -69,7 +68,7 @@ export interface HistoryEntry {
   timestamp: number
   status: 'ok' | 'error'
   error?: string
-  /** Linked outputs live in Plot / Console / Data panels, not History. */
+  /** Linked outputs live in Plot / Console / Data panel histories. */
   outputText?: string
   plotId?: string
   dataId?: string
@@ -103,7 +102,7 @@ export interface DataTable {
   historyId?: string
 }
 
-/** Per-run console snapshot for the Console panel (not History). */
+/** Per-run console snapshot for the Console panel history dropdown. */
 export interface ConsoleEntry {
   id: string
   cellId: string

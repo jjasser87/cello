@@ -159,6 +159,24 @@ describe('cello-project v1', () => {
     assert.equal(parsed.project.meta.name, 'project')
   })
 
+  it('maps legacy History ribbon panel to Console', () => {
+    const legacy = {
+      format: PROJECT_FORMAT,
+      version: 1,
+      meta: { name: 'demo', createdAt: 1, updatedAt: 1 },
+      language: 'r',
+      scriptPath: 'analysis.R',
+      activeCellId: 'cell_1',
+      activePanel: 'history',
+      cells: [{ id: 'cell_1', name: 'A', code: '1 + 1' }],
+      files: [{ id: 'f1', name: 'analysis.R', kind: 'file' }],
+    }
+    const parsed = parseProject(legacy)
+    assert.equal(parsed.ok, true)
+    if (!parsed.ok) return
+    assert.equal(parsed.project.activePanel, 'console')
+  })
+
   it('rejects unknown format / empty cells', () => {
     assert.equal(parseProject({ format: 'other', version: 1 }).ok, false)
     assert.equal(

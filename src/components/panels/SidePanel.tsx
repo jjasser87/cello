@@ -1,7 +1,6 @@
 import { Fragment, useRef, useState } from 'react'
 import { FlowGraphView } from '../FlowGraph'
 import { PanelExpandButton, PanelExpandOverlay } from '../PanelExpandOverlay'
-import { diffLines } from '../../lib/diff'
 import {
   detailFromPreview,
   detailIsTooLarge,
@@ -22,11 +21,11 @@ import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import type { DataTable, EnvBinding, EnvDetail, PanelId, PlotSpec } from '../../types'
 import { ExplainPanel } from './ExplainPanel'
 import { FilesPanel } from './FilesPanel'
+import { PanelHistorySelect } from './PanelHistorySelect'
 
 const RIBBON_ITEMS: { id: PanelId; label: string; short: string }[] = [
   { id: 'cells', label: 'Cells', short: 'Ce' },
   { id: 'explain', label: 'Explain', short: 'Ex' },
-  { id: 'history', label: 'History', short: 'Hi' },
   { id: 'plot', label: 'Plot', short: 'Pl' },
   { id: 'files', label: 'Files', short: 'Fi' },
   { id: 'env', label: 'Env', short: 'En' },
@@ -69,22 +68,26 @@ export function SidePanel({ api }: SidePanelProps) {
             className="side-panel-scroll"
             data-more-below={moreBelow ? 'true' : 'false'}
           >
-            <div
-              ref={bodyRef}
-              className={`side-panel-body${isFlow ? ' is-flow' : ''}`}
-            >
-              {state.activePanel === 'cells' && <CellsPanel api={api} />}
-              {state.activePanel === 'explain' && <ExplainPanel api={api} />}
-              {state.activePanel === 'history' && <HistoryPanel api={api} />}
-              {state.activePanel === 'plot' && <PlotPanel api={api} />}
-              {state.activePanel === 'files' && <FilesPanel api={api} />}
-              {state.activePanel === 'env' && <EnvPanel api={api} />}
-              {state.activePanel === 'data' && <DataPanel api={api} />}
-              {state.activePanel === 'structure' && <StructurePanel api={api} />}
-              {state.activePanel === 'console' && <ConsolePanel api={api} />}
-              {state.activePanel === 'ai' && <AiPanel api={api} />}
+            <div className="side-panel-scroll-main">
+              <div
+                ref={bodyRef}
+                className={`side-panel-body${isFlow ? ' is-flow' : ''}`}
+              >
+                {state.activePanel === 'cells' && <CellsPanel api={api} />}
+                {state.activePanel === 'explain' && <ExplainPanel api={api} />}
+                {state.activePanel === 'plot' && <PlotPanel api={api} />}
+                {state.activePanel === 'files' && <FilesPanel api={api} />}
+                {state.activePanel === 'env' && <EnvPanel api={api} />}
+                {state.activePanel === 'data' && <DataPanel api={api} />}
+                {state.activePanel === 'structure' && <StructurePanel api={api} />}
+                {state.activePanel === 'console' && <ConsolePanel api={api} />}
+                {state.activePanel === 'ai' && <AiPanel api={api} />}
+              </div>
+              <div className="side-panel-fade" aria-hidden="true" />
             </div>
-            <div className="side-panel-fade" aria-hidden="true" />
+            {state.activePanel === 'plot' && <PlotHistoryBar api={api} />}
+            {state.activePanel === 'data' && <DataHistoryBar api={api} />}
+            {state.activePanel === 'console' && <ConsoleHistoryBar api={api} />}
           </div>
         </div>
       </div>
@@ -116,13 +119,12 @@ function PanelHeader({ panel, onCollapse }: { panel: PanelId; onCollapse: () => 
   const titles: Record<PanelId, { title: string; blurb: string }> = {
     cells: { title: 'Cells', blurb: 'Order determines script flow.' },
     explain: { title: 'Explain', blurb: 'Purpose doc for this cell.' },
-    history: { title: 'History', blurb: 'Prior cell source for this cell.' },
-    plot: { title: 'Plot', blurb: 'Prior plots for the selected cell.' },
+    plot: { title: 'Plot', blurb: 'Output for the selected cell — history at the bottom.' },
     files: { title: 'Files', blurb: 'Project tree.' },
     env: { title: 'Environment', blurb: 'Bindings in the kernel.' },
-    data: { title: 'Data', blurb: 'Prior tables for the selected cell.' },
+    data: { title: 'Data', blurb: 'Output for the selected cell — history at the bottom.' },
     structure: { title: 'Script flow', blurb: 'Mermaid graph of how cells connect — Edit to customize.' },
-    console: { title: 'Console', blurb: 'Prior runs for the selected cell.' },
+    console: { title: 'Console', blurb: 'Output for the selected cell — history at the bottom.' },
     ai: { title: 'Agent', blurb: 'Suggests — never silent rewrites.' },
   }
   const copy = titles[panel]
@@ -228,142 +230,9 @@ function CellsPanel({ api }: SidePanelProps) {
   )
 }
 
-function HistoryPanel({ api }: SidePanelProps) {
-  const { state, setHistoryIndex, revertCodeHistory } = api
-  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
-  const cellHistory = state.history.filter((entry) => scope.has(entry.cellId))
-  if (cellHistory.length === 0) {
-    return <EmptyState text="No code history for this cell yet. Run it to keep prior source." />
-  }
-  const current =
-    state.historyIndex >= 0 ? state.history[state.historyIndex] : undefined
-  let localIndex = cellHistory.length - 1
-  if (current && scope.has(current.cellId)) {
-    const match = cellHistory.findIndex((entry) => entry.id === current.id)
-    if (match >= 0) localIndex = match
-  }
-  const entry = cellHistory[localIndex]
-  const lines = diffLines(entry.previousCode, entry.code)
-  const canRevert = localIndex < cellHistory.length - 1
-  const goToLocal = (nextLocal: number) => {
-    const target = cellHistory[nextLocal]
-    if (!target) return
-    const globalIndex = state.history.findIndex((item) => item.id === target.id)
-    if (globalIndex >= 0) setHistoryIndex(globalIndex)
-  }
-
-  return (
-    <div className="history-panel">
-      <div className="history-nav">
-        <button
-          type="button"
-          onClick={() => goToLocal(localIndex - 1)}
-          disabled={localIndex <= 0}
-          aria-label="Previous code version"
-        >
-          ←
-        </button>
-        <div>
-          <strong>{entry.cellName}</strong>
-          <div className="muted">
-            Code {localIndex + 1} / {cellHistory.length} ·{' '}
-            {formatPanelTimestamp(entry.timestamp)}
-            {entry.status === 'error' ? ' · error' : ''}
-          </div>
-          <p className="muted small history-restore-hint">
-            Browse restores the source. Revert also deletes newer versions.
-          </p>
-          <button
-            type="button"
-            className="history-revert-btn"
-            disabled={!canRevert}
-            title={
-              canRevert
-                ? 'Restore this version and delete every newer code history entry for this cell'
-                : 'Already at the latest version'
-            }
-            onClick={() => revertCodeHistory(entry.id)}
-          >
-            Revert
-          </button>
-        </div>
-        <button
-          type="button"
-          onClick={() => goToLocal(localIndex + 1)}
-          disabled={localIndex >= cellHistory.length - 1}
-          aria-label="Next code version"
-        >
-          →
-        </button>
-      </div>
-
-      {cellHistory.length > 1 ? (
-        <ul className="panel-run-list" aria-label="Code versions for this cell">
-          {cellHistory
-            .slice()
-            .reverse()
-            .map((item, reverseIndex) => {
-              // Display is newest-first; itemLocal stays chronological (0 = oldest).
-              const itemLocal = cellHistory.length - 1 - reverseIndex
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={item.id === entry.id ? 'is-active' : ''}
-                    onClick={() => {
-                      const globalIndex = state.history.findIndex((h) => h.id === item.id)
-                      if (globalIndex >= 0) setHistoryIndex(globalIndex)
-                    }}
-                  >
-                    <span className="panel-run-meta">
-                      <span className="mono">#{itemLocal + 1}</span>
-                      <span className="muted">
-                        {formatPanelTimestamp(item.timestamp)}
-                      </span>
-                      {item.status === 'error' ? (
-                        <span className="history-run-error">err</span>
-                      ) : null}
-                    </span>
-                    <span className="muted small panel-run-preview">
-                      {item.code.trim().split('\n')[0]?.slice(0, 42) || '(empty)'}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-        </ul>
-      ) : null}
-
-      {entry.error ? <div className="cell-error">Error: {entry.error}</div> : null}
-
-      <div className="diff-grid">
-        <div className="diff-pane">
-          <div className="diff-label">Previous</div>
-          <pre>
-            {lines.map((line, i) =>
-              line.type === 'add' ? null : (
-                <div key={`l-${i}`} className={line.type === 'remove' ? 'diff-remove' : ''}>
-                  {line.text || ' '}
-                </div>
-              ),
-            )}
-          </pre>
-        </div>
-        <div className="diff-pane">
-          <div className="diff-label">This version</div>
-          <pre>
-            {lines.map((line, i) =>
-              line.type === 'remove' ? null : (
-                <div key={`r-${i}`} className={line.type === 'add' ? 'diff-add' : ''}>
-                  {line.text || ' '}
-                </div>
-              ),
-            )}
-          </pre>
-        </div>
-      </div>
-    </div>
-  )
+function historyOptionLabel(index: number, total: number, stamp: number, detail?: string) {
+  const base = `#${index + 1}/${total} · ${formatPanelTimestamp(stamp)}`
+  return detail ? `${base} · ${detail}` : base
 }
 
 function PlotVisual({ plot, large = false }: { plot: PlotSpec; large?: boolean }) {
@@ -382,14 +251,50 @@ function PlotVisual({ plot, large = false }: { plot: PlotSpec; large?: boolean }
   return <BarChart plot={plot} large={large} />
 }
 
-function PlotPanel({ api }: SidePanelProps) {
-  const { state, setActivePlotId, revertPlotHistory } = api
-  const [expanded, setExpanded] = useState(false)
+function resolveCellPlots(api: WorkspaceApi) {
+  const { state } = api
   const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
   const cellPlots = state.plots.filter((item) => scope.has(item.cellId))
   const plot =
     cellPlots.find((item) => item.id === state.activePlotId) ??
     cellPlots[cellPlots.length - 1]
+  const localIndex = plot ? cellPlots.findIndex((item) => item.id === plot.id) : -1
+  return { cellPlots, plot, localIndex }
+}
+
+function PlotHistoryBar({ api }: SidePanelProps) {
+  const { setActivePlotId, revertPlotHistory } = api
+  const { cellPlots, plot, localIndex } = resolveCellPlots(api)
+  if (!plot || cellPlots.length === 0) return null
+
+  const options = cellPlots
+    .map((item, index) => ({
+      id: item.id,
+      label: historyOptionLabel(index, cellPlots.length, item.createdAt, item.title),
+    }))
+    .reverse()
+
+  return (
+    <PanelHistorySelect
+      ariaLabel="Plot history for this cell"
+      options={options}
+      value={plot.id}
+      onSelect={setActivePlotId}
+      onRevert={() => revertPlotHistory(plot.id)}
+      canRevert={localIndex >= 0 && localIndex < cellPlots.length - 1}
+      revertTitle={
+        localIndex >= 0 && localIndex < cellPlots.length - 1
+          ? 'Restore this plot’s code and delete every newer plot for this cell'
+          : 'Already at the latest plot'
+      }
+    />
+  )
+}
+
+function PlotPanel({ api }: SidePanelProps) {
+  const { setActivePlotId } = api
+  const [expanded, setExpanded] = useState(false)
+  const { cellPlots, plot, localIndex } = resolveCellPlots(api)
 
   if (!plot) {
     return (
@@ -397,57 +302,13 @@ function PlotPanel({ api }: SidePanelProps) {
     )
   }
 
-  const localIndex = cellPlots.findIndex((item) => item.id === plot.id)
-  const canRevert = localIndex < cellPlots.length - 1
-
   return (
     <div className="plot-panel">
-      <div className="history-nav">
-        <button
-          type="button"
-          onClick={() => {
-            const prev = cellPlots[localIndex - 1]
-            if (prev) setActivePlotId(prev.id)
-          }}
-          disabled={localIndex <= 0}
-          aria-label="Previous plot"
-        >
-          ←
-        </button>
-        <div>
-          <strong>{plot.title}</strong>
-          <div className="muted">
-            Plot {localIndex + 1} / {cellPlots.length} ·{' '}
-            {formatPanelTimestamp(plot.createdAt)}
-          </div>
-          <p className="muted small history-restore-hint">
-            Browse restores the code. Revert also deletes newer plots.
-          </p>
-          <button
-            type="button"
-            className="history-revert-btn"
-            disabled={!canRevert}
-            title={
-              canRevert
-                ? 'Restore this plot’s code and delete every newer plot for this cell'
-                : 'Already at the latest plot'
-            }
-            onClick={() => revertPlotHistory(plot.id)}
-          >
-            Revert
-          </button>
+      <div className="panel-output-meta">
+        <strong>{plot.title}</strong>
+        <div className="muted">
+          Plot {localIndex + 1} / {cellPlots.length} · {formatPanelTimestamp(plot.createdAt)}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            const next = cellPlots[localIndex + 1]
-            if (next) setActivePlotId(next.id)
-          }}
-          disabled={localIndex >= cellPlots.length - 1}
-          aria-label="Next plot"
-        >
-          →
-        </button>
       </div>
 
       <div className="panel-preview-tools">
@@ -455,32 +316,6 @@ function PlotPanel({ api }: SidePanelProps) {
       </div>
 
       <PlotVisual plot={plot} />
-
-      {cellPlots.length > 1 ? (
-        <ul className="panel-run-list" aria-label="Plots for this cell">
-          {cellPlots
-            .slice()
-            .reverse()
-            .map((item, reverseIndex) => {
-              const itemLocal = cellPlots.length - 1 - reverseIndex
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={item.id === plot.id ? 'is-active' : ''}
-                    onClick={() => setActivePlotId(item.id)}
-                  >
-                    <span className="panel-run-meta">
-                      <span className="mono">#{itemLocal + 1}</span>
-                      <span>{item.title}</span>
-                    </span>
-                    <span className="muted small">{item.kind}</span>
-                  </button>
-                </li>
-              )
-            })}
-        </ul>
-      ) : null}
 
       {expanded ? (
         <PanelExpandOverlay
@@ -825,14 +660,55 @@ function DataTableView({ table }: { table: DataTable }) {
   )
 }
 
-function DataPanel({ api }: SidePanelProps) {
-  const { state, setActiveTableId, revertTableHistory } = api
-  const [expanded, setExpanded] = useState(false)
+function resolveCellTables(api: WorkspaceApi) {
+  const { state } = api
   const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
   const cellTables = state.tables.filter((item) => scope.has(item.cellId))
   const table =
     cellTables.find((item) => item.id === state.activeTableId) ??
     cellTables[cellTables.length - 1]
+  const localIndex = table ? cellTables.findIndex((item) => item.id === table.id) : -1
+  return { cellTables, table, localIndex }
+}
+
+function DataHistoryBar({ api }: SidePanelProps) {
+  const { setActiveTableId, revertTableHistory } = api
+  const { cellTables, table, localIndex } = resolveCellTables(api)
+  if (!table || cellTables.length === 0) return null
+
+  const options = cellTables
+    .map((item, index) => ({
+      id: item.id,
+      label: historyOptionLabel(
+        index,
+        cellTables.length,
+        item.createdAt,
+        `${item.name} (${item.rows.length}×${item.columns.length})`,
+      ),
+    }))
+    .reverse()
+
+  return (
+    <PanelHistorySelect
+      ariaLabel="Data history for this cell"
+      options={options}
+      value={table.id}
+      onSelect={setActiveTableId}
+      onRevert={() => revertTableHistory(table.id)}
+      canRevert={localIndex >= 0 && localIndex < cellTables.length - 1}
+      revertTitle={
+        localIndex >= 0 && localIndex < cellTables.length - 1
+          ? 'Restore this table’s code and delete every newer table for this cell'
+          : 'Already at the latest table'
+      }
+    />
+  )
+}
+
+function DataPanel({ api }: SidePanelProps) {
+  const { setActiveTableId } = api
+  const [expanded, setExpanded] = useState(false)
+  const { cellTables, table, localIndex } = resolveCellTables(api)
 
   if (!table) {
     return (
@@ -840,90 +716,19 @@ function DataPanel({ api }: SidePanelProps) {
     )
   }
 
-  const localIndex = cellTables.findIndex((item) => item.id === table.id)
-  const canRevert = localIndex < cellTables.length - 1
-
   return (
     <div className="data-panel">
-      <div className="history-nav">
-        <button
-          type="button"
-          onClick={() => {
-            const prev = cellTables[localIndex - 1]
-            if (prev) setActiveTableId(prev.id)
-          }}
-          disabled={localIndex <= 0}
-          aria-label="Previous table"
-        >
-          ←
-        </button>
-        <div>
-          <strong>{table.name}</strong>
-          <div className="muted">
-            Table {localIndex + 1} / {cellTables.length} · {table.rows.length} rows ·{' '}
-            {table.columns.length} cols · {formatPanelTimestamp(table.createdAt)}
-          </div>
-          <p className="muted small history-restore-hint">
-            Browse restores the code. Revert also deletes newer tables.
-          </p>
-          <button
-            type="button"
-            className="history-revert-btn"
-            disabled={!canRevert}
-            title={
-              canRevert
-                ? 'Restore this table’s code and delete every newer table for this cell'
-                : 'Already at the latest table'
-            }
-            onClick={() => revertTableHistory(table.id)}
-          >
-            Revert
-          </button>
+      <div className="panel-output-meta">
+        <strong>{table.name}</strong>
+        <div className="muted">
+          Table {localIndex + 1} / {cellTables.length} · {table.rows.length} rows ·{' '}
+          {table.columns.length} cols · {formatPanelTimestamp(table.createdAt)}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            const next = cellTables[localIndex + 1]
-            if (next) setActiveTableId(next.id)
-          }}
-          disabled={localIndex >= cellTables.length - 1}
-          aria-label="Next table"
-        >
-          →
-        </button>
       </div>
 
       <div className="panel-preview-tools">
         <PanelExpandButton onClick={() => setExpanded(true)} title="Open table in larger window" />
       </div>
-
-      {cellTables.length > 1 ? (
-        <ul className="panel-run-list" aria-label="Tables for this cell">
-          {cellTables
-            .slice()
-            .reverse()
-            .map((item, reverseIndex) => {
-              const itemLocal = cellTables.length - 1 - reverseIndex
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={item.id === table.id ? 'is-active' : ''}
-                    onClick={() => setActiveTableId(item.id)}
-                  >
-                    <span className="panel-run-meta">
-                      <span className="mono">#{itemLocal + 1}</span>
-                      <span>{item.name}</span>
-                    </span>
-                    <span className="muted small">
-                      {item.rows.length}×{item.columns.length}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-        </ul>
-      ) : null}
 
       <DataTableView table={table} />
 
@@ -1054,105 +859,66 @@ function AiPanel({ api }: SidePanelProps) {
   )
 }
 
-function ConsolePanel({ api }: SidePanelProps) {
-  const { state, setActiveConsoleId, revertConsoleHistory } = api
+function resolveCellConsole(api: WorkspaceApi) {
+  const { state } = api
   const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
   const cellRuns = state.consoleEntries.filter((entry) => scope.has(entry.cellId))
   const entry =
     cellRuns.find((item) => item.id === state.activeConsoleId) ??
     cellRuns[cellRuns.length - 1]
+  const localIndex = entry ? cellRuns.findIndex((item) => item.id === entry.id) : -1
+  return { cellRuns, entry, localIndex }
+}
+
+function ConsoleHistoryBar({ api }: SidePanelProps) {
+  const { setActiveConsoleId, revertConsoleHistory } = api
+  const { cellRuns, entry, localIndex } = resolveCellConsole(api)
+  if (!entry || cellRuns.length === 0) return null
+
+  const options = cellRuns
+    .map((item, index) => {
+      const preview = item.text.trim().split('\n')[0]?.slice(0, 28) || '(no output)'
+      const detail = item.status === 'error' ? `err · ${preview}` : preview
+      return {
+        id: item.id,
+        label: historyOptionLabel(index, cellRuns.length, item.timestamp, detail),
+      }
+    })
+    .reverse()
+
+  return (
+    <PanelHistorySelect
+      ariaLabel="Console history for this cell"
+      options={options}
+      value={entry.id}
+      onSelect={setActiveConsoleId}
+      onRevert={() => revertConsoleHistory(entry.id)}
+      canRevert={localIndex >= 0 && localIndex < cellRuns.length - 1}
+      revertTitle={
+        localIndex >= 0 && localIndex < cellRuns.length - 1
+          ? 'Restore this run’s code and delete every newer console run for this cell'
+          : 'Already at the latest run'
+      }
+    />
+  )
+}
+
+function ConsolePanel({ api }: SidePanelProps) {
+  const { cellRuns, entry, localIndex } = resolveCellConsole(api)
 
   if (!entry) {
     return <EmptyState text="No console output for this cell. Run it to capture kernel output." />
   }
 
-  const localIndex = cellRuns.findIndex((item) => item.id === entry.id)
-  const canRevert = localIndex < cellRuns.length - 1
-
   return (
     <div className="console-panel">
-      <div className="history-nav">
-        <button
-          type="button"
-          onClick={() => {
-            const prev = cellRuns[localIndex - 1]
-            if (prev) setActiveConsoleId(prev.id)
-          }}
-          disabled={localIndex <= 0}
-          aria-label="Previous console run"
-        >
-          ←
-        </button>
-        <div>
-          <strong>Console run</strong>
-          <div className="muted">
-            Run {localIndex + 1} / {cellRuns.length} ·{' '}
-            {formatPanelTimestamp(entry.timestamp)}
-            {entry.status === 'error' ? ' · error' : ''}
-          </div>
-          <p className="muted small history-restore-hint">
-            Browse restores the code. Revert also deletes newer runs.
-          </p>
-          <button
-            type="button"
-            className="history-revert-btn"
-            disabled={!canRevert}
-            title={
-              canRevert
-                ? 'Restore this run’s code and delete every newer console run for this cell'
-                : 'Already at the latest run'
-            }
-            onClick={() => revertConsoleHistory(entry.id)}
-          >
-            Revert
-          </button>
+      <div className="panel-output-meta">
+        <strong>Console run</strong>
+        <div className="muted">
+          Run {localIndex + 1} / {cellRuns.length} · {formatPanelTimestamp(entry.timestamp)}
+          {entry.status === 'error' ? ' · error' : ''}
         </div>
-        <button
-          type="button"
-          onClick={() => {
-            const next = cellRuns[localIndex + 1]
-            if (next) setActiveConsoleId(next.id)
-          }}
-          disabled={localIndex >= cellRuns.length - 1}
-          aria-label="Next console run"
-        >
-          →
-        </button>
       </div>
-
-      {cellRuns.length > 1 ? (
-        <ul className="panel-run-list" aria-label="Console runs for this cell">
-          {cellRuns
-            .slice()
-            .reverse()
-            .map((item, reverseIndex) => {
-              const itemLocal = cellRuns.length - 1 - reverseIndex
-              return (
-                <li key={item.id}>
-                  <button
-                    type="button"
-                    className={item.id === entry.id ? 'is-active' : ''}
-                    onClick={() => setActiveConsoleId(item.id)}
-                  >
-                    <span className="panel-run-meta">
-                      <span className="mono">#{itemLocal + 1}</span>
-                      <span className="muted">
-                        {formatPanelTimestamp(item.timestamp)}
-                      </span>
-                      {item.status === 'error' ? (
-                        <span className="history-run-error">err</span>
-                      ) : null}
-                    </span>
-                    <span className="muted small panel-run-preview">
-                      {item.text.trim().split('\n')[0]?.slice(0, 42) || '(no output)'}
-                    </span>
-                  </button>
-                </li>
-              )
-            })}
-        </ul>
-      ) : null}
-
       <pre className="console-full">{entry.text}</pre>
     </div>
   )

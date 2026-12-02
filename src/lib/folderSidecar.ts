@@ -109,7 +109,12 @@ export function parseSidecarUi(raw: unknown): SidecarUi {
   return {
     version: 1,
     activeCellId: typeof raw.activeCellId === 'string' ? raw.activeCellId : undefined,
-    activePanel: typeof raw.activePanel === 'string' ? (raw.activePanel as PanelId) : undefined,
+    activePanel:
+      raw.activePanel === 'history'
+        ? 'console'
+        : typeof raw.activePanel === 'string'
+          ? (raw.activePanel as PanelId)
+          : undefined,
     helperDock:
       raw.helperDock === 'left' ||
       raw.helperDock === 'right' ||

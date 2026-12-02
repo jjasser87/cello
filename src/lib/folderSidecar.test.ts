@@ -10,6 +10,7 @@ import {
   buildSidecarUi,
   mergeParsedSidecar,
   parseSidecarHistory,
+  parseSidecarUi,
   planSidecarWrites,
   stringifySidecarDoc,
 } from './folderSidecar.ts'
@@ -132,6 +133,11 @@ describe('folder sidecar (structure B)', () => {
     })
     assert.equal(entries.length, 1)
     assert.equal(entries[0].id, 'h')
+  })
+
+  it('maps legacy History ribbon panel in ui.json to Console', () => {
+    const ui = parseSidecarUi({ version: 1, activePanel: 'history' })
+    assert.equal(ui.activePanel, 'console')
   })
 
   it('persists custom Flow Mermaid in ui.json and restores it', () => {

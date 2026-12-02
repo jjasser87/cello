@@ -44,7 +44,6 @@ const PANEL_COMMANDS: { id: PanelId; label: string }[] = [
   { id: 'structure', label: 'Flow' },
   { id: 'cells', label: 'Cells' },
   { id: 'explain', label: 'Explain' },
-  { id: 'history', label: 'History' },
   { id: 'files', label: 'Files' },
   { id: 'ai', label: 'Agent' },
 ]
