@@ -61,10 +61,14 @@ describe('editor scroll CSS contract', () => {
     declares(block, 'scrollbar-width', EDITOR_SCROLL_LAYOUT.scrollbarWidth)
   })
 
-  it('keeps the ribbon-track floor on the outer .code-surface frame', () => {
-    const block = ruleBlock('.code-surface')
-    declares(block, 'min-height', EDITOR_SCROLL_LAYOUT.surfaceMinHeight)
-    declares(block, 'height', '100%')
+  it('keeps the ribbon-track floor on .workspace-lane while the surface absolute-fills', () => {
+    const lane = ruleBlock('.workspace-lane')
+    declares(lane, 'min-height', EDITOR_SCROLL_LAYOUT.surfaceMinHeight)
+    declares(lane, 'flex', '1 1 0')
+    const surface = ruleBlock('.code-surface')
+    declares(surface, 'position', 'absolute')
+    declares(surface, 'inset', '0')
+    declares(surface, 'min-height', '0')
   })
 
   it('hides native scrollbar chrome on .code-area', () => {
@@ -95,9 +99,17 @@ describe('editor scroll CSS contract', () => {
   it('fills the OS window while keeping the editor cluster max-content wide', () => {
     assert.match(css, /\.app-shell\s*\{[^}]*height:\s*100vh/s)
     assert.match(css, /\.app-shell\s*\{[^}]*display:\s*flex/s)
+    assert.match(css, /\.workspace\s*\{[^}]*flex:\s*1 1 0/s)
+    assert.match(css, /\.workspace-cluster\s*\{[^}]*flex:\s*1 1 0/s)
+    assert.match(css, /\.cell-editor\s*\{[^}]*flex:\s*1 1 0/s)
+    assert.match(css, /\.main-window\s*\{[^}]*flex:\s*1 1 0/s)
     assert.match(
       css,
       /\.workspace-cluster,\s*\n\.cell-editor,\s*\n\.workspace-lane,\s*\n\.main-window\s*\{[^}]*width:\s*max-content/s,
+    )
+    assert.match(
+      css,
+      /html\.is-desktop \.app-shell\s*\{[^}]*height:\s*100vh/s,
     )
     assert.doesNotMatch(
       css,
