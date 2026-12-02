@@ -148,7 +148,7 @@ const RESERVED = new Set([
 /** Strip strings and comments so symbol scans stay conservative. */
 export function stripNoise(code: string, language: KernelLanguage): string {
   let text = code.replace(/\r\n/g, '\n')
-  if (language === 'r' || language === 'python') {
+  if (language === 'r' || language === 'python' || language === 'julia') {
     text = text.replace(/#.*$/gm, ' ')
   } else {
     text = text.replace(/\/\/.*$/gm, ' ')
@@ -253,11 +253,11 @@ export function extractDefs(code: string, language: KernelLanguage): Set<string>
       const name = match[1]
       if (!RESERVED.has(name) && !name.includes('::')) defs.add(name)
     }
-  } else if (language === 'python') {
+  } else if (language === 'python' || language === 'julia') {
     for (const match of clean.matchAll(
-      /^\s*([A-Za-z_][\w]*)\s*=|^\s*def\s+([A-Za-z_][\w]*)|^\s*class\s+([A-Za-z_][\w]*)/gm,
+      /^\s*([A-Za-z_][\w!]*)\s*=|^\s*function\s+([A-Za-z_][\w!]*)|^\s*def\s+([A-Za-z_][\w]*)|^\s*class\s+([A-Za-z_][\w]*)|^\s*struct\s+([A-Za-z_][\w!]*)/gm,
     )) {
-      const name = match[1] ?? match[2] ?? match[3]
+      const name = match[1] ?? match[2] ?? match[3] ?? match[4] ?? match[5]
       if (name && !RESERVED.has(name)) defs.add(name)
     }
   } else {
@@ -282,7 +282,9 @@ export function extractUses(code: string, language: KernelLanguage): Set<string>
   const pattern =
     language === 'r'
       ? /\b([A-Za-z.][A-Za-z0-9._]*)\b/g
-      : /\b([A-Za-z_$][\w$]*)\b/g
+      : language === 'julia'
+        ? /\b([A-Za-z_][\w!]*)\b/g
+        : /\b([A-Za-z_$][\w$]*)\b/g
 
   for (const match of clean.matchAll(pattern)) {
     const name = match[1]

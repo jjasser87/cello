@@ -7,7 +7,7 @@ const CELL_RE = /^(?:\/\/|#)\s*%%\s*(.*)$/
 
 export function cellMarker(language: KernelLanguage, name = ''): string {
   const label = name.trim()
-  if (language === 'r' || language === 'python') {
+  if (language === 'r' || language === 'python' || language === 'julia') {
     return label ? `# %% ${label}` : '# %%'
   }
   return label ? `// %% ${label}` : '// %%'
@@ -202,30 +202,69 @@ cello.table(south, "south_sales")
 console.log("South months:", ", ".join(row["month"] for row in south))
 `
 
-/** @deprecated Prefer STARTER_SCRIPT_JS / STARTER_SCRIPT_R / STARTER_SCRIPT_PYTHON */
+export const STARTER_SCRIPT_JULIA = `# %% Load sample data
+sales = [
+    Dict("month" => "Jan", "revenue" => 42, "region" => "North"),
+    Dict("month" => "Feb", "revenue" => 51, "region" => "North"),
+    Dict("month" => "Mar", "revenue" => 47, "region" => "South"),
+    Dict("month" => "Apr", "revenue" => 63, "region" => "South"),
+    Dict("month" => "May", "revenue" => 58, "region" => "North"),
+    Dict("month" => "Jun", "revenue" => 71, "region" => "South"),
+]
+
+cello.table(sales, "sales")
+console.log("Loaded", length(sales), "rows")
+
+# %% Summarize by month
+by_month = [row["revenue"] for row in sales]
+total = sum(by_month)
+average = total / length(by_month)
+
+console.log("Total revenue:", total)
+console.log("Average:", round(average, digits=1))
+
+# %% Plot revenue
+cello.plot(Dict(
+    "title" => "Monthly revenue",
+    "kind" => "bar",
+    "labels" => [row["month"] for row in sales],
+    "values" => by_month,
+))
+
+# %% Spotlight a region
+south = [row for row in sales if row["region"] == "South"]
+cello.table(south, "south_sales")
+console.log("South months:", join([row["month"] for row in south], ", "))
+`
+
+/** @deprecated Prefer STARTER_SCRIPT_JS / STARTER_SCRIPT_R / STARTER_SCRIPT_PYTHON / STARTER_SCRIPT_JULIA */
 export const STARTER_SCRIPT = STARTER_SCRIPT_JS
 
 export function starterScript(language: KernelLanguage): string {
   if (language === 'r') return STARTER_SCRIPT_R
   if (language === 'python') return STARTER_SCRIPT_PYTHON
+  if (language === 'julia') return STARTER_SCRIPT_JULIA
   return STARTER_SCRIPT_JS
 }
 
 export function defaultScriptPath(language: KernelLanguage): string {
   if (language === 'r') return 'analysis.R'
   if (language === 'python') return 'analysis.py'
+  if (language === 'julia') return 'analysis.jl'
   return 'analysis.js'
 }
 
 export function languageLabel(language: KernelLanguage): string {
   if (language === 'r') return 'R'
   if (language === 'python') return 'Python'
+  if (language === 'julia') return 'Julia'
   return 'JS'
 }
 
-/** Cycle R → Python → JS → R for palette / settings toggle. */
+/** Cycle R → Python → Julia → JS → R for palette / settings toggle. */
 export function nextKernelLanguage(language: KernelLanguage): KernelLanguage {
   if (language === 'r') return 'python'
-  if (language === 'python') return 'javascript'
+  if (language === 'python') return 'julia'
+  if (language === 'julia') return 'javascript'
   return 'r'
 }

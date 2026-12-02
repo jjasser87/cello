@@ -23,6 +23,7 @@ function createId(prefix: string): string {
 function defaultScriptPath(language: KernelLanguage): string {
   if (language === 'r') return 'analysis.R'
   if (language === 'python') return 'analysis.py'
+  if (language === 'julia') return 'analysis.jl'
   return 'analysis.js'
 }
 
@@ -77,21 +78,10 @@ export function defaultProjectFiles(
   language: KernelLanguage = 'r',
 ): ProjectFile[] {
   const script = defaultScriptPath(language)
-  const siblings: ProjectFile[] =
-    language === 'python'
-      ? [
-          { id: createId('file'), name: 'analysis.R', kind: 'file' },
-          { id: createId('file'), name: 'analysis.js', kind: 'file' },
-        ]
-      : language === 'r'
-        ? [
-            { id: createId('file'), name: 'analysis.py', kind: 'file' },
-            { id: createId('file'), name: 'analysis.js', kind: 'file' },
-          ]
-        : [
-            { id: createId('file'), name: 'analysis.R', kind: 'file' },
-            { id: createId('file'), name: 'analysis.py', kind: 'file' },
-          ]
+  const allScripts = ['analysis.R', 'analysis.py', 'analysis.jl', 'analysis.js']
+  const siblings: ProjectFile[] = allScripts
+    .filter((name) => name !== script)
+    .map((name) => ({ id: createId('file'), name, kind: 'file' as const }))
 
   return [
     {
@@ -247,10 +237,13 @@ function normalizeMeta(raw: unknown, files: ProjectFile[]): ProjectMeta {
 }
 
 function normalizeLanguage(raw: unknown, scriptPath: string): KernelLanguage {
-  if (raw === 'r' || raw === 'python' || raw === 'javascript') return raw
+  if (raw === 'r' || raw === 'python' || raw === 'julia' || raw === 'javascript') {
+    return raw
+  }
   const lower = scriptPath.toLowerCase()
   if (lower.endsWith('.r')) return 'r'
   if (lower.endsWith('.py')) return 'python'
+  if (lower.endsWith('.jl')) return 'julia'
   if (lower.endsWith('.js') || lower.endsWith('.mjs') || lower.endsWith('.cjs')) {
     return 'javascript'
   }

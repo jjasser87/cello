@@ -1,0 +1,1041 @@
+#!/usr/bin/env julia
+# Cello Julia kernel worker — NDJSON over stdin/stdout.
+#
+# Stdlib-only boot (no package install). Structured `cello.plot` / `cello.table`
+# always work. DataFrames.jl / Plots.jl PNG capture are deferred (soft-absent).
+
+const CELLO_MAX_TABLE_ROWS = 250
+const CELLO_ENV_VECTOR_MAX = 40
+const CELLO_ENV_LIST_MAX = 30
+const CELLO_ENV_TABLE_ROWS = 20
+const CELLO_ENV_TABLE_COLS = 12
+const CELLO_ENV_STRING_MAX = 2000
+const CELLO_ENV_SCALAR_MAX = 500
+
+# ---------------------------------------------------------------------------
+# Minimal JSON codec (stdlib-only — avoids first-boot Pkg.add latency)
+# ---------------------------------------------------------------------------
+
+function json_escape(s::AbstractString)
+    buf = IOBuffer()
+    for c in s
+        if c == '"'
+            print(buf, "\\\"")
+        elseif c == '\\'
+            print(buf, "\\\\")
+        elseif c == '\b'
+            print(buf, "\\b")
+        elseif c == '\f'
+            print(buf, "\\f")
+        elseif c == '\n'
+            print(buf, "\\n")
+        elseif c == '\r'
+            print(buf, "\\r")
+        elseif c == '\t'
+            print(buf, "\\t")
+        elseif UInt32(c) < 0x20
+            print(buf, "\\u", string(UInt32(c); base=16, pad=4))
+        else
+            print(buf, c)
+        end
+    end
+    return String(take!(buf))
+end
+
+function json_encode(value)::String
+    if value === nothing
+        return "null"
+    elseif value isa Bool
+        return value ? "true" : "false"
+    elseif value isa Integer
+        return string(value)
+    elseif value isa AbstractFloat
+        if isnan(value) || isinf(value)
+            return "null"
+        end
+        return string(value)
+    elseif value isa AbstractString
+        return "\"" * json_escape(value) * "\""
+    elseif value isa AbstractVector || value isa Tuple
+        parts = String[json_encode(v) for v in value]
+        return "[" * join(parts, ",") * "]"
+    elseif value isa AbstractDict
+        parts = String[]
+        for (k, v) in value
+            push!(parts, "\"" * json_escape(string(k)) * "\":" * json_encode(v))
+        end
+        return "{" * join(parts, ",") * "}"
+    else
+        return "\"" * json_escape(string(value)) * "\""
+    end
+end
+
+mutable struct JsonParser
+    s::String
+    i::Int
+end
+
+function peek(p::JsonParser)
+    p.i <= ncodeunits(p.s) ? p.s[p.i] : '\0'
+end
+
+function advance!(p::JsonParser)
+    c = peek(p)
+    if c != '\0'
+        p.i = nextind(p.s, p.i)
+    end
+    return c
+end
+
+function skip_ws!(p::JsonParser)
+    while true
+        c = peek(p)
+        if c == ' ' || c == '\t' || c == '\n' || c == '\r'
+            advance!(p)
+        else
+            break
+        end
+    end
+end
+
+function parse_string!(p::JsonParser)
+    advance!(p) # "
+    buf = IOBuffer()
+    while true
+        c = peek(p)
+        if c == '\0'
+            error("unterminated string")
+        elseif c == '"'
+            advance!(p)
+            break
+        elseif c == '\\'
+            advance!(p)
+            e = advance!(p)
+            if e == '"' || e == '\\' || e == '/'
+                print(buf, e)
+            elseif e == 'b'
+                print(buf, '\b')
+            elseif e == 'f'
+                print(buf, '\f')
+            elseif e == 'n'
+                print(buf, '\n')
+            elseif e == 'r'
+                print(buf, '\r')
+            elseif e == 't'
+                print(buf, '\t')
+            elseif e == 'u'
+                hex = String([advance!(p), advance!(p), advance!(p), advance!(p)])
+                print(buf, Char(parse(UInt32, hex; base=16)))
+            else
+                print(buf, e)
+            end
+        else
+            print(buf, advance!(p))
+        end
+    end
+    return String(take!(buf))
+end
+
+function parse_number!(p::JsonParser)
+    start = p.i
+    if peek(p) == '-'
+        advance!(p)
+    end
+    while isdigit(peek(p))
+        advance!(p)
+    end
+    if peek(p) == '.'
+        advance!(p)
+        while isdigit(peek(p))
+            advance!(p)
+        end
+    end
+    if peek(p) == 'e' || peek(p) == 'E'
+        advance!(p)
+        if peek(p) == '+' || peek(p) == '-'
+            advance!(p)
+        end
+        while isdigit(peek(p))
+            advance!(p)
+        end
+    end
+    text = p.s[start:prevind(p.s, p.i)]
+    if occursin('.', text) || occursin('e', text) || occursin('E', text)
+        return parse(Float64, text)
+    end
+    return parse(Int, text)
+end
+
+function parse_value!(p::JsonParser)
+    skip_ws!(p)
+    c = peek(p)
+    if c == '"'
+        return parse_string!(p)
+    elseif c == '{'
+        return parse_object!(p)
+    elseif c == '['
+        return parse_array!(p)
+    elseif c == 't'
+        for ch in "true"
+            advance!(p) == ch || error("invalid true")
+        end
+        return true
+    elseif c == 'f'
+        for ch in "false"
+            advance!(p) == ch || error("invalid false")
+        end
+        return false
+    elseif c == 'n'
+        for ch in "null"
+            advance!(p) == ch || error("invalid null")
+        end
+        return nothing
+    elseif c == '-' || isdigit(c)
+        return parse_number!(p)
+    else
+        error("unexpected character in JSON: $(repr(c))")
+    end
+end
+
+function parse_object!(p::JsonParser)
+    advance!(p) # {
+    obj = Dict{String,Any}()
+    skip_ws!(p)
+    if peek(p) == '}'
+        advance!(p)
+        return obj
+    end
+    while true
+        skip_ws!(p)
+        key = parse_string!(p)
+        skip_ws!(p)
+        advance!(p) == ':' || error("expected :")
+        obj[key] = parse_value!(p)
+        skip_ws!(p)
+        c = peek(p)
+        if c == '}'
+            advance!(p)
+            break
+        elseif c == ','
+            advance!(p)
+            continue
+        else
+            error("expected , or }")
+        end
+    end
+    return obj
+end
+
+function parse_array!(p::JsonParser)
+    advance!(p) # [
+    arr = Any[]
+    skip_ws!(p)
+    if peek(p) == ']'
+        advance!(p)
+        return arr
+    end
+    while true
+        push!(arr, parse_value!(p))
+        skip_ws!(p)
+        c = peek(p)
+        if c == ']'
+            advance!(p)
+            break
+        elseif c == ','
+            advance!(p)
+            continue
+        else
+            error("expected , or ]")
+        end
+    end
+    return arr
+end
+
+function json_decode(text::AbstractString)
+    p = JsonParser(String(text), firstindex(text))
+    value = parse_value!(p)
+    skip_ws!(p)
+    peek(p) == '\0' || error("trailing junk in JSON")
+    return value
+end
+
+# ---------------------------------------------------------------------------
+# Worker state
+# ---------------------------------------------------------------------------
+
+const STATE = Dict{String,Any}(
+    "logs" => String[],
+    "plot" => nothing,
+    "table" => nothing,
+    "last_visible" => nothing,
+)
+
+const USER_MOD = Ref{Module}(Module(:CelloUser))
+
+function emit(obj::AbstractDict)
+    print(stdout, json_encode(obj))
+    print(stdout, '\n')
+    flush(stdout)
+end
+
+function emit_fatal(message::AbstractString)
+    emit(Dict("type" => "fatal", "error" => String(message)))
+    exit(2)
+end
+
+function clear_artifacts!()
+    STATE["logs"] = String[]
+    STATE["plot"] = nothing
+    STATE["table"] = nothing
+    STATE["last_visible"] = nothing
+end
+
+function append_log!(parts...)
+    bits = String[]
+    for part in parts
+        if part === nothing
+            push!(bits, "nothing")
+        elseif part isa AbstractString || part isa Number || part isa Bool
+            push!(bits, string(part))
+        else
+            push!(bits, sprint(show, MIME("text/plain"), part))
+        end
+    end
+    push!(STATE["logs"]::Vector{String}, join(bits, " "))
+end
+
+function is_finite_number(value)::Bool
+    try
+        n = Float64(value)
+        return isfinite(n)
+    catch
+        return false
+    end
+end
+
+function set_plot!(; title::AbstractString="Plot", kind::AbstractString="bar",
+                    labels=nothing, values=nothing, image_data=nothing)
+    if image_data !== nothing
+        plot = Dict{String,Any}(
+            "title" => String(title),
+            "kind" => "image",
+            "labels" => String[],
+            "values" => Float64[],
+            "imageData" => String(image_data),
+        )
+    else
+        labs = labels === nothing ? Any[] : collect(labels)
+        vals = values === nothing ? Any[] : collect(values)
+        length(labs) == length(vals) || error("cello.plot() labels and values must be the same length")
+        plot = Dict{String,Any}(
+            "title" => isempty(title) ? "Plot" : String(title),
+            "kind" => kind == "line" ? "line" : "bar",
+            "labels" => String[string(x) for x in labs],
+            "values" => Float64[is_finite_number(v) ? Float64(v) : 0.0 for v in vals],
+        )
+    end
+    STATE["plot"] = plot
+    return plot
+end
+
+function scalarize(value)
+    if value === nothing
+        return nothing
+    elseif value isa Bool || value isa AbstractString
+        return value
+    elseif value isa Integer
+        return Int(value)
+    elseif value isa AbstractFloat
+        return isnan(value) || isinf(value) ? nothing : Float64(value)
+    elseif value isa Symbol
+        return string(value)
+    else
+        return string(value)
+    end
+end
+
+function normalize_rows(input_value)
+    if input_value === nothing
+        return Dict("columns" => String[], "rows" => Any[])
+    end
+
+    # Vector of Dict / NamedTuple
+    if input_value isa AbstractVector && !isempty(input_value)
+        first = input_value[1]
+        if first isa AbstractDict
+            columns = String[]
+            seen = Set{String}()
+            for item in input_value
+                if item isa AbstractDict
+                    for key in keys(item)
+                        name = string(key)
+                        if !(name in seen)
+                            push!(seen, name)
+                            push!(columns, name)
+                        end
+                    end
+                end
+            end
+            take = min(length(input_value), CELLO_MAX_TABLE_ROWS)
+            rows = Any[]
+            for item in input_value[1:take]
+                row = Dict{String,Any}()
+                for col in columns
+                    row[col] = item isa AbstractDict ? scalarize(get(item, col, get(item, Symbol(col), nothing))) : nothing
+                end
+                push!(rows, row)
+            end
+            return Dict("columns" => columns, "rows" => rows)
+        elseif first isa NamedTuple
+            columns = String[string(k) for k in keys(first)]
+            take = min(length(input_value), CELLO_MAX_TABLE_ROWS)
+            rows = Any[]
+            for item in input_value[1:take]
+                row = Dict{String,Any}()
+                for col in columns
+                    row[col] = scalarize(getfield(item, Symbol(col)))
+                end
+                push!(rows, row)
+            end
+            return Dict("columns" => columns, "rows" => rows)
+        end
+    end
+
+    if input_value isa AbstractVector || input_value isa Tuple
+        vals = collect(input_value)[1:min(end, CELLO_MAX_TABLE_ROWS)]
+        return Dict(
+            "columns" => String["value"],
+            "rows" => [Dict{String,Any}("value" => scalarize(v)) for v in vals],
+        )
+    end
+
+    if input_value isa AbstractDict
+        columns = String["key", "value"]
+        keys_list = collect(keys(input_value))
+        take = min(length(keys_list), CELLO_MAX_TABLE_ROWS)
+        rows = Any[]
+        for key in keys_list[1:take]
+            push!(rows, Dict{String,Any}("key" => string(key), "value" => scalarize(input_value[key])))
+        end
+        return Dict("columns" => columns, "rows" => rows)
+    end
+
+    return Dict("columns" => String[], "rows" => Any[])
+end
+
+function set_table_artifact!(rows, name::AbstractString="data")
+    table_name = isempty(strip(String(name))) ? "data" : String(strip(String(name)))
+    normalized = normalize_rows(rows)
+    table = Dict{String,Any}(
+        "name" => table_name,
+        "columns" => normalized["columns"],
+        "rows" => normalized["rows"],
+    )
+    STATE["table"] = table
+    return table
+end
+
+function is_tabular(value)::Bool
+    value === nothing && return false
+    if value isa AbstractVector && !isempty(value)
+        first = value[1]
+        return first isa AbstractDict || first isa NamedTuple
+    end
+    return false
+end
+
+function tabular_fingerprint(value)
+    if value isa AbstractVector && !isempty(value) && value[1] isa AbstractDict
+        cols = Set{String}()
+        for row in value[1:min(end, 50)]
+            if row isa AbstractDict
+                for k in keys(row)
+                    push!(cols, string(k))
+                end
+            end
+        end
+        return Dict("nrow" => length(value), "ncol" => length(cols), "class" => "Vector{Dict}")
+    elseif value isa AbstractVector && !isempty(value) && value[1] isa NamedTuple
+        return Dict(
+            "nrow" => length(value),
+            "ncol" => length(keys(value[1])),
+            "class" => "Vector{NamedTuple}",
+        )
+    end
+    return Dict("nrow" => 0, "ncol" => 0, "class" => string(typeof(value)))
+end
+
+# cello / console API objects (property-style like Python)
+struct CelloAPI end
+struct ConsoleAPI end
+
+function Base.getproperty(::CelloAPI, name::Symbol)
+    if name === :plot
+        return _cello_plot
+    elseif name === :table
+        return _cello_table
+    else
+        error("Unknown cello.$(name)")
+    end
+end
+
+function Base.propertynames(::CelloAPI; private::Bool=false)
+    return (:plot, :table)
+end
+
+function Base.getproperty(::ConsoleAPI, name::Symbol)
+    if name === :log
+        return (args...) -> append_log!(args...)
+    elseif name === :warn
+        return (args...) -> append_log!("warn:", args...)
+    elseif name === :error
+        return (args...) -> append_log!("error:", args...)
+    else
+        error("Unknown console.$(name)")
+    end
+end
+
+function Base.propertynames(::ConsoleAPI; private::Bool=false)
+    return (:log, :warn, :error)
+end
+
+function _cello_plot(spec=nothing; title=nothing, kind=nothing, labels=nothing, values=nothing)
+    local_title = title
+    local_kind = kind
+    local_labels = labels
+    local_values = values
+    if spec isa AbstractDict
+        local_title = get(spec, "title", get(spec, :title, local_title))
+        local_kind = get(spec, "kind", get(spec, :kind, local_kind))
+        local_labels = get(spec, "labels", get(spec, :labels, local_labels))
+        local_values = get(spec, "values", get(spec, :values, local_values))
+    elseif spec !== nothing
+        error("cello.plot() expects a Dict with labels and values")
+    end
+    local_labels === nothing && error("cello.plot() requires labels and values")
+    local_values === nothing && error("cello.plot() requires labels and values")
+    return set_plot!(
+        title = local_title === nothing ? "Plot" : string(local_title),
+        kind = local_kind === nothing ? "bar" : string(local_kind),
+        labels = local_labels,
+        values = local_values,
+    )
+end
+
+function bind_user!(name::Symbol, value)
+    Core.eval(USER_MOD[], Expr(:(=), name, QuoteNode(value)))
+    return value
+end
+
+function _cello_table(rows, name::AbstractString="data")
+    table_name = isempty(strip(String(name))) ? "data" : String(strip(String(name)))
+    # Bind into user module for Env continuity.
+    try
+        bind_user!(Symbol(table_name), rows)
+    catch
+    end
+    return set_table_artifact!(rows, table_name)
+end
+
+const CELLO = CelloAPI()
+const CONSOLE = ConsoleAPI()
+
+const HIDDEN_NAMES = Set{Symbol}([
+    :eval, :include, :Base, :Core, :Main, :CelloUser,
+    :cello, :console, :ans, :println, :print,
+])
+
+# Soft-scope + include_string: names()/isdefined lag until top-level return, but
+# Core.eval(mod, :name) can still read values. Track assigned names ourselves.
+const KNOWN_BINDINGS = Set{String}()
+
+"""
+Install print/println in the user module so cell output goes to Console logs
+without redirect_stdout (which flips isinteractive and soft-scope globals).
+"""
+function install_print_hooks!(mod::Module)
+    Core.eval(
+        mod,
+        quote
+            function println(args...)
+                bits = String[]
+                for a in args
+                    push!(bits, a isa AbstractString ? String(a) : sprint(Base.print, a))
+                end
+                $(append_log!)(bits...)
+                return nothing
+            end
+            function print(args...)
+                bits = String[]
+                for a in args
+                    push!(bits, a isa AbstractString ? String(a) : sprint(Base.print, a))
+                end
+                $(append_log!)(bits...)
+                return nothing
+            end
+        end,
+    )
+end
+
+function reset_user_ns!()
+    USER_MOD[] = Module(:CelloUser)
+    empty!(KNOWN_BINDINGS)
+    bind_user!(:cello, CELLO)
+    bind_user!(:console, CONSOLE)
+    install_print_hooks!(USER_MOD[])
+    clear_artifacts!()
+end
+
+function remember_bindings!(code::AbstractString)
+    for name in assigned_names(code)
+        push!(KNOWN_BINDINGS, name)
+    end
+    # Also absorb anything names() already exposes.
+    mod = USER_MOD[]
+    for name in names(mod; all=true, imported=true)
+        name in HIDDEN_NAMES && continue
+        s = string(name)
+        startswith(s, "#") && continue
+        startswith(s, "_") && continue
+        push!(KNOWN_BINDINGS, s)
+    end
+end
+
+function read_binding(name::AbstractString)
+    mod = USER_MOD[]
+    sym = Symbol(name)
+    try
+        return true, Core.eval(mod, sym)
+    catch
+        return false, nothing
+    end
+end
+
+function user_names()::Vector{String}
+    out = String[]
+    for name in KNOWN_BINDINGS
+        ok, _ = read_binding(name)
+        if ok
+            push!(out, name)
+        end
+    end
+    return sort(unique(out))
+end
+
+function snapshot_tabular_env()
+    out = Dict{String,Any}()
+    for name in user_names()
+        ok, value = read_binding(name)
+        if ok && is_tabular(value)
+            out[name] = tabular_fingerprint(value)
+        end
+    end
+    return out
+end
+
+function truncate_chars(text::AbstractString, max_chars::Int)
+    s = String(text)
+    if ncodeunits(s) <= max_chars && length(s) <= max_chars
+        return Dict("text" => s, "truncated" => false)
+    end
+    chars = collect(s)
+    if length(chars) <= max_chars
+        return Dict("text" => s, "truncated" => false)
+    end
+    keep = max(0, max_chars - 1)
+    return Dict("text" => join(chars[1:keep]) * "…", "truncated" => true)
+end
+
+function preview_value(value)
+    if value === nothing
+        return Dict("kind" => "null", "preview" => "nothing")
+    elseif value isa Bool
+        return Dict("kind" => "boolean", "preview" => value ? "true" : "false")
+    elseif value isa Number
+        return Dict("kind" => "number", "preview" => string(value))
+    elseif value isa AbstractString
+        return Dict("kind" => "string", "preview" => json_encode(value))
+    elseif value isa Function
+        return Dict("kind" => "function", "preview" => "ƒ()")
+    elseif value isa AbstractVector
+        if is_tabular(value)
+            return Dict("kind" => "object", "preview" => "table($(length(value)) rows)")
+        end
+        return Dict("kind" => "array", "preview" => "Vector($(length(value)))")
+    elseif value isa AbstractDict
+        keys_list = collect(keys(value))
+        shown = join(string.(keys_list[1:min(end, 4)]), ", ")
+        if length(keys_list) > 4
+            shown *= ", …"
+        end
+        return Dict("kind" => "object", "preview" => "{" * shown * "}")
+    elseif value isa NamedTuple
+        return Dict("kind" => "object", "preview" => "NamedTuple")
+    elseif value isa Tuple
+        return Dict("kind" => "array", "preview" => "Tuple($(length(value)))")
+    else
+        return Dict("kind" => "object", "preview" => string(typeof(value)))
+    end
+end
+
+function detail_for(value)
+    if value === nothing
+        return Dict("form" => "scalar", "text" => "nothing")
+    elseif value isa Bool
+        return Dict("form" => "scalar", "text" => value ? "true" : "false")
+    elseif value isa Number
+        text = truncate_chars(string(value), CELLO_ENV_SCALAR_MAX)["text"]
+        return Dict("form" => "scalar", "text" => text)
+    elseif value isa AbstractString
+        truncated = truncate_chars(value, CELLO_ENV_STRING_MAX)
+        return Dict("form" => "scalar", "text" => truncated["text"])
+    elseif value isa Function
+        return Dict("form" => "function", "text" => "ƒ()")
+    elseif is_tabular(value)
+        normalized = normalize_rows(value)
+        columns = normalized["columns"]
+        total_cols = length(columns)
+        shown_cols = columns[1:min(end, CELLO_ENV_TABLE_COLS)]
+        all_rows = normalized["rows"]
+        total_rows = length(value isa AbstractVector ? value : all_rows)
+        row_take = min(length(all_rows), CELLO_ENV_TABLE_ROWS)
+        rows = all_rows[1:row_take]
+        # Restrict columns in preview
+        trimmed = Any[]
+        for row in rows
+            if row isa AbstractDict
+                push!(trimmed, Dict{String,Any}(col => get(row, col, nothing) for col in shown_cols))
+            else
+                push!(trimmed, row)
+            end
+        end
+        return Dict(
+            "form" => "table",
+            "columns" => shown_cols,
+            "rows" => trimmed,
+            "truncated" => total_rows > row_take || total_cols > length(shown_cols),
+            "totalRows" => total_rows,
+            "totalCols" => total_cols,
+        )
+    elseif value isa AbstractVector || value isa Tuple
+        total = length(value)
+        take = min(total, CELLO_ENV_VECTOR_MAX)
+        return Dict(
+            "form" => "vector",
+            "values" => String[string(scalarize(v)) for v in collect(value)[1:take]],
+            "truncated" => total > take,
+            "total" => total,
+        )
+    elseif value isa AbstractDict
+        keys_list = collect(keys(value))
+        total = length(keys_list)
+        take = min(total, CELLO_ENV_LIST_MAX)
+        entries = Any[]
+        for key in keys_list[1:take]
+            preview = preview_value(value[key])["preview"]
+            push!(entries, Dict("name" => string(key), "preview" => preview))
+        end
+        return Dict(
+            "form" => "list",
+            "entries" => entries,
+            "truncated" => total > take,
+            "total" => total,
+        )
+    else
+        text = truncate_chars(sprint(show, MIME("text/plain"), value), CELLO_ENV_STRING_MAX)
+        return Dict("form" => "summary", "text" => text["text"], "tooLarge" => text["truncated"])
+    end
+end
+
+function snapshot_env()
+    out = Any[]
+    for name in user_names()
+        ok, value = read_binding(name)
+        ok || continue
+        preview = preview_value(value)
+        binding = Dict{String,Any}(
+            "name" => name,
+            "kind" => preview["kind"],
+            "preview" => preview["preview"],
+        )
+        detail = detail_for(value)
+        if detail !== nothing
+            binding["detail"] = detail
+        end
+        push!(out, binding)
+    end
+    return out
+end
+
+function assigned_names(code::AbstractString)::Vector{String}
+    names_out = String[]
+    try
+        expr = Meta.parse("begin\n" * String(code) * "\nend")
+        _collect_assigns!(names_out, expr)
+    catch
+    end
+    return names_out
+end
+
+function _collect_assigns!(out::Vector{String}, expr)
+    if expr isa Expr
+        if expr.head === :(=) && !isempty(expr.args)
+            lhs = expr.args[1]
+            if lhs isa Symbol
+                push!(out, string(lhs))
+            end
+        end
+        for arg in expr.args
+            _collect_assigns!(out, arg)
+        end
+    end
+end
+
+function capture_native_table!(code::AbstractString, visible, before::AbstractDict)
+    if is_tabular(visible)
+        match_name = nothing
+        for name in user_names()
+            ok, value = read_binding(name)
+            if ok && value === visible
+                match_name = name
+                break
+            end
+        end
+        set_table_artifact!(visible, match_name === nothing ? "result" : match_name)
+        return true
+    end
+
+    after = snapshot_tabular_env()
+    changed = String[]
+    for (name, fingerprint) in after
+        prev = get(before, name, nothing)
+        if prev === nothing || prev != fingerprint
+            push!(changed, name)
+        end
+    end
+    assigned = [n for n in assigned_names(code) if haskey(after, n)]
+    candidates = unique(vcat(changed, assigned))
+    isempty(candidates) && return false
+    chosen = candidates[end]
+    ok, value = read_binding(chosen)
+    (ok && is_tabular(value)) || return false
+    set_table_artifact!(value, chosen)
+    return true
+end
+
+function run_eval(req::AbstractDict)
+    clear_artifacts!()
+    code = string(get(req, "code", ""))
+    cell_id = string(get(req, "cellId", ""))
+    err = nothing
+    before = snapshot_tabular_env()
+    visible = nothing
+
+    # No redirect_stdout: keep the session interactive so module globals from
+    # include_string bind normally. println/print are hooked in USER_MOD.
+    try
+        visible = include_string(USER_MOD[], code, "cello")
+        STATE["last_visible"] = visible
+        remember_bindings!(code)
+        if visible !== nothing
+            # Mirror REPL display for the last expression.
+            append_log!(sprint(show, MIME("text/plain"), visible))
+        end
+    catch e
+        remember_bindings!(code)
+        err = sprint(showerror, e, catch_backtrace())
+        lines = split(err, '\n')
+        if length(lines) > 12
+            err = join(lines[1:12], '\n')
+        end
+    end
+
+    if STATE["table"] === nothing && err === nothing
+        try
+            capture_native_table!(code, visible, before)
+        catch
+        end
+    end
+
+    plot = STATE["plot"]
+    if plot isa AbstractDict
+        plot = merge(Dict{String,Any}(plot), Dict{String,Any}("cellId" => cell_id))
+    end
+    table = STATE["table"]
+    if table isa AbstractDict
+        table = merge(Dict{String,Any}(table), Dict{String,Any}("cellId" => cell_id))
+    end
+
+    return Dict{String,Any}(
+        "type" => "result",
+        "id" => get(req, "id", nothing),
+        "logs" => copy(STATE["logs"]::Vector{String}),
+        "plot" => plot,
+        "table" => table,
+        # Env filled at top-level after this returns (soft-scope visibility).
+        "env" => Any[],
+        "error" => err,
+    )
+end
+
+function run_complete(req::AbstractDict)
+    # Completions deferred — keep the shared op without faking rich results.
+    return Dict{String,Any}(
+        "type" => "completions",
+        "id" => get(req, "id", nothing),
+        "prefix" => "",
+        "items" => Any[],
+        "error" => nothing,
+    )
+end
+
+function handle_cwd(req::AbstractDict)
+    target = get(req, "path", nothing)
+    err = nothing
+    if target isa AbstractString && !isempty(strip(target))
+        try
+            cd(strip(target))
+        catch e
+            err = sprint(showerror, e)
+        end
+    end
+    return Dict{String,Any}(
+        "type" => "result",
+        "id" => get(req, "id", nothing),
+        "logs" => String[],
+        "plot" => nothing,
+        "table" => nothing,
+        "env" => Any[],
+        "error" => err,
+        "cwd" => replace(pwd(), '\\' => '/'),
+    )
+end
+
+# Request loop must stay at true top-level (not inside a `function`).
+# Soft-scope + include_string into USER_MOD only exposes new globals to
+# names()/isdefined once we return to top-level — Env snapshot needs that.
+reset_user_ns!()
+emit(Dict("type" => "ready", "language" => "julia", "version" => string(VERSION)))
+
+while !eof(stdin)
+    raw = readline(stdin; keep=false)
+    if isempty(raw)
+        continue
+    end
+    if startswith(raw, '\ufeff')
+        raw = raw[nextind(raw, firstindex(raw)):end]
+    end
+    raw = strip(raw)
+    isempty(raw) && continue
+
+    local req = nothing
+    local decode_ok = true
+    try
+        req = json_decode(raw)
+    catch
+        decode_ok = false
+    end
+    if !decode_ok
+        emit(Dict(
+            "type" => "result",
+            "id" => nothing,
+            "error" => "invalid request",
+            "logs" => String[],
+            "plot" => nothing,
+            "table" => nothing,
+            "env" => Any[],
+        ))
+        continue
+    end
+
+    if !(req isa AbstractDict) || !haskey(req, "op")
+        emit(Dict(
+            "type" => "result",
+            "id" => nothing,
+            "error" => "invalid request",
+            "logs" => String[],
+            "plot" => nothing,
+            "table" => nothing,
+            "env" => Any[],
+        ))
+        continue
+    end
+
+    op = get(req, "op", nothing)
+    if op == "ping"
+        emit(Dict("type" => "pong", "id" => get(req, "id", nothing)))
+        continue
+    elseif op == "cwd"
+        emit(handle_cwd(req))
+        continue
+    elseif op == "reset"
+        reset_user_ns!()
+        emit(Dict(
+            "type" => "result",
+            "id" => get(req, "id", nothing),
+            "logs" => String["Kernel cleared."],
+            "plot" => nothing,
+            "table" => nothing,
+            "env" => Any[],
+            "error" => nothing,
+        ))
+        continue
+    elseif op == "eval"
+        local result
+        local eval_ok = true
+        local eval_err = nothing
+        try
+            result = run_eval(req)
+        catch e
+            eval_ok = false
+            eval_err = e
+        end
+        if eval_ok
+            result["env"] = snapshot_env()
+            emit(result)
+        else
+            emit(Dict(
+                "type" => "result",
+                "id" => get(req, "id", nothing),
+                "logs" => copy(STATE["logs"]::Vector{String}),
+                "plot" => STATE["plot"],
+                "table" => STATE["table"],
+                "env" => snapshot_env(),
+                "error" => sprint(showerror, eval_err),
+            ))
+        end
+        continue
+    elseif op == "complete"
+        local creult
+        local complete_ok = true
+        local complete_err = nothing
+        try
+            creult = run_complete(req)
+        catch e
+            complete_ok = false
+            complete_err = e
+        end
+        if complete_ok
+            emit(creult)
+        else
+            emit(Dict(
+                "type" => "completions",
+                "id" => get(req, "id", nothing),
+                "prefix" => "",
+                "items" => Any[],
+                "error" => sprint(showerror, complete_err),
+            ))
+        end
+        continue
+    end
+
+    emit(Dict(
+        "type" => "result",
+        "id" => get(req, "id", nothing),
+        "error" => "unknown op: $(op)",
+        "logs" => String[],
+        "plot" => nothing,
+        "table" => nothing,
+        "env" => Any[],
+    ))
+end
