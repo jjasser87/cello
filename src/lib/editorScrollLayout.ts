@@ -6,6 +6,10 @@
  * overflow scrolls inside `.code-area`. Scrollbar chrome stays hidden;
  * edge shades cue that more content can be scrolled.
  *
+ * Open helper panels / ribbon chrome may stretch to fill leftover window
+ * space (height + leftover width). The editor cell must not stretch
+ * horizontally — `.main-window` / `.code-area` stay on the 80ch column.
+ *
  * The vertical shell uses flex-basis 0 (not height:100% cascading) so
  * maximize cannot collapse back to content-hug. `.code-surface` absolute-
  * fills `.main-window`; inner scrollers use content-box sizing with 1rem
@@ -26,4 +30,8 @@ export const EDITOR_SCROLL_LAYOUT = {
   overflow: 'auto',
   whiteSpace: 'pre',
   scrollbarWidth: 'none',
+  /** Open helpers stretch the cluster; editor frame stays cell-width. */
+  helpersFillCluster: '100%',
+  editorFrameMaxWidth:
+    'var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)))',
 } as const

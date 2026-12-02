@@ -46,6 +46,11 @@ describe('EDITOR_SCROLL_LAYOUT', () => {
     assert.equal(EDITOR_SCROLL_LAYOUT.overflow, 'auto')
     assert.equal(EDITOR_SCROLL_LAYOUT.whiteSpace, 'pre')
     assert.equal(EDITOR_SCROLL_LAYOUT.scrollbarWidth, 'none')
+    assert.equal(EDITOR_SCROLL_LAYOUT.helpersFillCluster, '100%')
+    assert.equal(
+      EDITOR_SCROLL_LAYOUT.editorFrameMaxWidth,
+      'var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)))',
+    )
   })
 })
 
@@ -96,7 +101,7 @@ describe('editor scroll CSS contract', () => {
     )
   })
 
-  it('fills the OS window while keeping the editor cluster max-content wide', () => {
+  it('fills the OS window while keeping the editor cluster max-content wide when helpers are collapsed', () => {
     assert.match(css, /\.app-shell\s*\{[^}]*height:\s*100vh/s)
     assert.match(css, /\.app-shell\s*\{[^}]*display:\s*flex/s)
     assert.match(css, /\.workspace\s*\{[^}]*flex:\s*1 1 0/s)
@@ -105,7 +110,7 @@ describe('editor scroll CSS contract', () => {
     assert.match(css, /\.main-window\s*\{[^}]*flex:\s*1 1 0/s)
     assert.match(
       css,
-      /\.workspace-cluster,\s*\n\.cell-editor,\s*\n\.workspace-lane,\s*\n\.main-window\s*\{[^}]*width:\s*max-content/s,
+      /\.workspace-cluster,\s*\n\.cell-editor,\s*\n\.workspace-lane\s*\{[^}]*width:\s*max-content/s,
     )
     assert.match(
       css,
@@ -116,7 +121,31 @@ describe('editor scroll CSS contract', () => {
       /html\.is-desktop \.app-shell,\s*\nhtml\.is-desktop \.workspace\s*\{[^}]*width:\s*max-content/s,
     )
   })
+
+  it('lets open helpers fill leftover width while the editor frame stays cell-width', () => {
+    assert.match(
+      css,
+      /\.workspace\.panel-open \.workspace-cluster,\s*\n\.workspace\.panel-open \.cell-editor,\s*\n\.workspace\.panel-open \.workspace-lane\s*\{[^}]*width:\s*100%/s,
+    )
+    const main = ruleBlock('.main-window')
+    declares(main, 'max-width', EDITOR_SCROLL_LAYOUT.editorFrameMaxWidth)
+    assertsPanelShellFillsLeftover()
+  })
 })
+
+function assertsPanelShellFillsLeftover() {
+  assert.match(
+    css,
+    /\.side-shell\.is-open\s*\{[^}]*width:\s*max\(\s*calc\(var\(--ribbon-width\) \+ var\(--panel-width\)\),\s*calc\(100% - var\(--cell-frame-width\)\)\s*\)/s,
+  )
+  assert.match(
+    css,
+    /\.side-shell\.is-open \.side-panel-slot\s*\{[^}]*min-width:\s*var\(--panel-width\)/s,
+  )
+  const panel = ruleBlock('.side-panel')
+  declares(panel, 'width', '100%')
+  declares(panel, 'min-width', 'var(--panel-width)')
+}
 
 describe('CellEditor auto-grow guard', () => {
   it('does not set textarea height from scrollHeight', () => {

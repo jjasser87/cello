@@ -72,23 +72,33 @@ describe('desktop module contract', () => {
     assert.equal(mod.measureDesktopFitSize(), null)
   })
 
-  it('measureDesktopFitSize returns cluster + padding + drag strip', async () => {
+  it('measureDesktopFitSize returns intrinsic editor+ribbon+panel + padding + drag strip', async () => {
     const window = installDom()
     const { document } = window
     document.documentElement.innerHTML = `
       <body>
         <div class="window-chrome-drag" style="height: 38px; width: 100px;"></div>
         <div class="workspace panel-open" data-dock="right" style="padding: 10px 12px;">
-          <div class="workspace-cluster" style="width: 800px; height: 400px;"></div>
+          <div class="workspace-cluster" style="width: 1400px; height: 400px;">
+            <div class="main-window" style="width: 700px; height: 400px;"></div>
+          </div>
         </div>
       </body>
     `
+    document.documentElement.style.setProperty('--ribbon-width', '52px')
+    document.documentElement.style.setProperty('--panel-width', '420px')
     const cluster = document.querySelector('.workspace-cluster')
+    const main = document.querySelector('.main-window')
     const drag = document.querySelector('.window-chrome-drag')
     // happy-dom may not lay out CSS sizes; stub rects for the measure contract.
+    // Cluster is intentionally wider than the hug (helpers fill leftover width).
     if (cluster) {
       cluster.getBoundingClientRect = () =>
-        ({ width: 800, height: 400, top: 0, left: 0, bottom: 400, right: 800, x: 0, y: 0, toJSON() {} })
+        ({ width: 1400, height: 400, top: 0, left: 0, bottom: 400, right: 1400, x: 0, y: 0, toJSON() {} })
+    }
+    if (main) {
+      main.getBoundingClientRect = () =>
+        ({ width: 700, height: 400, top: 0, left: 0, bottom: 400, right: 700, x: 0, y: 0, toJSON() {} })
     }
     if (drag) {
       drag.getBoundingClientRect = () =>
@@ -98,8 +108,42 @@ describe('desktop module contract', () => {
     const mod = await import('./desktop.ts')
     const size = mod.measureDesktopFitSize()
     assert.ok(size)
-    assert.equal(size!.width, 800 + 12 + 12)
+    // Intrinsic hug: 700 cell + 52 ribbon + 420 panel — not the stretched 1400 cluster.
+    assert.equal(size!.width, 700 + 52 + 420 + 12 + 12)
     assert.equal(size!.height, 38 + 400 + 10 + 10)
+  })
+
+  it('measureDesktopFitSize collapsed side dock omits panel width', async () => {
+    const window = installDom()
+    const { document } = window
+    document.documentElement.innerHTML = `
+      <body>
+        <div class="window-chrome-drag" style="height: 0; width: 100px;"></div>
+        <div class="workspace panel-collapsed" data-dock="right" style="padding: 8px 10px;">
+          <div class="workspace-cluster">
+            <div class="main-window"></div>
+          </div>
+        </div>
+      </body>
+    `
+    document.documentElement.style.setProperty('--ribbon-width', '52px')
+    document.documentElement.style.setProperty('--panel-width', '420px')
+    const cluster = document.querySelector('.workspace-cluster')
+    const main = document.querySelector('.main-window')
+    if (cluster) {
+      cluster.getBoundingClientRect = () =>
+        ({ width: 752, height: 300, top: 0, left: 0, bottom: 300, right: 752, x: 0, y: 0, toJSON() {} })
+    }
+    if (main) {
+      main.getBoundingClientRect = () =>
+        ({ width: 700, height: 300, top: 0, left: 0, bottom: 300, right: 700, x: 0, y: 0, toJSON() {} })
+    }
+
+    const mod = await import('./desktop.ts')
+    const size = mod.measureDesktopFitSize()
+    assert.ok(size)
+    assert.equal(size!.width, 700 + 52 + 10 + 10)
+    assert.equal(size!.height, 300 + 8 + 8)
   })
 
   it('markDesktopDocument adds is-desktop-darwin when platform is darwin', async () => {
