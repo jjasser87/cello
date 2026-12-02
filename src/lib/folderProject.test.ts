@@ -41,6 +41,14 @@ describe('folder project (structure B)', () => {
           explanation: '## Purpose\n\nLoad\n',
           comments: [],
         },
+        {
+          id: 'cell_b',
+          name: 'Python step',
+          code: 'y = 1',
+          language: 'python',
+          explanation: '',
+          comments: [],
+        },
       ],
       activeCellId: 'cell_a',
       activePanel: 'files',
@@ -54,6 +62,7 @@ describe('folder project (structure B)', () => {
     assert.match(text, /"code": "x <- 1"/)
     assert.match(text, /"name": "Load"/)
     assert.match(text, /"explanation"/)
+    assert.match(text, /"language": "python"/)
 
     const parsed = parseFolderManifest(text)
     assert.equal(parsed.ok, true)
@@ -61,6 +70,7 @@ describe('folder project (structure B)', () => {
     assert.equal(parsed.project.version, PROJECT_VERSION_FOLDER)
     assert.equal(parsed.project.cells[0].code, 'x <- 1')
     assert.equal(parsed.project.cells[0].name, 'Load')
+    assert.equal(parsed.project.cells[1].language, 'python')
     assert.equal(parsed.project.artifactsDir, ARTIFACTS_DIR)
   })
 

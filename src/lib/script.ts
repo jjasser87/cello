@@ -268,3 +268,15 @@ export function nextKernelLanguage(language: KernelLanguage): KernelLanguage {
   if (language === 'julia') return 'javascript'
   return 'r'
 }
+
+/**
+ * Effective kernel for a cell: optional per-cell override, else project primary.
+ * Groups have no language of their own.
+ */
+export function resolveCellLanguage(
+  cell: Pick<Cell, 'kind' | 'language'> | null | undefined,
+  projectLanguage: KernelLanguage,
+): KernelLanguage {
+  if (!cell || cell.kind === 'group') return projectLanguage
+  return cell.language ?? projectLanguage
+}

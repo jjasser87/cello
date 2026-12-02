@@ -5,6 +5,9 @@
  * `ready` boot, then `eval` | `reset` | `cwd` | `complete` | `ping`.
  * Result payloads are normalized via `normalizeKernelResult.ts`.
  *
+ * Tabular polyglot handoff uses an explicit file bridge (`.cello/bridge/*.json`)
+ * via `cello.export` / `cello.load` — not shared memory across processes.
+ *
  * JavaScript stays an in-browser runtime and is not a process kernel.
  */
 
@@ -66,11 +69,18 @@ export type ProcessKernel = {
 }
 
 export type KernelConfigBody = {
-  /** Active process kernel for the opened project (`javascript` is client-only). */
+  /** Primary process kernel for the opened project (`javascript` is client-only). */
   language?: ProcessKernelLanguage | null
   rscriptPath?: string | null
   pythonPath?: string | null
   juliaPath?: string | null
+}
+
+/** Optional per-request language for polyglot cell eval / reset / complete. */
+export type KernelEvalBody = {
+  code?: string
+  cellId?: string
+  language?: ProcessKernelLanguage | null
 }
 
 /** Combined status returned by `/api/kernel/status` and `/api/kernel/config`. */

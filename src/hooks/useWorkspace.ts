@@ -63,6 +63,7 @@ import {
   cellsToScript,
   defaultScriptPath,
   languageLabel,
+  resolveCellLanguage,
   scriptToCells,
   starterScript,
 } from '../lib/script'
@@ -696,12 +697,12 @@ export function useWorkspace() {
       const scriptPath = defaultScriptPath(language)
       const switchNote =
         language === 'r'
-          ? 'Switched to R kernel. Loaded the R starter script.'
+          ? 'Switched project primary to R. Loaded the R starter script.'
           : language === 'python'
-            ? 'Switched to Python kernel. Loaded the Python starter script.'
+            ? 'Switched project primary to Python. Loaded the Python starter script.'
             : language === 'julia'
-              ? 'Switched to Julia kernel. Loaded the Julia starter script.'
-              : 'Switched to in-browser JavaScript kernel. Loaded the JS starter script.'
+              ? 'Switched project primary to Julia. Loaded the Julia starter script.'
+              : 'Switched project primary to in-browser JavaScript. Loaded the JS starter script.'
       return {
         ...prev,
         language,
@@ -740,6 +741,79 @@ export function useWorkspace() {
         })
     }
   }, [])
+
+  /**
+   * Set (or clear) the active cell's kernel without wiping the project.
+   * Pass `null` / omit override to inherit the project primary language.
+   */
+  const setCellLanguage = useCallback(
+    (language: KernelLanguage | null, cellId?: string) => {
+      setState((prev) => {
+        const id = cellId ?? prev.activeCellId
+        const cell = prev.cells.find((item) => item.id === id)
+        if (!cell || isGroupCell(cell)) return prev
+        const nextLanguage = language
+        const current = cell.language
+        if (nextLanguage === null) {
+          if (current === undefined) return prev
+          return {
+            ...prev,
+            cells: prev.cells.map((item) => {
+              if (item.id !== id) return item
+              const { language: _drop, ...rest } = item
+              return rest
+            }),
+            consoleLines: [
+              ...prev.consoleLines,
+              `Cell “${cell.name}” inherits project language (${languageLabel(prev.language)}).`,
+            ].slice(-200),
+          }
+        }
+        // Matching the project primary clears the override (lean cello.json).
+        if (nextLanguage === prev.language) {
+          if (current === undefined) return prev
+          return {
+            ...prev,
+            cells: prev.cells.map((item) => {
+              if (item.id !== id) return item
+              const { language: _drop, ...rest } = item
+              void _drop
+              return rest
+            }),
+            consoleLines: [
+              ...prev.consoleLines,
+              `Cell “${cell.name}” uses project language (${languageLabel(prev.language)}).`,
+            ].slice(-200),
+          }
+        }
+        if (current === nextLanguage) return prev
+        return {
+          ...prev,
+          cells: prev.cells.map((item) =>
+            item.id === id ? { ...item, language: nextLanguage } : item,
+          ),
+          consoleLines: [
+            ...prev.consoleLines,
+            `Cell “${cell.name}” → ${languageLabel(nextLanguage)} (project primary stays ${languageLabel(prev.language)}).`,
+          ].slice(-200),
+        }
+      })
+      if (language && isProcessLanguage(language)) {
+        void syncProcessKernel(language)
+          .then((status) => {
+            if (!status) return
+            setState((prev) => ({
+              ...prev,
+              kernelStatus: kernelStatusFromHost(status, prev.kernelStatus),
+            }))
+          })
+          .catch(() => {
+            /* ignore */
+          })
+      }
+    },
+    [],
+  )
 
   const newProject = useCallback((language?: KernelLanguage, name = 'untitled') => {
     sharedRef.current = createSharedBag()
@@ -1183,10 +1257,11 @@ export function useWorkspace() {
       try {
         for (const kid of kids) {
           const latest = stateRef.current
+          const kidLang = resolveCellLanguage(kid, latest.language)
           let result: RunArtifacts
           try {
-            if (isProcessLanguage(latest.language)) {
-              result = await evalOnKernel(kid.code, kid.id)
+            if (isProcessLanguage(kidLang)) {
+              result = await evalOnKernel(kid.code, kid.id, kidLang)
             } else {
               result = runCellCode(kid.code, sharedRef.current, { cellId: kid.id })
             }
@@ -1240,8 +1315,9 @@ export function useWorkspace() {
 
     try {
       let result: RunArtifacts
-      if (isProcessLanguage(snapshot.language)) {
-        result = await evalOnKernel(cell.code, id)
+      const cellLang = resolveCellLanguage(cell, snapshot.language)
+      if (isProcessLanguage(cellLang)) {
+        result = await evalOnKernel(cell.code, id, cellLang)
       } else {
         result = runCellCode(cell.code, sharedRef.current, { cellId: id })
       }
@@ -1282,6 +1358,8 @@ export function useWorkspace() {
     const snapshot = stateRef.current
     const cells = codeCellsInOrder(snapshot.cells)
     const priorHistory = snapshot.history
+    const cellLangs = cells.map((cell) => resolveCellLanguage(cell, snapshot.language))
+    const allProcess = cellLangs.every((lang) => isProcessLanguage(lang))
 
     setState((prev) => ({
       ...prev,
@@ -1293,9 +1371,13 @@ export function useWorkspace() {
     }))
 
     try {
-      if (isProcessLanguage(snapshot.language)) {
+      if (allProcess) {
         const { results, stopped } = await runAllOnKernel(
-          cells.map((cell) => ({ id: cell.id, code: cell.code })),
+          cells.map((cell, index) => ({
+            id: cell.id,
+            code: cell.code,
+            language: cellLangs[index] as 'r' | 'python' | 'julia',
+          })),
         )
 
         setState((prev) => {
@@ -1447,11 +1529,28 @@ export function useWorkspace() {
         let consoleCursor = [...stateRef.current.consoleEntries]
         let stopped = false
 
-        for (const cell of cells) {
+        for (let index = 0; index < cells.length; index += 1) {
+          const cell = cells[index]
+          const cellLang = cellLangs[index] ?? snapshot.language
           const previousEntry = [...historyCursor]
             .reverse()
             .find((entry) => entry.cellId === cell.id)
-          const result = runCellCode(cell.code, shared, { cellId: cell.id })
+          let result: RunArtifacts
+          try {
+            if (isProcessLanguage(cellLang)) {
+              result = await evalOnKernel(cell.code, cell.id, cellLang)
+            } else {
+              result = runCellCode(cell.code, shared, { cellId: cell.id })
+            }
+          } catch (err) {
+            result = {
+              logs: [],
+              plot: null,
+              table: null,
+              env: stateRef.current.env,
+              error: err instanceof Error ? err.message : String(err),
+            }
+          }
           const packaged = packageRunOutputs({
             cellId: cell.id,
             cellName: cell.name,
@@ -2093,6 +2192,7 @@ export function useWorkspace() {
     deleteCell,
     moveCell,
     setLanguage,
+    setCellLanguage,
     setRscriptPath,
     setPythonPath,
     setJuliaPath,

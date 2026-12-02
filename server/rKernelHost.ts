@@ -507,8 +507,10 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
 
 /**
  * Shared multi-language kernel session for Vite middleware and Electron.
- * Same `/api/kernel/*` JSON contracts in both hosts. Active process kernel
- * is R, Python, or Julia (one per project); JavaScript stays client-side.
+ * Same `/api/kernel/*` JSON contracts in both hosts. Project primary language
+ * is R, Python, or Julia; cells may route eval to a sibling process kernel
+ * (polyglot bridge). Multiple process kernels may stay warm. JavaScript stays
+ * client-side.
  */
 export type KernelSession = {
   ensureStarted: () => Promise<void>
@@ -578,34 +580,40 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
   const status = (): KernelHostStatus =>
     hostStatus(activeLanguage, rKernel.status(), pyKernel.status(), jlKernel.status())
 
-  const stopSiblings = (keep: ProcessKernelLanguage) => {
-    if (keep !== 'r') rKernel.stop()
-    if (keep !== 'python') pyKernel.stop()
-    if (keep !== 'julia') jlKernel.stop()
+  const kernelFor = (language: ProcessKernelLanguage): ActiveProcess => {
+    if (language === 'python') return pyKernel
+    if (language === 'julia') return jlKernel
+    return rKernel
+  }
+
+  const ensureLanguage = async (
+    language: ProcessKernelLanguage,
+  ): Promise<ActiveProcess> => {
+    const kernel = kernelFor(language)
+    if (sharedProjectCwd) await kernel.setProjectCwd(sharedProjectCwd)
+    await kernel.ensureStarted()
+    return kernel
   }
 
   const setLanguage = async (
     language: ProcessKernelLanguage,
   ): Promise<KernelHostStatus> => {
-    if (language === activeLanguage) {
-      try {
-        await activeKernel().ensureStarted()
-      } catch {
-        /* status surfaces the reason */
-      }
-      return status()
-    }
-    // Stop idle siblings so only one process kernel runs for the project.
-    stopSiblings(language)
+    // Keep sibling process kernels warm so polyglot cells can hand off via
+    // `.cello/bridge` without cold-starting R/Python/Julia each switch.
     activeLanguage = language
-    const kernel = activeKernel()
-    if (sharedProjectCwd) await kernel.setProjectCwd(sharedProjectCwd)
     try {
-      await kernel.ensureStarted()
+      await ensureLanguage(language)
     } catch {
-      /* status */
+      /* status surfaces the reason */
     }
     return status()
+  }
+
+  const resolveEvalLanguage = (
+    requested: unknown,
+  ): ProcessKernelLanguage => {
+    if (isProcessKernelLanguage(requested)) return requested
+    return activeLanguage
   }
 
   return {
@@ -704,8 +712,14 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
         }
 
         if (req.method === 'POST' && url === '/api/kernel/eval') {
-          const body = (await readJson(req)) as { code?: string; cellId?: string }
-          const result = await activeKernel().eval(
+          const body = (await readJson(req)) as {
+            code?: string
+            cellId?: string
+            language?: string | null
+          }
+          const language = resolveEvalLanguage(body.language)
+          const kernel = await ensureLanguage(language)
+          const result = await kernel.eval(
             String(body.code ?? ''),
             String(body.cellId ?? ''),
           )
@@ -714,36 +728,78 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
         }
 
         if (req.method === 'POST' && url === '/api/kernel/reset') {
-          const result = await activeKernel().reset()
+          const body = (await readJson(req)) as { language?: string | null }
+          const language = resolveEvalLanguage(body.language)
+          const kernel = await ensureLanguage(language)
+          const result = await kernel.reset()
           sendJson(res, 200, result)
           return true
         }
 
         if (req.method === 'POST' && url === '/api/kernel/run-all') {
           const body = (await readJson(req)) as {
-            cells?: { id: string; code: string }[]
+            cells?: { id: string; code: string; language?: string | null }[]
           }
           const cells = Array.isArray(body.cells) ? body.cells : []
-          const result = await activeKernel().runAll(
-            cells.map((cell) => ({
-              id: String(cell.id),
-              code: normalizeSourceFor(activeLanguage, String(cell.code ?? '')),
-            })),
-          )
-          sendJson(res, 200, result)
+          const planned = cells.map((cell) => ({
+            id: String(cell.id),
+            code: String(cell.code ?? ''),
+            language: resolveEvalLanguage(cell.language),
+          }))
+          const uniqueLangs = [...new Set(planned.map((cell) => cell.language))]
+          // Homogeneous run keeps the fast single-kernel reset+eval path.
+          if (uniqueLangs.length === 1) {
+            const language = uniqueLangs[0] ?? activeLanguage
+            const kernel = await ensureLanguage(language)
+            const result = await kernel.runAll(
+              planned.map((cell) => ({
+                id: cell.id,
+                code: normalizeSourceFor(language, cell.code),
+              })),
+            )
+            sendJson(res, 200, result)
+            return true
+          }
+
+          // Polyglot: reset each involved kernel once, then eval in order.
+          const results: KernelRunResult[] = []
+          let stopped = false
+          for (const language of uniqueLangs) {
+            const kernel = await ensureLanguage(language)
+            await kernel.reset()
+          }
+          for (const cell of planned) {
+            const kernel = await ensureLanguage(cell.language)
+            const result = await kernel.eval(
+              normalizeSourceFor(cell.language, cell.code),
+              cell.id,
+            )
+            results.push(result)
+            if (result.error) {
+              stopped = true
+              break
+            }
+          }
+          sendJson(res, 200, { results, stopped })
           return true
         }
 
         if (req.method === 'POST' && url === '/api/kernel/complete') {
-          const body = (await readJson(req)) as { code?: string; cursor?: number }
+          const body = (await readJson(req)) as {
+            code?: string
+            cursor?: number
+            language?: string | null
+          }
+          const language = resolveEvalLanguage(body.language)
           const code = String(body.code ?? '')
-          const normalized = normalizeSourceFor(activeLanguage, code)
+          const normalized = normalizeSourceFor(language, code)
           const cursor =
             typeof body.cursor === 'number' && Number.isFinite(body.cursor)
               ? Math.max(0, Math.floor(body.cursor))
               : normalized.length
           try {
-            const result = await activeKernel().complete(code, cursor)
+            const kernel = await ensureLanguage(language)
+            const result = await kernel.complete(code, cursor)
             sendJson(res, 200, result)
           } catch (err) {
             const message = err instanceof Error ? err.message : String(err)

@@ -23,6 +23,7 @@ export type CommandId =
   | 'run-all'
   | 'reset'
   | 'toggle-language'
+  | 'toggle-cell-language'
   | 'new-project'
   | 'save-project'
   | 'open-project'
@@ -95,8 +96,14 @@ function buildCommands(language: KernelLanguage): CommandItem[] {
     },
     {
       id: 'toggle-language',
-      label: `Switch to ${languageLabel(next)}`,
-      hint: `${languageLabel(language)} → ${languageLabel(next)}`,
+      label: `Switch project to ${languageLabel(next)}`,
+      hint: `${languageLabel(language)} → ${languageLabel(next)} (resets cells)`,
+      group: 'Kernel',
+    },
+    {
+      id: 'toggle-cell-language',
+      label: 'Cycle cell language',
+      hint: 'R → Python → Julia → JS (keeps project)',
       group: 'Kernel',
     },
     {
@@ -499,8 +506,9 @@ function SettingsPanel({
           </button>
         </label>
         <p className="palette-settings-note muted small">
-          Cycles R → Python → Julia → JavaScript. One kernel per project; polyglot handoff is
-          later.
+          Project primary cycles R → Python → Julia → JavaScript (reloads starter cells). Per-cell
+          language lives on the editor Lang menu; hand off tables with{' '}
+          <code>cello.export</code> / <code>cello.load</code> under <code>.cello/bridge/</code>.
         </p>
 
         <label className="palette-pref">

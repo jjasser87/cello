@@ -47,6 +47,12 @@ export interface Cell {
   parentId: string | null
   /** Groups only: hide children in Cells panel / nav when true. */
   collapsed: boolean
+  /**
+   * Optional per-cell kernel. When omitted, the cell inherits the project
+   * primary `WorkspaceState.language`. Process kernels hand off tables via
+   * `.cello/bridge` (`cello.export` / `cello.load`), not shared memory.
+   */
+  language?: KernelLanguage
   status: CellStatus
   error?: string
   lastRunAt?: number

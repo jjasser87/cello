@@ -13,7 +13,8 @@ Cello is a minimalist, cell-based development environment. The main window stays
 - Focused cell editor with rename / reorder / run
 - Panels: Cells, Explain, Plot, Files, Env, Data, Flow (auto Mermaid-style cell graph), Console, Agent — fixed size, no nested scrollbar chrome (Flow grows with the cell / page scroll)
 - **Explain** — per-cell Markdown purpose doc (Purpose / Inputs / Outputs / …) plus feedback comments for focus auditing
-- **R, Python, and Julia kernels** (local process via Vite / Electron host) plus in-browser JavaScript fallback — one language per project
+- **R, Python, and Julia kernels** (local process via Vite / Electron host) plus in-browser JavaScript fallback — project primary language plus optional per-cell language
+- Polyglot tabular handoff: `cello.export` / `cello.load` write/read `.cello/bridge/<name>.json` (not shared memory)
 - `cello.plot` / `cello.table` helpers across kernels
 - Native R graphics capture: base `plot()` / printed `ggplot()` appear in Plot (PNG via the R worker); Python captures matplotlib figures when matplotlib is installed; Julia ships structured `cello.plot` (Plots.jl PNG deferred)
 - Native table capture: R `data.frame` / tibble / `matrix`, Python list-of-dicts (and pandas DataFrame when installed), Julia `Vector{Dict}` / `NamedTuple` rows, plus `cello.table`
@@ -76,10 +77,35 @@ API used by the UI (Vite dev middleware and Electron desktop host):
 
 - `GET /api/kernel/status` (includes active `language`, `rscriptPath` / `pythonPath` / `juliaPath` overrides)
 - `POST /api/kernel/config` `{ "language"?: "r"|"python"|"julia", "rscriptPath"?: string|null, "pythonPath"?: string|null, "juliaPath"?: string|null }` — language + Settings overrides
-- `POST /api/kernel/eval` `{ "code", "cellId" }`
-- `POST /api/kernel/reset`
-- `POST /api/kernel/run-all` `{ "cells": [{ "id", "code" }] }`
-- `POST /api/kernel/complete` `{ "code", "cursor" }` (R only today; Python / Julia return an empty list)
+- `POST /api/kernel/eval` `{ "code", "cellId", "language"? }` — optional per-cell process kernel
+- `POST /api/kernel/reset` `{ "language"? }`
+- `POST /api/kernel/run-all` `{ "cells": [{ "id", "code", "language"? }] }`
+- `POST /api/kernel/complete` `{ "code", "cursor", "language"? }` (R only today; Python / Julia return an empty list)
+
+### Polyglot bridge (R ↔ Python ↔ Julia)
+
+Folder projects keep Structure B (`cello.json` + `.cello/`). Tables cross kernels via an explicit JSON rectangle:
+
+```r
+# R cell
+sales <- data.frame(month = c("Jan", "Feb"), revenue = c(42, 51))
+cello.export(sales, "sales")
+```
+
+```python
+# Python cell (Lang menu → Python)
+sales = cello.load("sales")
+print(sales)
+cello.export(sales, "sales_py")
+```
+
+```julia
+# Julia cell
+sales = cello.load("sales_py")
+cello.table(sales, "sales")
+```
+
+Files land under `.cello/bridge/<name>.json`. `cello.register` is an alias of `export`; R/Julia also accept `cello.import` as an alias of `load` (Python uses `cello.load` because `import` is a keyword).
 
 ## Desktop (Electron)
 

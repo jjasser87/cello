@@ -53,6 +53,43 @@ describe('cello-project v1', () => {
     assert.equal(parsed.project.activePanel, 'files')
   })
 
+  it('persists optional per-cell language', () => {
+    const files = defaultProjectFiles('demo', 'r')
+    const doc = serializeProject({
+      cells: [
+        {
+          id: 'cell_r',
+          name: 'R',
+          code: 'x <- 1',
+          status: 'idle',
+          explanation: '',
+          comments: [],
+        },
+        {
+          id: 'cell_py',
+          name: 'Py',
+          code: 'y = 2',
+          language: 'python',
+          status: 'idle',
+          explanation: '',
+          comments: [],
+        },
+      ],
+      activeCellId: 'cell_r',
+      activePanel: 'files',
+      language: 'r',
+      scriptPath: 'analysis.R',
+      files,
+      meta: { name: 'demo', createdAt: 10, updatedAt: 10 },
+    }, 99)
+    assert.equal(doc.cells[0].language, undefined)
+    assert.equal(doc.cells[1].language, 'python')
+    const parsed = parseProject(stringifyProject(doc))
+    assert.equal(parsed.ok, true)
+    if (!parsed.ok) return
+    assert.equal(parsed.project.cells[1].language, 'python')
+  })
+
   it('accepts python language and .py script path', () => {
     const files = defaultProjectFiles('demo', 'python')
     const doc = serializeProject({

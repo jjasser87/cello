@@ -1,0 +1,359 @@
+/**
+ * Live polyglot bridge tests: export/load under a temp project cwd.
+ * Soft-skips languages whose interpreter is missing on the machine.
+ */
+import assert from 'node:assert/strict'
+import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { createInterface } from 'node:readline'
+import { access, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
+import { createServer } from 'node:http'
+import os from 'node:os'
+import path from 'node:path'
+import { describe, it } from 'node:test'
+import { fileURLToPath } from 'node:url'
+import {
+  bridgeRelativePath,
+  parseBridgeTableDocument,
+} from './bridgeTable.ts'
+import { findJulia } from './findJulia.ts'
+import { findPython } from './findPython.ts'
+import { findRscript } from './findRscript.ts'
+import {
+  JuliaKernelProcess,
+  resolveJuliaKernelPaths,
+} from './juliaKernelProcess.ts'
+import {
+  PythonKernelProcess,
+  resolvePythonKernelPaths,
+} from './pythonKernelProcess.ts'
+import { createKernelSession } from './rKernelHost.ts'
+
+const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
+const R_WORKER = path.join(ROOT, 'kernel', 'r', 'worker.R')
+const R_LIB = path.join(ROOT, 'kernel', 'r', '.lib')
+
+async function pathExists(target: string): Promise<boolean> {
+  try {
+    await access(target)
+    return true
+  } catch {
+    return false
+  }
+}
+
+async function ensureJsonlite(rscript: string): Promise<void> {
+  await mkdir(R_LIB, { recursive: true })
+  if (await pathExists(path.join(R_LIB, 'jsonlite'))) return
+  await new Promise<void>((resolve, reject) => {
+    const child = spawn(
+      rscript,
+      [
+        '-e',
+        `install.packages("jsonlite", repos="https://cloud.r-project.org", lib=${JSON.stringify(R_LIB)})`,
+      ],
+      {
+        env: { ...process.env, R_LIBS_USER: R_LIB },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    )
+    let err = ''
+    child.stderr.on('data', (chunk: Buffer) => {
+      err += chunk.toString('utf8')
+    })
+    child.on('close', (code) => {
+      if (code === 0) resolve()
+      else reject(new Error(err.trim() || `jsonlite install failed (${code})`))
+    })
+  })
+}
+
+class RWorkerClient {
+  private child: ChildProcessWithoutNullStreams
+  private pending = new Map<
+    string,
+    { resolve: (v: Record<string, unknown>) => void; reject: (e: Error) => void }
+  >()
+  private ready: Promise<void>
+
+  constructor(rscript: string) {
+    this.child = spawn(rscript, ['--vanilla', R_WORKER], {
+      cwd: ROOT,
+      env: { ...process.env, R_LIBS_USER: R_LIB, R_LIBS: R_LIB },
+      stdio: ['pipe', 'pipe', 'pipe'],
+    })
+    this.ready = new Promise((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('R worker ready timeout')), 20_000)
+      const rl = createInterface({ input: this.child.stdout })
+      rl.on('line', (line) => {
+        let msg: Record<string, unknown>
+        try {
+          msg = JSON.parse(line) as Record<string, unknown>
+        } catch {
+          return
+        }
+        if (msg.type === 'ready') {
+          clearTimeout(timer)
+          resolve()
+          return
+        }
+        const id = typeof msg.id === 'string' ? msg.id : null
+        if (!id) return
+        const pending = this.pending.get(id)
+        if (!pending) return
+        this.pending.delete(id)
+        pending.resolve(msg)
+      })
+      this.child.on('error', (err) => {
+        clearTimeout(timer)
+        reject(err)
+      })
+      this.child.on('exit', () => {
+        for (const [, pending] of this.pending) {
+          pending.reject(new Error('R worker exited'))
+        }
+        this.pending.clear()
+      })
+    })
+  }
+
+  async request(op: string, body: Record<string, unknown> = {}): Promise<Record<string, unknown>> {
+    await this.ready
+    const id = `req_${Math.random().toString(36).slice(2, 8)}`
+    const payload = JSON.stringify({ op, id, ...body })
+    return await new Promise((resolve, reject) => {
+      this.pending.set(id, { resolve, reject })
+      this.child.stdin.write(`${payload}\n`)
+    })
+  }
+
+  stop() {
+    this.child.kill()
+  }
+}
+
+async function withTempCwd<T>(fn: (cwd: string) => Promise<T>): Promise<T> {
+  const cwd = await mkdtemp(path.join(os.tmpdir(), 'cello-bridge-'))
+  try {
+    return await fn(cwd)
+  } finally {
+    await rm(cwd, { recursive: true, force: true })
+  }
+}
+
+async function postJson(
+  session: ReturnType<typeof createKernelSession>,
+  url: string,
+  body: unknown,
+): Promise<{ status: number; json: Record<string, unknown> }> {
+  return await new Promise((resolve, reject) => {
+    const server = createServer((req, res) => {
+      void session.handleApi(req, res).then((handled) => {
+        if (!handled) {
+          res.statusCode = 404
+          res.end('no')
+        }
+      })
+    })
+    server.listen(0, '127.0.0.1', () => {
+      const address = server.address()
+      if (!address || typeof address === 'string') {
+        reject(new Error('no address'))
+        return
+      }
+      const payload = JSON.stringify(body)
+      const req = {
+        hostname: '127.0.0.1',
+        port: address.port,
+        path: url,
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          'Content-Length': Buffer.byteLength(payload),
+        },
+      }
+      import('node:http').then(({ request }) => {
+        const client = request(req, (res) => {
+          const chunks: Buffer[] = []
+          res.on('data', (chunk) => chunks.push(chunk as Buffer))
+          res.on('end', () => {
+            server.close()
+            const text = Buffer.concat(chunks).toString('utf8')
+            let json: Record<string, unknown> = {}
+            try {
+              json = text ? (JSON.parse(text) as Record<string, unknown>) : {}
+            } catch {
+              json = { raw: text }
+            }
+            resolve({ status: res.statusCode ?? 0, json })
+          })
+        })
+        client.on('error', (err) => {
+          server.close()
+          reject(err)
+        })
+        client.write(payload)
+        client.end()
+      }, reject)
+    })
+  })
+}
+
+describe('polyglot bridge handoff', () => {
+  it('Python cello.export writes a cello-bridge document and load restores rows', async (t) => {
+    const python = await findPython()
+    if (!python) {
+      t.skip('Python not available')
+      return
+    }
+
+    await withTempCwd(async (cwd) => {
+      const kernel = new PythonKernelProcess(resolvePythonKernelPaths())
+      try {
+        await kernel.setProjectCwd(cwd)
+        const exported = await kernel.eval(
+          'rows = [{"month": "Jan", "revenue": 42}, {"month": "Feb", "revenue": 51}]\ncello.export(rows, "sales")',
+          'cell_export',
+        )
+        assert.equal(exported.error, undefined, exported.error)
+        assert.ok(exported.table)
+        assert.equal(exported.table?.name, 'sales')
+        assert.equal(exported.table?.rows.length, 2)
+
+        const bridgePath = path.join(cwd, ...bridgeRelativePath('sales').split('/'))
+        const raw = JSON.parse(await readFile(bridgePath, 'utf8')) as unknown
+        const doc = parseBridgeTableDocument(raw)
+        assert.equal(doc.sourceLanguage, 'python')
+        assert.deepEqual(doc.columns, ['month', 'revenue'])
+
+        await kernel.reset()
+        const loaded = await kernel.eval('sales = cello.load("sales")\nsales', 'cell_load')
+        assert.equal(loaded.error, undefined, loaded.error)
+        assert.ok(loaded.table)
+        assert.equal(loaded.table?.rows.length, 2)
+        assert.equal(loaded.table?.rows[0]?.month, 'Jan')
+      } finally {
+        kernel.stop()
+      }
+    })
+  })
+
+  it('R export → Python load (when both interpreters exist)', async (t) => {
+    const rscript = await findRscript()
+    const python = await findPython()
+    if (!rscript) {
+      t.skip('Rscript not available')
+      return
+    }
+    if (!python) {
+      t.skip('Python not available')
+      return
+    }
+
+    await ensureJsonlite(rscript)
+    await withTempCwd(async (cwd) => {
+      const r = new RWorkerClient(rscript)
+      const py = new PythonKernelProcess(resolvePythonKernelPaths({ root: ROOT }))
+      try {
+        await r.request('cwd', { path: cwd })
+        await py.setProjectCwd(cwd)
+
+        const exported = await r.request('eval', {
+          code:
+            'sales <- data.frame(month = c("Jan", "Feb"), revenue = c(42, 51))\ncello.export(sales, "sales")',
+          cellId: 'r_export',
+        })
+        assert.equal(exported.error ?? null, null, String(exported.error ?? ''))
+        assert.ok(exported.table)
+
+        const loaded = await py.eval(
+          [
+            'sales = cello.load("sales")',
+            'rows = sales.to_dict("records") if hasattr(sales, "to_dict") else sales',
+            'cello.table(rows, "sales")',
+          ].join('\n'),
+          'py_load',
+        )
+        assert.equal(loaded.error, undefined, loaded.error)
+        assert.ok(loaded.table)
+        assert.equal(loaded.table?.rows.length, 2)
+        assert.equal(loaded.table?.rows[0]?.month, 'Jan')
+        assert.equal(loaded.table?.rows[0]?.revenue, 42)
+      } finally {
+        r.stop()
+        py.stop()
+      }
+    })
+  })
+
+  it('Python export → Julia load (when both interpreters exist)', async (t) => {
+    const python = await findPython()
+    const julia = await findJulia()
+    if (!python) {
+      t.skip('Python not available')
+      return
+    }
+    if (!julia) {
+      t.skip('Julia not available')
+      return
+    }
+
+    await withTempCwd(async (cwd) => {
+      const py = new PythonKernelProcess(resolvePythonKernelPaths({ root: ROOT }))
+      const jl = new JuliaKernelProcess(resolveJuliaKernelPaths({ root: ROOT }))
+      try {
+        await py.setProjectCwd(cwd)
+        await jl.setProjectCwd(cwd)
+
+        const exported = await py.eval(
+          'rows = [{"n": 1}, {"n": 2}]\ncello.export(rows, "nums")',
+          'py_export',
+        )
+        assert.equal(exported.error, undefined, exported.error)
+
+        const loaded = await jl.eval(
+          'nums = cello.load("nums")\ncello.table(nums, "nums")',
+          'jl_load',
+        )
+        assert.equal(loaded.error, undefined, loaded.error)
+        assert.ok(loaded.table)
+        assert.equal(loaded.table?.rows.length, 2)
+        assert.equal(loaded.table?.rows[0]?.n, 1)
+      } finally {
+        py.stop()
+        jl.stop()
+      }
+    })
+  })
+
+  it('host /api/kernel/eval accepts per-request language', async (t) => {
+    const python = await findPython()
+    if (!python) {
+      t.skip('Python not available')
+      return
+    }
+
+    await withTempCwd(async (cwd) => {
+      const session = createKernelSession({ root: ROOT })
+      try {
+        await session.setProjectCwd(cwd)
+        await session.setLanguage('python')
+        const res = await postJson(session, '/api/kernel/eval', {
+          code: 'rows = [{"k": 1}]\ncello.export(rows, "host")',
+          cellId: 'host_eval',
+          language: 'python',
+        })
+        assert.equal(res.status, 200)
+        assert.equal(res.json.error ?? null, null)
+        assert.ok(res.json.table)
+
+        const bridgePath = path.join(cwd, ...bridgeRelativePath('host').split('/'))
+        const doc = parseBridgeTableDocument(
+          JSON.parse(await readFile(bridgePath, 'utf8')) as unknown,
+        )
+        assert.equal(doc.name, 'host')
+      } finally {
+        session.stop()
+      }
+    })
+  })
+})
