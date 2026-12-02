@@ -561,7 +561,10 @@ function registerProjectIpc() {
   })
 }
 
-/** App / window icon: Vite copies `public/cello-logo.png` into `dist/`. */
+/**
+ * App / window icon: Vite copies `public/cello-logo.png` into `dist/`.
+ * Packaged macOS `.app` uses `build/icon.icns` via electron-builder `mac.icon`.
+ */
 async function resolveAppIcon(): Promise<string | undefined> {
   const candidates = [
     path.join(distDir(), 'cello-logo.png'),
