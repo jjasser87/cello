@@ -12,7 +12,9 @@ import base64
 import io
 import json
 import os
+import re
 import sys
+import time
 import traceback
 import types
 from typing import Any
@@ -154,9 +156,102 @@ class _Cello:
         USER_NS[table_name] = rows
         return _set_table_artifact(rows, table_name)
 
+    def export(self, rows: Any, name: str = "data") -> dict[str, Any]:
+        return cello_bridge_export(rows, name)
+
+    def register(self, rows: Any, name: str = "data") -> dict[str, Any]:
+        return cello_bridge_export(rows, name)
+
+    def load(self, name: str) -> Any:
+        """Import a bridge table (Python cannot use `import` as an attribute)."""
+        return cello_bridge_import(name)
+
 
 CONSOLE = _Console()
 CELLO = _Cello()
+
+BRIDGE_FORMAT = "cello-bridge"
+BRIDGE_VERSION = 1
+BRIDGE_DIR = os.path.join(".cello", "bridge")
+
+
+def sanitize_bridge_name(name: Any) -> str:
+    raw = str(name).strip() if name is not None else ""
+    if not raw:
+        raise ValueError("cello.export/load requires a non-empty name")
+    safe = re.sub(r"[^A-Za-z0-9._-]+", "_", raw)
+    safe = re.sub(r"^\.+", "", safe)
+    if not safe:
+        raise ValueError(f"Invalid bridge name: {raw}")
+    return safe[:64]
+
+
+def bridge_file_path(name: Any) -> str:
+    return os.path.join(BRIDGE_DIR, f"{sanitize_bridge_name(name)}.json")
+
+
+def rows_to_native(columns: list[str], rows: list[Any]) -> list[dict[str, Any]]:
+    cols = [str(c) for c in columns]
+    out: list[dict[str, Any]] = []
+    for item in rows:
+        row: dict[str, Any] = {}
+        src = item if isinstance(item, dict) else {}
+        for col in cols:
+            row[col] = src.get(col)
+        out.append(row)
+    return out
+
+
+def cello_bridge_export(rows: Any, name: str = "data") -> dict[str, Any]:
+    table_name = name.strip() if isinstance(name, str) and name.strip() else "data"
+    safe_name = sanitize_bridge_name(table_name)
+    USER_NS[safe_name] = rows
+    table = _set_table_artifact(rows, safe_name)
+    doc = {
+        "format": BRIDGE_FORMAT,
+        "version": BRIDGE_VERSION,
+        "name": safe_name,
+        "columns": table["columns"],
+        "rows": table["rows"],
+        "exportedAt": int(time.time() * 1000),
+        "sourceLanguage": "python",
+    }
+    os.makedirs(BRIDGE_DIR, exist_ok=True)
+    path = bridge_file_path(safe_name)
+    with open(path, "w", encoding="utf-8") as fh:
+        json.dump(doc, fh, ensure_ascii=False, allow_nan=False)
+    append_log(f"cello.export → {path.replace(chr(92), '/')}")
+    return table
+
+
+def cello_bridge_import(name: str) -> Any:
+    path = bridge_file_path(name)
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"Bridge table not found: {path.replace(chr(92), '/')}")
+    with open(path, encoding="utf-8") as fh:
+        doc = json.load(fh)
+    if not isinstance(doc, dict) or doc.get("format") != BRIDGE_FORMAT:
+        raise ValueError("Not a cello-bridge table document")
+    if int(doc.get("version", -1)) != BRIDGE_VERSION:
+        raise ValueError(f"Unsupported cello-bridge version: {doc.get('version')}")
+    table_name = sanitize_bridge_name(doc.get("name") or name)
+    columns = [str(c) for c in (doc.get("columns") or [])]
+    rows_raw = doc.get("rows") if isinstance(doc.get("rows"), list) else []
+    native = rows_to_native(columns, rows_raw)
+    # Prefer pandas DataFrame when available so downstream cells feel natural.
+    try:
+        import pandas as pd  # type: ignore
+
+        frame = pd.DataFrame(native, columns=columns)
+        USER_NS[table_name] = frame
+        _set_table_artifact(frame, table_name)
+        append_log(f"cello.load ← {path.replace(chr(92), '/')}")
+        return frame
+    except Exception:
+        USER_NS[table_name] = native
+        _set_table_artifact(native, table_name)
+        append_log(f"cello.load ← {path.replace(chr(92), '/')}")
+        return native
 
 
 def reset_user_ns() -> None:

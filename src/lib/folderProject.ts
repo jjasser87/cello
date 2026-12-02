@@ -3,8 +3,9 @@
  *
  * Code primary lives in the manifest. On Save we also mirror cell sources into
  * a real kernel file (e.g. `analysis.R`) so the File panel / disk stay in sync.
- * Run artifacts under `.cello/runs` are opt-in. Polyglot multi-kernel cells are
- * future-only — one `language` per project.
+ * Run artifacts under `.cello/runs` are opt-in. Project keeps a primary
+ * `language`; cells may optionally declare their own kernel. Tabular handoff
+ * uses `.cello/bridge` via `cello.export` / `cello.load`.
  */
 import type { KernelLanguage, PanelId, ProjectMeta } from '../types.ts'
 import {
@@ -145,7 +146,17 @@ export function createFolderManifest(
 /** Serialize live workspace to lean v2 (no fake `files` tree). */
 export function serializeFolderManifest(
   state: {
-    cells: { id: string; name: string; code: string; explanation?: string; comments?: PersistedCell['comments'] }[]
+    cells: {
+      id: string
+      name: string
+      code: string
+      kind?: PersistedCell['kind']
+      parentId?: string | null
+      collapsed?: boolean
+      language?: KernelLanguage
+      explanation?: string
+      comments?: PersistedCell['comments']
+    }[]
     activeCellId: string
     activePanel: PanelId
     language: KernelLanguage
@@ -179,6 +190,7 @@ function persistFolderCells(
     kind?: PersistedCell['kind']
     parentId?: string | null
     collapsed?: boolean
+    language?: KernelLanguage
     explanation?: string
     comments?: PersistedCell['comments']
   }[],
@@ -193,6 +205,7 @@ function persistFolderCells(
         kind: shaped.kind,
         parentId: shaped.parentId,
         collapsed: shaped.collapsed,
+        ...(shaped.kind !== 'group' && cell.language ? { language: cell.language } : {}),
         status: 'idle' as const,
         explanation: ensureExplanation(cell.explanation),
         comments: Array.isArray(cell.comments) ? cell.comments : [],
@@ -210,6 +223,7 @@ function persistFolderCells(
     if (cell.kind === 'group') out.kind = 'group'
     if (cell.parentId) out.parentId = cell.parentId
     if (cell.kind === 'group' && cell.collapsed) out.collapsed = true
+    if (cell.kind !== 'group' && cell.language) out.language = cell.language
     return out
   })
 }
@@ -306,6 +320,7 @@ export function planFolderSaveWrites(state: {
     kind?: PersistedCell['kind']
     parentId?: string | null
     collapsed?: boolean
+    language?: KernelLanguage
     explanation?: string
     comments?: PersistedCell['comments']
   }[]

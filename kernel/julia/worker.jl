@@ -474,13 +474,17 @@ function Base.getproperty(::CelloAPI, name::Symbol)
         return _cello_plot
     elseif name === :table
         return _cello_table
+    elseif name === :export || name === :register
+        return _cello_export
+    elseif name === :load || name === :import
+        return _cello_load
     else
         error("Unknown cello.$(name)")
     end
 end
 
 function Base.propertynames(::CelloAPI; private::Bool=false)
-    return (:plot, :table)
+    return (:plot, :table, :export, :register, :load, :import)
 end
 
 function Base.getproperty(::ConsoleAPI, name::Symbol)
@@ -535,6 +539,84 @@ function _cello_table(rows, name::AbstractString="data")
     catch
     end
     return set_table_artifact!(rows, table_name)
+end
+
+const BRIDGE_FORMAT = "cello-bridge"
+const BRIDGE_VERSION = 1
+const BRIDGE_DIR = joinpath(".cello", "bridge")
+
+function sanitize_bridge_name(name)::String
+    raw = strip(String(name))
+    isempty(raw) && error("cello.export/load requires a non-empty name")
+    safe = replace(raw, r"[^A-Za-z0-9._-]+" => "_")
+    safe = replace(safe, r"^\.+" => "")
+    isempty(safe) && error("Invalid bridge name: $(raw)")
+    return String(first(safe, min(length(safe), 64)))
+end
+
+function bridge_file_path(name)::String
+    return joinpath(BRIDGE_DIR, "$(sanitize_bridge_name(name)).json")
+end
+
+function rows_to_native(columns, rows)
+    cols = String[string(c) for c in columns]
+    out = Any[]
+    for item in rows
+        src = item isa AbstractDict ? item : Dict{String,Any}()
+        row = Dict{String,Any}()
+        for col in cols
+            row[col] = haskey(src, col) ? src[col] : (haskey(src, Symbol(col)) ? src[Symbol(col)] : nothing)
+        end
+        push!(out, row)
+    end
+    return out
+end
+
+function _cello_export(rows, name::AbstractString="data")
+    table_name = isempty(strip(String(name))) ? "data" : String(strip(String(name)))
+    safe_name = sanitize_bridge_name(table_name)
+    try
+        bind_user!(Symbol(safe_name), rows)
+    catch
+    end
+    table = set_table_artifact!(rows, safe_name)
+    doc = Dict{String,Any}(
+        "format" => BRIDGE_FORMAT,
+        "version" => BRIDGE_VERSION,
+        "name" => safe_name,
+        "columns" => table["columns"],
+        "rows" => table["rows"],
+        "exportedAt" => round(Int, time() * 1000),
+        "sourceLanguage" => "julia",
+    )
+    mkpath(BRIDGE_DIR)
+    path = bridge_file_path(safe_name)
+    write(path, json_encode(doc))
+    append_log!("cello.export → $(replace(path, '\\' => '/'))")
+    return table
+end
+
+function _cello_load(name)
+    path = bridge_file_path(name)
+    isfile(path) || error("Bridge table not found: $(replace(path, '\\' => '/'))")
+    doc = json_decode(read(path, String))
+    doc isa AbstractDict || error("Not a cello-bridge table document")
+    get(doc, "format", nothing) == BRIDGE_FORMAT || error("Not a cello-bridge table document")
+    ver = get(doc, "version", nothing)
+    Int(ver) == BRIDGE_VERSION || error("Unsupported cello-bridge version: $(ver)")
+    table_name = sanitize_bridge_name(get(doc, "name", name))
+    columns = get(doc, "columns", String[])
+    rows_raw = get(doc, "rows", Any[])
+    cols = columns isa AbstractVector ? columns : String[]
+    rows = rows_raw isa AbstractVector ? rows_raw : Any[]
+    native = rows_to_native(cols, rows)
+    try
+        bind_user!(Symbol(table_name), native)
+    catch
+    end
+    set_table_artifact!(native, table_name)
+    append_log!("cello.load ← $(replace(path, '\\' => '/'))")
+    return native
 end
 
 const CELLO = CelloAPI()

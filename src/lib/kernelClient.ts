@@ -203,12 +203,23 @@ export async function configureKernelRscript(
   return configureKernel({ rscriptPath })
 }
 
-/** Process-kernel eval (R, Python, or Julia — whichever the host has active). */
-export async function evalOnKernel(code: string, cellId: string): Promise<RunArtifacts> {
+/**
+ * Process-kernel eval. Pass `language` to route a polyglot cell to R / Python /
+ * Julia without changing the project primary language.
+ */
+export async function evalOnKernel(
+  code: string,
+  cellId: string,
+  language?: 'r' | 'python' | 'julia',
+): Promise<RunArtifacts> {
   const res = await fetch('/api/kernel/eval', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ code: normalizeSource(code), cellId }),
+    body: JSON.stringify({
+      code: normalizeSource(code),
+      cellId,
+      ...(language ? { language } : {}),
+    }),
   })
   const body = await parseResponse(res)
   return toArtifacts(body, cellId)
@@ -235,7 +246,7 @@ export async function resetRKernel(): Promise<RunArtifacts> {
 }
 
 export async function runAllOnKernel(
-  cells: { id: string; code: string }[],
+  cells: { id: string; code: string; language?: 'r' | 'python' | 'julia' }[],
 ): Promise<{ results: RunArtifacts[]; stopped: boolean }> {
   const res = await fetch('/api/kernel/run-all', {
     method: 'POST',
@@ -244,6 +255,7 @@ export async function runAllOnKernel(
       cells: cells.map((cell) => ({
         id: cell.id,
         code: normalizeSource(cell.code),
+        ...(cell.language ? { language: cell.language } : {}),
       })),
     }),
   })

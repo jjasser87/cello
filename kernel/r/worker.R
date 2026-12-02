@@ -110,6 +110,19 @@ cello <- list(
     assign(table_name, rows, envir = .GlobalEnv)
     set_table_artifact(rows, table_name)
     invisible(.cello_state$table)
+  },
+  # Cross-kernel tabular handoff → `.cello/bridge/<name>.json` (not shared memory).
+  export = function(rows, name = "data") {
+    cello_bridge_export(rows, name)
+  },
+  register = function(rows, name = "data") {
+    cello_bridge_export(rows, name)
+  },
+  load = function(name) {
+    cello_bridge_import(name)
+  },
+  import = function(name) {
+    cello_bridge_import(name)
   }
 )
 
@@ -507,6 +520,111 @@ detail_value <- function(value) {
 # Dot-name wrappers so cells can call cello.plot / cello.table like the JS helpers.
 cello.plot <- function(...) cello$plot(...)
 cello.table <- function(...) cello$table(...)
+cello.export <- function(...) cello$export(...)
+cello.register <- function(...) cello$register(...)
+cello.load <- function(...) cello$load(...)
+cello.import <- function(...) cello$import(...)
+
+# --- Polyglot bridge (R ↔ Python ↔ Julia) ------------------------------------
+.CELLO_BRIDGE_FORMAT <- "cello-bridge"
+.CELLO_BRIDGE_VERSION <- 1L
+.CELLO_BRIDGE_DIR <- file.path(".cello", "bridge")
+
+sanitize_bridge_name <- function(name) {
+  raw <- as.character(name)[1]
+  if (is.null(raw) || is.na(raw) || !nzchar(raw)) {
+    stop("cello.export/import requires a non-empty name")
+  }
+  safe <- gsub("[^A-Za-z0-9._-]+", "_", raw, perl = TRUE)
+  safe <- sub("^[.]+", "", safe)
+  if (!nzchar(safe)) stop(sprintf("Invalid bridge name: %s", raw))
+  if (nchar(safe) > 64L) safe <- substr(safe, 1L, 64L)
+  safe
+}
+
+bridge_file_path <- function(name) {
+  file.path(.CELLO_BRIDGE_DIR, paste0(sanitize_bridge_name(name), ".json"))
+}
+
+rows_to_data_frame <- function(columns, rows) {
+  cols <- as.character(unlist(columns))
+  if (length(cols) == 0L) {
+    return(data.frame())
+  }
+  n <- length(rows)
+  out <- list()
+  for (col in cols) {
+    values <- vector("list", n)
+    for (i in seq_len(n)) {
+      row <- rows[[i]]
+      values[[i]] <- if (is.null(row) || is.null(row[[col]])) {
+        NA
+      } else {
+        row[[col]]
+      }
+    }
+    atomic <- unlist(values, recursive = FALSE, use.names = FALSE)
+    if (length(atomic) != n) {
+      atomic <- vapply(
+        values,
+        function(v) if (is.null(v) || length(v) == 0L) NA_character_ else as.character(v)[1],
+        character(1)
+      )
+    }
+    out[[col]] <- atomic
+  }
+  as.data.frame(out, stringsAsFactors = FALSE, check.names = FALSE)
+}
+
+cello_bridge_export <- function(rows, name = "data") {
+  table_name <- if (is.null(name) || !nzchar(as.character(name)[1])) {
+    "data"
+  } else {
+    as.character(name)[1]
+  }
+  safe_name <- sanitize_bridge_name(table_name)
+  assign(safe_name, rows, envir = .GlobalEnv)
+  set_table_artifact(rows, safe_name)
+  normalized <- normalize_rows(rows)
+  doc <- list(
+    format = .CELLO_BRIDGE_FORMAT,
+    version = .CELLO_BRIDGE_VERSION,
+    name = safe_name,
+    columns = as.list(normalized$columns),
+    rows = normalized$rows,
+    exportedAt = as.numeric(Sys.time()) * 1000,
+    sourceLanguage = "r"
+  )
+  dir.create(.CELLO_BRIDGE_DIR, recursive = TRUE, showWarnings = FALSE)
+  path <- bridge_file_path(safe_name)
+  jsonlite::write_json(doc, path, auto_unbox = TRUE, null = "null", digits = NA)
+  append_log(paste0("cello.export → ", gsub("\\\\", "/", path)))
+  invisible(.cello_state$table)
+}
+
+cello_bridge_import <- function(name) {
+  path <- bridge_file_path(name)
+  if (!file.exists(path)) {
+    stop(sprintf("Bridge table not found: %s", gsub("\\\\", "/", path)))
+  }
+  doc <- jsonlite::fromJSON(path, simplifyVector = FALSE)
+  if (!identical(doc$format, .CELLO_BRIDGE_FORMAT)) {
+    stop("Not a cello-bridge table document")
+  }
+  if (!identical(as.integer(doc$version)[1], .CELLO_BRIDGE_VERSION)) {
+    stop(sprintf("Unsupported cello-bridge version: %s", as.character(doc$version)))
+  }
+  table_name <- if (!is.null(doc$name) && nzchar(as.character(doc$name)[1])) {
+    sanitize_bridge_name(doc$name)
+  } else {
+    sanitize_bridge_name(name)
+  }
+  df <- rows_to_data_frame(doc$columns, doc$rows)
+  assign(table_name, df, envir = .GlobalEnv)
+  set_table_artifact(df, table_name)
+  append_log(paste0("cello.import ← ", gsub("\\\\", "/", path)))
+  df
+}
 
 # Frozen after worker bootstrap; user Env / Reset only touch names outside this set.
 .WORKER_NAMES <- NULL

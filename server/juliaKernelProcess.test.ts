@@ -2,6 +2,7 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
+import { findJulia } from './findJulia.ts'
 import {
   JuliaKernelProcess,
   normalizeJuliaSource,
@@ -33,7 +34,11 @@ describe('normalizeJuliaSource', () => {
 })
 
 describe('JuliaKernelProcess', () => {
-  it('evals cells, captures stdout, and surfaces errors', async () => {
+  it('evals cells, captures stdout, and surfaces errors', async (t) => {
+    if (!(await findJulia())) {
+      t.skip('Julia not available')
+      return
+    }
     const kernel = new JuliaKernelProcess(resolveJuliaKernelPaths())
     try {
       const ok = await kernel.eval('println("hello")\nx = 1 + 2\nx', 'cell_1')

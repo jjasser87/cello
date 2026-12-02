@@ -37,6 +37,8 @@ export type PersistedCell = {
   parentId?: string | null
   /** Groups only — collapsed in the Cells list. */
   collapsed?: boolean
+  /** Optional per-cell kernel; omit to inherit project language. */
+  language?: KernelLanguage
   explanation?: string
   comments?: ExplanationComment[]
 }
@@ -152,6 +154,13 @@ function normalizeCell(raw: unknown): PersistedCell | null {
     parentId,
     collapsed,
   })
+  const language =
+    raw.language === 'r' ||
+    raw.language === 'python' ||
+    raw.language === 'julia' ||
+    raw.language === 'javascript'
+      ? raw.language
+      : undefined
   return {
     id: base.id,
     name: base.name,
@@ -159,6 +168,7 @@ function normalizeCell(raw: unknown): PersistedCell | null {
     kind: base.kind === 'code' ? undefined : base.kind,
     parentId: base.parentId,
     collapsed: base.kind === 'group' ? base.collapsed : undefined,
+    ...(language && base.kind !== 'group' ? { language } : {}),
     explanation: typeof raw.explanation === 'string' ? raw.explanation : undefined,
     comments: normalizeComments(raw.comments),
   }
@@ -190,6 +200,7 @@ function normalizePersistedHierarchy(cells: PersistedCell[]): PersistedCell[] {
         kind: shaped.kind,
         parentId: shaped.parentId,
         collapsed: shaped.collapsed,
+        ...(shaped.kind !== 'group' && cell.language ? { language: cell.language } : {}),
         status: 'idle' as const,
         explanation: ensureExplanation(cell.explanation),
         comments: Array.isArray(cell.comments) ? cell.comments : [],
@@ -206,6 +217,7 @@ function persistCellFields(cell: {
   kind: CellKind
   parentId: string | null
   collapsed: boolean
+  language?: KernelLanguage
   explanation?: string
   comments?: ExplanationComment[]
 }): PersistedCell {
@@ -217,6 +229,7 @@ function persistCellFields(cell: {
   if (cell.kind === 'group') out.kind = 'group'
   if (cell.parentId) out.parentId = cell.parentId
   if (cell.kind === 'group' && cell.collapsed) out.collapsed = true
+  if (cell.kind !== 'group' && cell.language) out.language = cell.language
   if (cell.explanation != null) out.explanation = cell.explanation
   if (cell.comments != null) out.comments = cell.comments
   return out
@@ -420,6 +433,7 @@ export function serializeProject(
           kind: cell.kind ?? 'code',
           parentId: cell.parentId ?? null,
           collapsed: Boolean(cell.collapsed),
+          language: cell.language,
           explanation: cell.explanation ?? ensureExplanation(''),
           comments: cell.comments ?? [],
         }),
@@ -440,6 +454,7 @@ export function hydratePersistedCell(cell: PersistedCell): {
   kind: CellKind
   parentId: string | null
   collapsed: boolean
+  language?: KernelLanguage
   explanation: string
   comments: ExplanationComment[]
   status: 'idle'
@@ -452,6 +467,7 @@ export function hydratePersistedCell(cell: PersistedCell): {
     kind: shaped.kind,
     parentId: shaped.parentId,
     collapsed: shaped.collapsed,
+    ...(shaped.kind !== 'group' && cell.language ? { language: cell.language } : {}),
     explanation: ensureExplanation(cell.explanation),
     comments: Array.isArray(cell.comments) ? cell.comments : [],
     status: 'idle',

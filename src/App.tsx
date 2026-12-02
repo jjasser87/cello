@@ -18,7 +18,7 @@ import {
   isGroupCell,
   visibleCells,
 } from './lib/cellGroups'
-import { languageLabel, nextKernelLanguage } from './lib/script'
+import { languageLabel, nextKernelLanguage, resolveCellLanguage } from './lib/script'
 import type { KernelLanguage, PanelId } from './types'
 
 export default function App() {
@@ -211,6 +211,12 @@ export default function App() {
         setPaletteOpen(false)
         return
       }
+      if (id === 'toggle-cell-language') {
+        const cellLang = resolveCellLanguage(activeCell, state.language)
+        api.setCellLanguage(nextKernelLanguage(cellLang), activeCell.id)
+        setPaletteOpen(false)
+        return
+      }
       if (id === 'new-project') {
         beginNewProject()
         return
@@ -233,7 +239,7 @@ export default function App() {
     },
     [
       api,
-      activeCell.id,
+      activeCell,
       state.language,
       goPrevCell,
       goNextCell,
@@ -327,18 +333,28 @@ export default function App() {
             indexLabel={indexLabel}
             index={index}
             total={total}
-            language={state.language}
+            language={resolveCellLanguage(activeCell, state.language)}
             rLintEnabled={state.rLintEnabled}
             env={state.env}
             kernelHint={
-              state.language === 'javascript'
-                ? 'JS'
-                : state.kernelStatus.available
-                  ? `${languageLabel(state.language)} ${state.kernelStatus.version ?? ''}`.trim()
-                  : `${languageLabel(state.language)} unavailable`
+              (() => {
+                const cellLang = resolveCellLanguage(activeCell, state.language)
+                if (cellLang === 'javascript') return 'JS'
+                const label = languageLabel(cellLang)
+                if (!state.kernelStatus.available && cellLang === state.language) {
+                  return `${label} unavailable`
+                }
+                const suffix =
+                  cellLang !== state.language ? ` · project ${languageLabel(state.language)}` : ''
+                return state.kernelStatus.available && cellLang === state.language
+                  ? `${label} ${state.kernelStatus.version ?? ''}`.trim()
+                  : `${label}${suffix}`
+              })()
             }
             kernelDetail={
-              state.language !== 'javascript' && !state.kernelStatus.available
+              resolveCellLanguage(activeCell, state.language) !== 'javascript' &&
+              !state.kernelStatus.available &&
+              resolveCellLanguage(activeCell, state.language) === state.language
                 ? (state.kernelStatus.message ?? undefined)
                 : undefined
             }
@@ -357,14 +373,18 @@ export default function App() {
             onNextCell={goNextCell}
             toolbar={
               <div className="cell-toolbar" role="toolbar" aria-label="Cell actions">
-                <label className="tool-lang" title="Cell language / kernel">
-                  <span className="visually-hidden">Language</span>
+                <label
+                  className="tool-lang"
+                  title="Cell kernel (project primary stays in Settings)"
+                >
+                  <span className="visually-hidden">Cell language</span>
                   <select
-                    value={state.language}
+                    value={resolveCellLanguage(activeCell, state.language)}
                     onChange={(event) =>
-                      api.setLanguage(event.target.value as KernelLanguage)
+                      api.setCellLanguage(event.target.value as KernelLanguage, activeCell.id)
                     }
-                    aria-label="Kernel language"
+                    aria-label="Cell language"
+                    disabled={activeIsGroup}
                   >
                     <option value="r">R</option>
                     <option value="python">Python</option>
