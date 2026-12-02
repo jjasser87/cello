@@ -101,7 +101,7 @@ function buildCommands(language: 'r' | 'javascript'): CommandItem[] {
     {
       id: 'new-project',
       label: 'New project',
-      hint: 'In-memory starter',
+      hint: 'Create or use folder',
       group: 'Project',
     },
     {
@@ -142,6 +142,7 @@ interface CommandPaletteProps {
   theme: AppTheme
   onClose: () => void
   onRun: (id: CommandId) => void
+  onNewProject: () => void
   onSetRscriptPath: (path: string | null) => void | Promise<void>
   onSetHelperDock: (dock: HelperDock) => void
   onSetRLintEnabled: (enabled: boolean) => void
@@ -159,6 +160,7 @@ export function CommandPalette({
   theme,
   onClose,
   onRun,
+  onNewProject,
   onSetRscriptPath,
   onSetHelperDock,
   onSetRLintEnabled,
@@ -320,6 +322,7 @@ export function CommandPalette({
             onBack={() => setView('commands')}
             onClose={onClose}
             onToggleLanguage={() => onRun('toggle-language')}
+            onNewProject={onNewProject}
             onSetRscriptPath={onSetRscriptPath}
             onSetHelperDock={onSetHelperDock}
             onSetRLintEnabled={onSetRLintEnabled}
@@ -343,6 +346,7 @@ function SettingsPanel({
   onBack,
   onClose,
   onToggleLanguage,
+  onNewProject,
   onSetRscriptPath,
   onSetHelperDock,
   onSetRLintEnabled,
@@ -359,6 +363,7 @@ function SettingsPanel({
   onBack: () => void
   onClose: () => void
   onToggleLanguage: () => void
+  onNewProject: () => void
   onSetRscriptPath: (path: string | null) => void | Promise<void>
   onSetHelperDock: (dock: HelperDock) => void
   onSetRLintEnabled: (enabled: boolean) => void
@@ -396,6 +401,17 @@ function SettingsPanel({
       </div>
       <p className="palette-brand-line muted small">Cello · One cell. Full focus.</p>
       <div className="palette-settings-body">
+        <label className="palette-pref">
+          <span className="palette-pref-label">New project</span>
+          <button type="button" className="palette-pref-action" onClick={onNewProject}>
+            Create or use folder…
+          </button>
+        </label>
+        <p className="palette-settings-note muted small">
+          Create a new project folder, or use an existing folder (opens it when it already has{' '}
+          <code>cello.json</code>, otherwise initializes one).
+        </p>
+
         <label className="palette-pref">
           <span className="palette-pref-label" id="settings-theme-label">
             Theme

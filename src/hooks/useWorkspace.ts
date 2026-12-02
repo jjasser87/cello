@@ -44,6 +44,7 @@ import {
   sidecarAbsolute,
 } from '../lib/folderSidecar'
 import {
+  createProjectFolder,
   diskEntriesToProjectFiles,
   folderDisplayName,
   joinProjectPath,
@@ -52,6 +53,7 @@ import {
   readProjectText,
   setKernelProjectCwd,
   writeProjectText,
+  type OpenFolderResult,
 } from '../lib/projectFs'
 import {
   createId,
@@ -677,13 +679,13 @@ export function useWorkspace() {
     }
   }, [])
 
-  const newProject = useCallback((language?: KernelLanguage) => {
+  const newProject = useCallback((language?: KernelLanguage, name = 'untitled') => {
     sharedRef.current = createSharedBag()
     const lang = language ?? stateRef.current.language
     void setKernelProjectCwd(null)
     setState((prev) => {
       // Distinct name so the Files panel clearly shows a fresh project.
-      const fresh = buildFresh(lang, 'untitled')
+      const fresh = buildFresh(lang, name.trim() || 'untitled')
       return {
         ...fresh,
         kernelStatus: prev.kernelStatus,
@@ -746,18 +748,9 @@ export function useWorkspace() {
     }))
   }, [])
 
-  const openFolder = useCallback(async (): Promise<
-    { ok: true; created: boolean } | { ok: false; error: string; cancelled?: boolean }
-  > => {
-    const picked = await openProjectFolder()
-    if (!picked.ok) {
-      return {
-        ok: false,
-        error: picked.error,
-        cancelled: picked.cancelled,
-      }
-    }
-
+  const applyOpenedFolder = useCallback(async (
+    picked: Extract<OpenFolderResult, { ok: true }>,
+  ): Promise<{ ok: true; created: boolean } | { ok: false; error: string }> => {
     const parsed = picked.manifestText
       ? parseFolderManifest(picked.manifestText)
       : { ok: false as const, error: 'Missing cello.json' }
@@ -789,20 +782,32 @@ export function useWorkspace() {
       scriptPath: normalizedScriptPath,
     })
     sharedRef.current = createSharedBag()
-    await setKernelProjectCwd(picked.root)
+    // Web virtual roots (web:…) cannot set a real kernel cwd.
+    if (!picked.root.startsWith('web:')) {
+      await setKernelProjectCwd(picked.root)
+    } else {
+      await setKernelProjectCwd(null)
+    }
 
     // Restore structure B sidecar: history always; runs when previously saved.
-    const [historyFile, uiFile, artifactsFile] = await Promise.all([
-      readProjectText(sidecarAbsolute(picked.root, HISTORY_FILE)),
-      readProjectText(sidecarAbsolute(picked.root, UI_FILE)),
-      readProjectText(sidecarAbsolute(picked.root, RUNS_DIR, ARTIFACTS_FILE)),
-    ])
+    const [historyFile, uiFile, artifactsFile] = picked.root.startsWith('web:')
+      ? [
+          { ok: false as const, error: 'web' },
+          { ok: false as const, error: 'web' },
+          { ok: false as const, error: 'web' },
+        ]
+      : await Promise.all([
+          readProjectText(sidecarAbsolute(picked.root, HISTORY_FILE)),
+          readProjectText(sidecarAbsolute(picked.root, UI_FILE)),
+          readProjectText(sidecarAbsolute(picked.root, RUNS_DIR, ARTIFACTS_FILE)),
+        ])
     const sidecar = mergeParsedSidecar({
       historyText: historyFile.ok ? historyFile.text : null,
       uiText: uiFile.ok ? uiFile.text : null,
       artifactsText: artifactsFile.ok ? artifactsFile.text : null,
     })
 
+    const isWebRoot = picked.root.startsWith('web:')
     setState((prev) => {
       const next = buildFromProject(asV1, {
         kernelStatus: prev.kernelStatus,
@@ -820,9 +825,20 @@ export function useWorkspace() {
           : next.activeCellId
       return {
         ...next,
-        files: diskFiles,
-        projectRoot: picked.root,
-        filesSource: 'disk',
+        files: isWebRoot
+          ? [
+              {
+                id: 'disk:',
+                name: folderName.replace(/^web:/, '') || parsed.project.meta.name,
+                kind: 'folder' as const,
+                children: [
+                  { id: `disk:${MANIFEST_NAME}`, name: MANIFEST_NAME, kind: 'file' as const },
+                ],
+              },
+            ]
+          : diskFiles,
+        projectRoot: isWebRoot ? null : picked.root,
+        filesSource: isWebRoot ? 'virtual' : 'disk',
         scriptPath: normalizedScriptPath,
         saveOutputs: sidecar.ui.saveOutputs ?? false,
         hideSidecar: sidecar.ui.hideSidecar ?? true,
@@ -842,7 +858,7 @@ export function useWorkspace() {
         activeConsoleId: sidecar.activeConsoleId,
         meta: {
           ...next.meta,
-          name: parsed.project.meta.name || folderName,
+          name: parsed.project.meta.name || folderName.replace(/^web:/, ''),
         },
       }
     })
@@ -854,6 +870,44 @@ export function useWorkspace() {
     }
     return { ok: true, created: picked.created }
   }, [])
+
+  const openFolder = useCallback(async (): Promise<
+    { ok: true; created: boolean } | { ok: false; error: string; cancelled?: boolean }
+  > => {
+    const picked = await openProjectFolder()
+    if (!picked.ok) {
+      return {
+        ok: false,
+        error: picked.error,
+        cancelled: picked.cancelled,
+      }
+    }
+    return applyOpenedFolder(picked)
+  }, [applyOpenedFolder])
+
+  const createFolderProject = useCallback(async (
+    name: string,
+  ): Promise<
+    | { ok: true; created: boolean }
+    | { ok: false; error: string; cancelled?: boolean; inMemoryName?: string }
+  > => {
+    const picked = await createProjectFolder(name)
+    if (!picked.ok) {
+      if (picked.error.startsWith('WEB_IN_MEMORY:')) {
+        return {
+          ok: false,
+          error: picked.error,
+          inMemoryName: picked.error.slice('WEB_IN_MEMORY:'.length) || name,
+        }
+      }
+      return {
+        ok: false,
+        error: picked.error,
+        cancelled: picked.cancelled,
+      }
+    }
+    return applyOpenedFolder(picked)
+  }, [applyOpenedFolder])
 
   const saveFolderProject = useCallback(async (): Promise<
     { ok: true } | { ok: false; error: string }
@@ -1846,6 +1900,7 @@ export function useWorkspace() {
     newProject,
     openProjectJson,
     openFolder,
+    createFolderProject,
     saveFolderProject,
     refreshDiskFiles,
     setFlowMermaid,

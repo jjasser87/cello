@@ -1,6 +1,10 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type ChangeEvent } from 'react'
 import { CellEditor } from './components/CellEditor'
 import { CommandPalette, type CommandId } from './components/CommandPalette'
+import {
+  NewProjectDialog,
+  type NewProjectDialogResult,
+} from './components/NewProjectDialog'
 import { SidePanel } from './components/panels/SidePanel'
 import { useDesktopWindowFit } from './hooks/useDesktopWindowFit'
 import { useWorkspace } from './hooks/useWorkspace'
@@ -38,6 +42,7 @@ export default function App() {
     [activeIsGroup, activeCell.id, state.cells],
   )
   const [paletteOpen, setPaletteOpen] = useState(false)
+  const [newProjectOpen, setNewProjectOpen] = useState(false)
   const openProjectInputRef = useRef<HTMLInputElement>(null)
 
   // Electron: mark desktop chrome. Window size is OS-driven; UI fills it.
@@ -92,6 +97,50 @@ export default function App() {
       }
     })
   }, [api])
+
+  const beginNewProject = useCallback(() => {
+    setPaletteOpen(false)
+    setNewProjectOpen(true)
+  }, [])
+
+  const resolveNewProject = useCallback(
+    (result: NewProjectDialogResult) => {
+      setNewProjectOpen(false)
+      if (result.action === 'cancel') return
+      if (result.action === 'use-existing') {
+        void api.openFolder().then((opened) => {
+          if (!opened.ok) {
+            if (opened.cancelled) return
+            // Web without directory picker: fall back to .cello file import.
+            if (/desktop app|directory picking|Chromium/i.test(opened.error)) {
+              pickOpenProject()
+              return
+            }
+            window.alert(`Could not open folder: ${opened.error}`)
+          }
+        })
+        return
+      }
+      void api.createFolderProject(result.name).then((created) => {
+        if (created.ok) return
+        if (created.cancelled) return
+        if (created.inMemoryName) {
+          api.newProject(undefined, created.inMemoryName)
+          return
+        }
+        if (created.error.startsWith('WEB_IN_MEMORY:')) {
+          api.newProject(undefined, created.error.slice('WEB_IN_MEMORY:'.length) || result.name)
+          return
+        }
+        window.alert(`Could not create project folder: ${created.error}`)
+      }).catch((err) => {
+        window.alert(
+          `Could not create project folder: ${err instanceof Error ? err.message : String(err)}`,
+        )
+      })
+    },
+    [api, pickOpenProject],
+  )
 
   const onOpenProjectFile = useCallback(
     (event: ChangeEvent<HTMLInputElement>) => {
@@ -156,8 +205,7 @@ export default function App() {
         return
       }
       if (id === 'new-project') {
-        api.newProject()
-        setPaletteOpen(false)
+        beginNewProject()
         return
       }
       if (id === 'save-project') {
@@ -185,6 +233,7 @@ export default function App() {
       saveProject,
       pickOpenProject,
       pickOpenFolder,
+      beginNewProject,
     ],
   )
 
@@ -437,12 +486,14 @@ export default function App() {
           theme={state.theme}
           onClose={closePalette}
           onRun={runPaletteCommand}
+          onNewProject={beginNewProject}
           onSetRscriptPath={api.setRscriptPath}
           onSetHelperDock={api.setHelperDock}
           onSetRLintEnabled={api.setRLintEnabled}
           onSetTheme={api.setTheme}
         />
       ) : null}
+      {newProjectOpen ? <NewProjectDialog onResolve={resolveNewProject} /> : null}
     </div>
   )
 }

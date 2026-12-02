@@ -3,7 +3,15 @@
  */
 import { getDesktopApi, type CelloDesktopApi } from './desktop'
 import type { ProjectFile } from '../types'
-import { isSidecarName, MANIFEST_NAME } from './folderProject'
+import {
+  createFolderManifest,
+  isSidecarName,
+  MANIFEST_NAME,
+  sanitizeFolderName,
+  stringifyFolderManifest,
+} from './folderProject'
+
+export { sanitizeFolderName }
 
 export type DiskEntry = {
   name: string
@@ -25,21 +33,24 @@ export function canOpenFolderNative(): boolean {
   return Boolean(desktop()?.openFolder)
 }
 
-/** Native folder picker + ensure cello.json exists (creates stub when missing). */
-export async function openProjectFolder(): Promise<OpenFolderResult> {
-  const api = desktop()
-  if (!api?.openFolder) {
-    return {
-      ok: false,
-      error: 'Open folder requires the Cello desktop app (Electron).',
-    }
-  }
-  const picked = await api.openFolder()
+function normalizeFolderPick(
+  picked:
+    | {
+        ok: true
+        root: string
+        manifestText: string | null
+        created: boolean
+      }
+    | { ok: false; error: string; cancelled?: boolean }
+    | null
+    | undefined,
+  fallbackError: string,
+): OpenFolderResult {
   if (!picked || !picked.ok) {
     if (picked && 'cancelled' in picked && picked.cancelled) {
       return { ok: false, error: 'Cancelled', cancelled: true }
     }
-    return { ok: false, error: picked?.error ?? 'Could not open folder' }
+    return { ok: false, error: picked?.error ?? fallbackError }
   }
   return {
     ok: true,
@@ -47,6 +58,146 @@ export async function openProjectFolder(): Promise<OpenFolderResult> {
     manifestText: picked.manifestText ?? null,
     created: Boolean(picked.created),
   }
+}
+
+/** Native folder picker + ensure cello.json exists (creates stub when missing). */
+export async function openProjectFolder(): Promise<OpenFolderResult> {
+  const api = desktop()
+  if (!api?.openFolder) {
+    return openProjectFolderWeb()
+  }
+  return normalizeFolderPick(await api.openFolder(), 'Could not open folder')
+}
+
+/**
+ * Create a new project folder under a parent directory the user picks.
+ * Desktop: native parent picker + mkdir. Web: directory picker or path prompt.
+ */
+export async function createProjectFolder(name: string): Promise<OpenFolderResult> {
+  const folderName = sanitizeFolderName(name)
+  const api = desktop()
+  if (!api?.createProjectFolder) {
+    return createProjectFolderWeb(folderName)
+  }
+  return normalizeFolderPick(
+    await api.createProjectFolder(folderName),
+    'Could not create project folder',
+  )
+}
+
+async function openProjectFolderWeb(): Promise<OpenFolderResult> {
+  const picked = await pickDirectoryViaFileSystemAccess()
+  if (picked.ok === false) return picked
+  return ensureManifestInDirectoryHandle(picked.handle, picked.handle.name || 'project')
+}
+
+async function createProjectFolderWeb(folderName: string): Promise<OpenFolderResult> {
+  const picked = await pickDirectoryViaFileSystemAccess()
+  if (picked.ok === false) {
+    // Last-resort web path: prompt for a display name and signal in-memory create.
+    if (picked.cancelled) return picked
+    const prompted = window.prompt(
+      'Desktop folder create is unavailable here. Enter a project name to start in memory (Save downloads a .cello file):',
+      folderName,
+    )
+    if (prompted === null) return { ok: false, error: 'Cancelled', cancelled: true }
+    return {
+      ok: false,
+      error: `WEB_IN_MEMORY:${sanitizeFolderName(prompted || folderName)}`,
+    }
+  }
+  // Parent directory from the picker → create/open the named child folder inside it.
+  try {
+    const child = await picked.handle.getDirectoryHandle(folderName, { create: true })
+    return ensureManifestInDirectoryHandle(child, folderName)
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+type DirectoryPickerResult =
+  | { ok: true; handle: FileSystemDirectoryHandle }
+  | { ok: false; error: string; cancelled?: boolean }
+
+async function pickDirectoryViaFileSystemAccess(): Promise<DirectoryPickerResult> {
+  const picker = (
+    window as Window & {
+      showDirectoryPicker?: (options?: {
+        mode?: 'read' | 'readwrite'
+      }) => Promise<FileSystemDirectoryHandle>
+    }
+  ).showDirectoryPicker
+  if (typeof picker !== 'function') {
+    return {
+      ok: false,
+      error:
+        'Folder projects need the Cello desktop app, or a browser that supports directory picking (Chromium).',
+    }
+  }
+  try {
+    const handle = await picker({ mode: 'readwrite' })
+    return { ok: true, handle }
+  } catch (err) {
+    const message = err instanceof Error ? err.message : String(err)
+    if (/abort|cancel/i.test(message) || (err && typeof err === 'object' && 'name' in err && err.name === 'AbortError')) {
+      return { ok: false, error: 'Cancelled', cancelled: true }
+    }
+    return { ok: false, error: message || 'Could not open folder' }
+  }
+}
+
+async function ensureManifestInDirectoryHandle(
+  handle: FileSystemDirectoryHandle,
+  preferredName: string,
+): Promise<OpenFolderResult> {
+  // Web FS Access cannot expose a real OS path; use a virtual root keyed by folder name.
+  // Persist/list still need the desktop shell — here we only bootstrap an in-app project
+  // from cello.json when readable, or return WEB_IN_MEMORY when we cannot write.
+  try {
+    const existing = await handle.getFileHandle(MANIFEST_NAME)
+    const file = await existing.getFile()
+    const manifestText = await file.text()
+    return {
+      ok: true,
+      root: `web:${handle.name || preferredName}`,
+      manifestText,
+      created: false,
+    }
+  } catch {
+    /* missing — try create */
+  }
+
+  try {
+    const fileHandle = await handle.getFileHandle(MANIFEST_NAME, { create: true })
+    const writable = await fileHandle.createWritable()
+    const name = preferredName.trim() || handle.name || 'project'
+    const manifestText = stringifyFolderManifest(createFolderManifest(name, 'r'))
+    await writable.write(manifestText)
+    await writable.close()
+    try {
+      await handle.getDirectoryHandle('.cello', { create: true })
+    } catch {
+      /* sidecar optional on web bootstrap */
+    }
+    return {
+      ok: true,
+      root: `web:${handle.name || name}`,
+      manifestText,
+      created: true,
+    }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+export function canCreateProjectFolderNative(): boolean {
+  return Boolean(desktop()?.createProjectFolder)
 }
 
 export async function listProjectFolder(

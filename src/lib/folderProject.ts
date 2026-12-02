@@ -84,6 +84,20 @@ export function isSidecarName(name: string): boolean {
   return name === SIDECAR_DIR || name === '.cello'
 }
 
+/** Safe single-segment folder name for New project → Create folder. */
+export function sanitizeFolderName(raw: string): string {
+  const trimmed = raw.trim() || 'untitled'
+  // Strip path separators and Windows-illegal characters; keep the leaf name only.
+  const leaf = trimmed.split(/[/\\]/).filter(Boolean).pop() ?? 'untitled'
+  const cleaned = leaf
+    .replace(/[<>:"|?*]/g, '-')
+    .split('')
+    .map((ch) => (ch.charCodeAt(0) < 32 ? '-' : ch))
+    .join('')
+    .replace(/\.+$/g, '')
+  return cleaned.trim() || 'untitled'
+}
+
 export function manifestPath(folderRoot: string): string {
   const sep = folderRoot.includes('\\') && !folderRoot.includes('/') ? '\\' : '/'
   return `${folderRoot.replace(/[/\\]+$/, '')}${sep}${MANIFEST_NAME}`

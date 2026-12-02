@@ -381,50 +381,114 @@ function registerWindowIpc() {
   })
 }
 
+function sanitizeProjectFolderName(raw: unknown): string {
+  const trimmed = String(raw ?? '').trim() || 'untitled'
+  const leaf = trimmed.split(/[/\\]/).filter(Boolean).pop() ?? 'untitled'
+  const cleaned = leaf
+    .replace(/[<>:"|?*]/g, '-')
+    .split('')
+    .map((ch) => (ch.charCodeAt(0) < 32 ? '-' : ch))
+    .join('')
+    .replace(/\.+$/g, '')
+  return cleaned.trim() || 'untitled'
+}
+
+async function ensureFolderProject(
+  root: string,
+  preferredName?: string,
+): Promise<
+  | { ok: true; root: string; manifestText: string; created: boolean }
+  | { ok: false; error: string }
+> {
+  const manifest = path.join(root, MANIFEST_NAME)
+  try {
+    if (await pathExists(manifest)) {
+      const manifestText = await readFile(manifest, 'utf8')
+      return { ok: true, root, manifestText, created: false }
+    }
+    const name = preferredName?.trim() || path.basename(root) || 'project'
+    const manifestText = stubFolderManifest(name)
+    await mkdir(root, { recursive: true })
+    await writeFile(manifest, manifestText, 'utf8')
+    await mkdir(path.join(root, SIDECAR_DIR), { recursive: true })
+    return { ok: true, root, manifestText, created: true }
+  } catch (err) {
+    return {
+      ok: false,
+      error: err instanceof Error ? err.message : String(err),
+    }
+  }
+}
+
+async function activateProjectRoot(root: string): Promise<void> {
+  projectRoot = root
+  if (!kernelSession) return
+  try {
+    await kernelSession.setProjectCwd(root)
+  } catch {
+    /* status surfaces later */
+  }
+}
+
 function registerProjectIpc() {
   ipcMain.handle('cello:open-folder', async (event) => {
     const win = windowFromEvent(event)
     const result = win
       ? await dialog.showOpenDialog(win, {
-          title: 'Open Cello project folder',
+          title: 'Use existing folder',
+          buttonLabel: 'Use folder',
           properties: ['openDirectory', 'createDirectory'],
         })
       : await dialog.showOpenDialog({
-          title: 'Open Cello project folder',
+          title: 'Use existing folder',
+          buttonLabel: 'Use folder',
           properties: ['openDirectory', 'createDirectory'],
         })
     if (result.canceled || !result.filePaths[0]) {
       return { ok: false as const, error: 'Cancelled', cancelled: true as const }
     }
     const root = path.resolve(result.filePaths[0])
-    const manifest = path.join(root, MANIFEST_NAME)
-    let created = false
-    let manifestText: string | null = null
-    try {
-      if (await pathExists(manifest)) {
-        manifestText = await readFile(manifest, 'utf8')
-      } else {
-        const name = path.basename(root) || 'project'
-        manifestText = stubFolderManifest(name)
-        await writeFile(manifest, manifestText, 'utf8')
-        await mkdir(path.join(root, SIDECAR_DIR), { recursive: true })
-        created = true
-      }
-    } catch (err) {
-      return {
-        ok: false as const,
-        error: err instanceof Error ? err.message : String(err),
-      }
+    const ensured = await ensureFolderProject(root)
+    if (!ensured.ok) return { ok: false as const, error: ensured.error }
+    await activateProjectRoot(ensured.root)
+    return {
+      ok: true as const,
+      root: ensured.root,
+      manifestText: ensured.manifestText,
+      created: ensured.created,
     }
-    projectRoot = root
-    if (kernelSession) {
-      try {
-        await kernelSession.setProjectCwd(root)
-      } catch {
-        /* status surfaces later */
-      }
+  })
+
+  ipcMain.handle('cello:create-project-folder', async (event, payload: unknown) => {
+    const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const folderName = sanitizeProjectFolderName(body.name)
+    const win = windowFromEvent(event)
+    const result = win
+      ? await dialog.showOpenDialog(win, {
+          title: 'Choose where to create the project folder',
+          buttonLabel: 'Create here',
+          properties: ['openDirectory', 'createDirectory'],
+        })
+      : await dialog.showOpenDialog({
+          title: 'Choose where to create the project folder',
+          buttonLabel: 'Create here',
+          properties: ['openDirectory', 'createDirectory'],
+        })
+    if (result.canceled || !result.filePaths[0]) {
+      return { ok: false as const, error: 'Cancelled', cancelled: true as const }
     }
-    return { ok: true as const, root, manifestText, created }
+    const parent = path.resolve(result.filePaths[0])
+    const root = path.join(parent, folderName)
+    // If the target already exists with a Cello project, open it instead of clobbering.
+    const ensured = await ensureFolderProject(root, folderName)
+    if (!ensured.ok) return { ok: false as const, error: ensured.error }
+    await activateProjectRoot(ensured.root)
+    return {
+      ok: true as const,
+      root: ensured.root,
+      manifestText: ensured.manifestText,
+      created: ensured.created,
+    }
   })
 
   ipcMain.handle('cello:list-folder', async (_event, payload: unknown) => {

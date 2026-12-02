@@ -11,6 +11,7 @@ import {
   planFolderSaveWrites,
   planScriptSourcePath,
   resolveScriptMirrorPath,
+  sanitizeFolderName,
   serializeFolderManifest,
   stringifyFolderManifest,
   folderManifestAsV1,
@@ -166,5 +167,13 @@ describe('folder project (structure B)', () => {
     assert.equal(parsed.project.meta.name, 'legacy')
     const asV1 = folderManifestAsV1(parsed.project)
     assert.equal(asV1.files.length, 0)
+  })
+
+  it('sanitizes folder names for Create folder', () => {
+    assert.equal(sanitizeFolderName(''), 'untitled')
+    assert.equal(sanitizeFolderName('  sales-q1  '), 'sales-q1')
+    assert.equal(sanitizeFolderName('parent/child'), 'child')
+    assert.equal(sanitizeFolderName('bad:name*here'), 'bad-name-here')
+    assert.equal(sanitizeFolderName('trailing.'), 'trailing')
   })
 })
