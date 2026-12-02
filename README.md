@@ -90,6 +90,8 @@ npm run desktop
 
 That builds the Vite UI into `dist/`, then launches Electron. `npm run desktop` (and `desktop:app`) first run `desktop:install`, which downloads Electron’s binary if `path.txt` / `dist/` are missing.
 
+**macOS Dock icon (dev):** `BrowserWindow({ icon })` is ignored on macOS. The main process calls `app.dock.setIcon` with `build/icon.icns` (Notion Cello mark) so `npm run desktop` / `desktop:app` show the logo in the Dock without packaging. Quit and relaunch after pulling this change — no icon-cache clear needed for the running Dock tile.
+
 The Electron main process starts a **loopback-only** HTTP host that:
 
 1. Serves the built UI from `dist/`
@@ -180,12 +182,17 @@ npx electron-builder --win portable --x64   # release/Cello-Portable-*.exe
 npx electron-builder --win zip --x64        # release/Cello-*.zip (unpacked dir)
 ```
 
-**macOS app icon:** `build/icon.icns` (and `build/icon.png`) are the official Cello mark from the Notion project page. `electron-builder.yml` → `mac.icon` points at the `.icns`. Package on a Mac with:
+**macOS packaged app / Finder icon:** `build/icon.icns` (and `build/icon.png`) are the official Cello mark from the Notion project page. `electron-builder.yml` → `mac.icon` embeds the `.icns` into the `.app` bundle. Package on a Mac with:
 
 ```bash
-npm run desktop:dist:prepare
-npx electron-builder --mac
+npm ci
+npm run desktop:dist:mac
+# outputs under release/ (dmg + zip)
 ```
+
+Replace any previous `Cello.app` (drag the new build over `/Applications` or open the DMG and reinstall), then launch the new bundle. Finder and the Dock tile for the installed `.app` come from that embed — a plain `npm run desktop` relaunch does not refresh an old installed `.app`.
+
+If Finder still shows a stale icon after reinstalling the new `.app`, quit Cello and run `killall Dock` (or log out/in). Full icon-service cache clears are rarely needed.
 
 Auto-update / code signing are not in this slice yet.
 
