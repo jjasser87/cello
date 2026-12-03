@@ -85,4 +85,30 @@ describe('renderExplanationHtml', () => {
     assert.doesNotMatch(html, /```/)
     assert.doesNotMatch(html, /\[docs\]/)
   })
+
+  it('renders GFM pipe tables with alignment and inline Markdown', () => {
+    const sample = [
+      '| Col | Mid | Right |',
+      '| --- | :---: | ---: |',
+      '| `a` | **b** | c |',
+      '| d | e | f |',
+    ].join('\n')
+    const html = renderExplanationHtml(sample)
+    assert.match(html, /<div class="explain-table-scroll">/)
+    assert.match(html, /<table class="explain-table">/)
+    assert.match(html, /<th>Col<\/th>/)
+    assert.match(html, /<th style="text-align:center">Mid<\/th>/)
+    assert.match(html, /<th style="text-align:right">Right<\/th>/)
+    assert.match(html, /<td><code class="explain-inline-code">a<\/code><\/td>/)
+    assert.match(html, /<td style="text-align:center"><strong>b<\/strong><\/td>/)
+    assert.match(html, /<td style="text-align:right">c<\/td>/)
+    assert.doesNotMatch(html, /\| Col \|/)
+    assert.doesNotMatch(html, /\| ---/)
+  })
+
+  it('keeps a lone pipe line as a paragraph when no delimiter follows', () => {
+    const html = renderExplanationHtml('Not a table | just text\n')
+    assert.match(html, /<p class="explain-p">Not a table \| just text<\/p>/)
+    assert.doesNotMatch(html, /<table/)
+  })
 })
