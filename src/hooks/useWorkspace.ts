@@ -115,12 +115,16 @@ function buildFromProject(
   project: CelloProjectV1,
   extras?: Partial<Pick<WorkspaceState, 'kernelStatus' | 'consoleLines' | 'sidePanelOpen'>>,
 ): WorkspaceState {
-  const cells = normalizeCellHierarchy(project.cells.map((cell) => hydratePersistedCell(cell)))
+  const normalized = normalizeCellHierarchy(project.cells.map((cell) => hydratePersistedCell(cell)))
+  const activeCellId = normalized.some((c) => c.id === project.activeCellId)
+    ? project.activeCellId
+    : normalized[0].id
+  // Persist may keep a subcell selected while its stage is collapsed — reveal it
+  // so the nav ribbon ←/→ index against a real visible sequence.
+  const cells = expandAncestors(normalized, activeCellId)
   return {
     cells,
-    activeCellId: cells.some((c) => c.id === project.activeCellId)
-      ? project.activeCellId
-      : cells[0].id,
+    activeCellId,
     activePanel: project.activePanel,
     sidePanelOpen: extras?.sidePanelOpen ?? false,
     helperDock: loadSettings().helperDock,
@@ -485,6 +489,15 @@ export function useWorkspace() {
 
   const collapseSidePanel = useCallback(() => {
     setState((prev) => ({ ...prev, sidePanelOpen: false }))
+  }, [])
+
+  /** Expand collapsed parents of the current selection (nav / Cells list sync). */
+  const revealActiveCell = useCallback(() => {
+    setState((prev) => {
+      const cells = expandAncestors(prev.cells, prev.activeCellId)
+      if (cells === prev.cells) return prev
+      return { ...prev, cells }
+    })
   }, [])
 
   const selectCell = useCallback((cellId: string, panel?: PanelId) => {
@@ -1037,10 +1050,12 @@ export function useWorkspace() {
         next.cells.some((cell) => cell.id === sidecar.ui.activeCellId)
           ? sidecar.ui.activeCellId
           : next.activeCellId
-      const activeCell = next.cells.find((cell) => cell.id === activeFromUi)
-      const displayLang = resolveEnvDisplayLanguage(activeCell, next.cells, next.language)
+      const cells = expandAncestors(next.cells, activeFromUi)
+      const activeCell = cells.find((cell) => cell.id === activeFromUi)
+      const displayLang = resolveEnvDisplayLanguage(activeCell, cells, next.language)
       return {
         ...next,
+        cells,
         files: isWebRoot
           ? [
               {
@@ -1332,16 +1347,20 @@ export function useWorkspace() {
             }
           }
           // Select the producing/failing child so Plot/Data/Console match.
-          setState((prev) => ({
-            ...applyRunToState(prev, {
+          setState((prev) => {
+            const applied = applyRunToState(prev, {
               cellId: kid.id,
               cellName: kid.name,
               code: kid.code,
               result,
               language: kidLang,
-            }),
-            activeCellId: kid.id,
-          }))
+            })
+            return {
+              ...applied,
+              activeCellId: kid.id,
+              cells: expandAncestors(applied.cells, kid.id),
+            }
+          })
           if (result.error) break
         }
       } finally {
@@ -1843,11 +1862,12 @@ export function useWorkspace() {
         }
       }
       const before = prev.cells.find((cell) => cell.id === entry.cellId)?.code ?? ''
+      const restored = restoreCellCode(prev.cells, entry.cellId, entry.code)
       return {
         ...prev,
         historyIndex: index,
         activeCellId: entry.cellId,
-        cells: restoreCellCode(prev.cells, entry.cellId, entry.code),
+        cells: expandAncestors(restored, entry.cellId),
         historyCodeDiff: historyCodeDiffFromRestore(entry.cellId, before, entry.code),
       }
     })
@@ -1869,9 +1889,10 @@ export function useWorkspace() {
         }
       }
       const before = prev.cells.find((cell) => cell.id === entry.cellId)?.code ?? ''
+      const restored = restoreCellCode(prev.cells, entry.cellId, entry.code)
       return {
         ...prev,
-        cells: restoreCellCode(prev.cells, entry.cellId, entry.code),
+        cells: expandAncestors(restored, entry.cellId),
         activeCellId: entry.cellId,
         historyCodeDiff: historyCodeDiffFromRestore(entry.cellId, before, entry.code),
       }
@@ -1902,6 +1923,7 @@ export function useWorkspace() {
       return {
         ...prev,
         ...next,
+        cells: expandAncestors(next.cells, next.activeCellId),
         historyCodeDiff: historyCodeDiffFromRestore(next.activeCellId, before, after),
         consoleLines: [
           ...prev.consoleLines,
@@ -1923,11 +1945,12 @@ export function useWorkspace() {
       const historyIndex = plot.historyId
         ? prev.history.findIndex((entry) => entry.id === plot.historyId)
         : prev.history.findIndex((entry) => entry.plotId === plot.id)
+      const restored = source ? restoreCellCode(prev.cells, plot.cellId, source) : prev.cells
       return {
         ...prev,
         activePlotId: plotId,
         activeCellId: plot.cellId,
-        cells: source ? restoreCellCode(prev.cells, plot.cellId, source) : prev.cells,
+        cells: expandAncestors(restored, plot.cellId),
         historyIndex: historyIndex >= 0 ? historyIndex : prev.historyIndex,
         historyCodeDiff: historyCodeDiffFromRestore(plot.cellId, before, source),
       }
@@ -1944,11 +1967,12 @@ export function useWorkspace() {
       const historyIndex = table.historyId
         ? prev.history.findIndex((entry) => entry.id === table.historyId)
         : prev.history.findIndex((entry) => entry.dataId === table.id)
+      const restored = source ? restoreCellCode(prev.cells, table.cellId, source) : prev.cells
       return {
         ...prev,
         activeTableId: tableId,
         activeCellId: table.cellId,
-        cells: source ? restoreCellCode(prev.cells, table.cellId, source) : prev.cells,
+        cells: expandAncestors(restored, table.cellId),
         historyIndex: historyIndex >= 0 ? historyIndex : prev.historyIndex,
         historyCodeDiff: historyCodeDiffFromRestore(table.cellId, before, source),
       }
@@ -1965,11 +1989,12 @@ export function useWorkspace() {
       const historyIndex = entry.historyId
         ? prev.history.findIndex((item) => item.id === entry.historyId)
         : -1
+      const restored = source ? restoreCellCode(prev.cells, entry.cellId, source) : prev.cells
       return {
         ...prev,
         activeConsoleId: consoleId,
         activeCellId: entry.cellId,
-        cells: source ? restoreCellCode(prev.cells, entry.cellId, source) : prev.cells,
+        cells: expandAncestors(restored, entry.cellId),
         historyIndex: historyIndex >= 0 ? historyIndex : prev.historyIndex,
         historyCodeDiff: historyCodeDiffFromRestore(entry.cellId, before, source),
       }
@@ -1999,7 +2024,7 @@ export function useWorkspace() {
       return {
         ...prev,
         plots: result.items,
-        cells: result.cells,
+        cells: expandAncestors(result.cells, result.activeCellId),
         activePlotId: result.activeId,
         activeCellId: result.activeCellId,
         historyIndex:
@@ -2038,7 +2063,7 @@ export function useWorkspace() {
       return {
         ...prev,
         tables: result.items,
-        cells: result.cells,
+        cells: expandAncestors(result.cells, result.activeCellId),
         activeTableId: result.activeId,
         activeCellId: result.activeCellId,
         historyIndex:
@@ -2077,7 +2102,7 @@ export function useWorkspace() {
       return {
         ...prev,
         consoleEntries: result.items,
-        cells: result.cells,
+        cells: expandAncestors(result.cells, result.activeCellId),
         activeConsoleId: result.activeId,
         activeCellId: result.activeCellId,
         historyIndex:
@@ -2289,6 +2314,7 @@ export function useWorkspace() {
     toggleSidePanel,
     collapseSidePanel,
     selectCell,
+    revealActiveCell,
     updateActiveCode,
     renameCell,
     updateExplanation,

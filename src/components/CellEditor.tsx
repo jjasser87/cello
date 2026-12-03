@@ -934,7 +934,7 @@ export function CellEditor({
           className="cell-nav-btn"
           onClick={onPrevCell}
           disabled={index <= 0}
-          title="Previous cell (Alt+↑)"
+          title="Previous cell"
           aria-label="Previous cell"
         >
           ←
@@ -949,7 +949,7 @@ export function CellEditor({
           className="cell-nav-btn"
           onClick={onNextCell}
           disabled={index >= total - 1}
-          title="Next cell (Alt+↓)"
+          title="Next cell"
           aria-label="Next cell"
         >
           →

@@ -340,6 +340,25 @@ export function expandAncestors(cells: Cell[], cellId: string): Cell[] {
   return changed ? next : cells
 }
 
+/**
+ * Prev/next nav sequence with the active cell forced visible.
+ * Collapsed parents of `activeCellId` are expanded first — otherwise
+ * `visibleCells` omits the selection and callers that coerce `findIndex === -1`
+ * to `0` jump to the wrong cell (or look stuck).
+ */
+export function cellNavSequence(
+  cells: Cell[],
+  activeCellId: string,
+): { cells: Cell[]; nav: Cell[]; index: number } {
+  const revealed = expandAncestors(cells, activeCellId)
+  const nav = visibleCells(revealed)
+  return {
+    cells: revealed,
+    nav,
+    index: nav.findIndex((cell) => cell.id === activeCellId),
+  }
+}
+
 /** Wrap lean persisted fields onto a live Cell-shaped object. */
 export function withCellKindDefaults<T extends {
   id: string

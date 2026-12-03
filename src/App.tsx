@@ -13,11 +13,11 @@ import { exportProjectJson } from './lib/storage'
 import { projectFileName } from './lib/projectFile'
 import {
   cellIndexLabel,
+  cellNavSequence,
   childrenOf,
   groupStatus,
   groupSummary,
   isGroupCell,
-  visibleCells,
 } from './lib/cellGroups'
 import { languageLabel, nextKernelLanguage, resolveCellLanguage } from './lib/script'
 import type { KernelLanguage, PanelId } from './types'
@@ -25,9 +25,14 @@ import type { KernelLanguage, PanelId } from './types'
 export default function App() {
   const api = useWorkspace()
   const { state, activeCell, runCell } = api
-  const navCells = useMemo(() => visibleCells(state.cells), [state.cells])
-  const activeIndex = navCells.findIndex((cell) => cell.id === activeCell.id)
-  const index = Math.max(0, activeIndex)
+  // Expand collapsed parents of the active cell before indexing — otherwise a
+  // hidden subcell yields findIndex -1 → coerced to 0 and ←/→ jump wrong.
+  const navState = useMemo(
+    () => cellNavSequence(state.cells, activeCell.id),
+    [state.cells, activeCell.id],
+  )
+  const navCells = navState.nav
+  const index = Math.max(0, navState.index)
   const total = navCells.length
   const indexLabel = cellIndexLabel(state.cells, activeCell.id)
   const activeIsGroup = isGroupCell(activeCell)
@@ -59,15 +64,24 @@ export default function App() {
 
   const closePalette = useCallback(() => setPaletteOpen(false), [])
 
+  // If history/load left a subcell selected under a collapsed stage, expand so
+  // Cells list + nav stay aligned (cellNavSequence already expanded for index).
+  useEffect(() => {
+    if (navState.cells === state.cells) return
+    api.revealActiveCell()
+  }, [api, navState.cells, state.cells])
+
   const goPrevCell = useCallback(() => {
-    if (index <= 0) return
-    api.selectCell(navCells[index - 1].id)
-  }, [api, index, navCells])
+    const { nav, index: idx } = cellNavSequence(state.cells, activeCell.id)
+    if (idx <= 0) return
+    api.selectCell(nav[idx - 1].id)
+  }, [api, state.cells, activeCell.id])
 
   const goNextCell = useCallback(() => {
-    if (index >= total - 1) return
-    api.selectCell(navCells[index + 1].id)
-  }, [api, index, total, navCells])
+    const { nav, index: idx } = cellNavSequence(state.cells, activeCell.id)
+    if (idx < 0 || idx >= nav.length - 1) return
+    api.selectCell(nav[idx + 1].id)
+  }, [api, state.cells, activeCell.id])
 
   const saveProject = useCallback(() => {
     if (state.projectRoot && state.filesSource === 'disk') {
@@ -408,11 +422,7 @@ export default function App() {
                   type="button"
                   className="tool-icon primary"
                   onClick={() => void api.runCell(activeCell.id)}
-                  title={
-                    activeIsGroup
-                      ? 'Run stage (all subcells)'
-                      : 'Run cell (⌘/Ctrl+Enter)'
-                  }
+                  title={activeIsGroup ? 'Run stage' : 'Run cell'}
                   aria-label={activeIsGroup ? 'Run stage' : 'Run cell'}
                 >
                   ▶
@@ -421,7 +431,7 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => void api.runAll()}
-                  title="Run all cells in order"
+                  title="Run all"
                   aria-label="Run all"
                 >
                   ⏭
@@ -430,7 +440,7 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => api.moveCell(activeCell.id, -1)}
-                  title="Move up"
+                  title="Move cell up"
                   aria-label="Move cell up"
                 >
                   ↑
@@ -439,7 +449,7 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => api.moveCell(activeCell.id, 1)}
-                  title="Move down"
+                  title="Move cell down"
                   aria-label="Move cell down"
                 >
                   ↓
@@ -448,7 +458,7 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => api.addCell(activeCell.id)}
-                  title={activeIsGroup ? 'Add subcell' : 'Add cell below'}
+                  title={activeIsGroup ? 'Add subcell' : 'Add cell'}
                   aria-label="Add cell"
                 >
                   +
@@ -457,7 +467,7 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => api.addGroup(activeCell.id)}
-                  title="Add stage (group)"
+                  title="Add stage"
                   aria-label="Add stage"
                 >
                   ▤
@@ -484,7 +494,7 @@ export default function App() {
                   type="button"
                   className={`tool-icon${state.sidePanelOpen && state.activePanel === 'explain' ? ' is-active' : ''}`}
                   onClick={() => api.toggleSidePanel('explain')}
-                  title="Explain cell (purpose doc)"
+                  title="Explain"
                   aria-label="Explain cell"
                   aria-pressed={state.sidePanelOpen && state.activePanel === 'explain'}
                 >
@@ -494,7 +504,7 @@ export default function App() {
                   type="button"
                   className="tool-icon"
                   onClick={() => setPaletteOpen(true)}
-                  title="Command palette (⌘/Ctrl+Shift+P)"
+                  title="Command palette"
                   aria-label="Open command palette"
                 >
                   ⌘

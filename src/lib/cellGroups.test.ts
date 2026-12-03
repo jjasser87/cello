@@ -7,6 +7,7 @@ import {
   cellIndexLabel,
   childrenOf,
   codeCellsInOrder,
+  cellNavSequence,
   expandAncestors,
   groupSummary,
   insertCellAfter,
@@ -106,6 +107,28 @@ describe('cell groups', () => {
       codeCellsInOrder(removed).map((item) => item.id),
       ['top'],
     )
+  })
+
+  it('cellNavSequence expands a collapsed parent so prev/next index is real', () => {
+    const cells = normalizeCellHierarchy([
+      cell({ id: 'top', name: 'Top', code: 't' }),
+      cell({ id: 'g1', name: 'Stage', kind: 'group', collapsed: true }),
+      cell({ id: 'a', name: 'A', parentId: 'g1', code: 'a' }),
+      cell({ id: 'b', name: 'B', parentId: 'g1', code: 'b' }),
+      cell({ id: 'end', name: 'End', code: 'e' }),
+    ])
+    // Naive visible findIndex pretends the hidden child is index 0.
+    assert.equal(visibleCells(cells).findIndex((item) => item.id === 'b'), -1)
+
+    const nav = cellNavSequence(cells, 'b')
+    assert.equal(nav.cells.find((item) => item.id === 'g1')?.collapsed, false)
+    assert.deepEqual(
+      nav.nav.map((item) => item.id),
+      ['top', 'g1', 'a', 'b', 'end'],
+    )
+    assert.equal(nav.index, 3)
+    assert.equal(nav.nav[nav.index - 1]?.id, 'a')
+    assert.equal(nav.nav[nav.index + 1]?.id, 'end')
   })
 
   it('scopes panel artifacts to stage children', () => {
