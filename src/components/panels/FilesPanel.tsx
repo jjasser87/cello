@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import { findFileNode, pathFromRoot } from '../../lib/projectFile'
-import { isKernelSourcePath, MANIFEST_NAME } from '../../lib/folderProject'
+import { kernelLanguageFromSourcePath, MANIFEST_NAME } from '../../lib/folderProject'
 import {
   binaryFallbackLabel,
   collectFileIds,
@@ -11,6 +11,7 @@ import {
   type FilePreviewContent,
 } from '../../lib/filePreview'
 import { joinProjectPath, readProjectText } from '../../lib/projectFs'
+import { cellsToScript } from '../../lib/script'
 import type { ProjectFile } from '../../types'
 
 interface FilesPanelProps {
@@ -39,8 +40,6 @@ export function FilesPanel({ api }: FilesPanelProps) {
     return pathFromRoot(state.files, previewNode.id)
   }, [previewNode, state.files])
 
-  const exportScript = api.exportScript
-
   // Sync-shaped preview (virtual tree + known binary). Disk text loads async below.
   // Do not key off scriptPath after click — selectProjectFile updates it first.
   const syncPreview = useMemo((): FilePreviewContent | null => {
@@ -53,9 +52,14 @@ export function FilesPanel({ api }: FilesPanelProps) {
       }
     }
     if (isDisk) return null
-    // Virtual trees only synthesize the current-language script from cells.
-    if (isKernelSourcePath(previewPath, state.language)) {
-      return shapeTextPreview(previewNode.name, exportScript())
+    // Virtual trees synthesize each language mirror from matching cells
+    // (same split as folder Save: analysis.R / .py / .jl / .js).
+    const sourceLanguage = kernelLanguageFromSourcePath(previewPath)
+    if (sourceLanguage) {
+      return shapeTextPreview(
+        previewNode.name,
+        cellsToScript(state.cells, sourceLanguage, state.language),
+      )
     }
     return {
       status: 'ready',
@@ -64,11 +68,11 @@ export function FilesPanel({ api }: FilesPanelProps) {
         'Virtual project placeholder — open a folder to preview real file contents.',
     }
   }, [
-    exportScript,
     isDisk,
     previewNode,
     previewPath,
     resolvedPreviewId,
+    state.cells,
     state.language,
   ])
 

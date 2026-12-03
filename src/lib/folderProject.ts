@@ -250,10 +250,26 @@ export function isKernelSourcePath(
   relativePath: string,
   language: KernelLanguage,
 ): boolean {
+  return kernelLanguageFromSourcePath(relativePath) === language
+}
+
+/**
+ * Which kernel owns this relative path (by extension), if any.
+ * Used by Files preview + Save mirrors so sibling `.py` / `.jl` / `.R` / `.js`
+ * resolve independently of the project's primary `language`.
+ */
+export function kernelLanguageFromSourcePath(
+  relativePath: string,
+): KernelLanguage | null {
   const base = normalizeRelPath(relativePath).split('/').pop() ?? ''
-  if (!base || isManifestRelPath(base)) return false
+  if (!base || isManifestRelPath(base)) return null
   const lower = base.toLowerCase()
-  return SOURCE_EXTENSIONS[language].some((ext) => lower.endsWith(ext.toLowerCase()))
+  for (const language of Object.keys(SOURCE_EXTENSIONS) as KernelLanguage[]) {
+    if (SOURCE_EXTENSIONS[language].some((ext) => lower.endsWith(ext.toLowerCase()))) {
+      return language
+    }
+  }
+  return null
 }
 
 /**

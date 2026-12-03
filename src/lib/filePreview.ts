@@ -1,8 +1,9 @@
 /**
  * Files helper inline preview — selection state + text/binary shaping.
  *
- * Disk projects read via desktop `readTextFile`; virtual trees synthesize the
- * active script from cells or report that placeholders have no contents.
+ * Disk projects read via desktop `readTextFile`. Virtual trees synthesize each
+ * kernel source mirror (`.R` / `.py` / `.jl` / `.js`) from cells of that
+ * language; non-source placeholders still explain that a folder project is needed.
  */
 
 export const FILE_PREVIEW_LIMITS = {

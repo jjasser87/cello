@@ -6,6 +6,7 @@ import {
   PROJECT_VERSION_FOLDER,
   createFolderManifest,
   isKernelSourcePath,
+  kernelLanguageFromSourcePath,
   normalizeFolderScriptPath,
   parseFolderManifest,
   planFolderSaveWrites,
@@ -100,6 +101,51 @@ describe('folder project (structure B)', () => {
     assert.equal(resolveScriptMirrorPath('.cello/ui.json', 'r'), 'analysis.R')
     assert.equal(isKernelSourcePath('analysis.R', 'r'), true)
     assert.equal(isKernelSourcePath('notes.txt', 'r'), false)
+    assert.equal(kernelLanguageFromSourcePath('analysis.R'), 'r')
+    assert.equal(kernelLanguageFromSourcePath('analysis.py'), 'python')
+    assert.equal(kernelLanguageFromSourcePath('analysis.jl'), 'julia')
+    assert.equal(kernelLanguageFromSourcePath('lib/util.js'), 'javascript')
+    assert.equal(kernelLanguageFromSourcePath('README.md'), null)
+    assert.equal(kernelLanguageFromSourcePath(MANIFEST_NAME), null)
+    // Sibling language paths are not "current language" sources when primary is R.
+    assert.equal(isKernelSourcePath('analysis.py', 'r'), false)
+    assert.equal(isKernelSourcePath('analysis.jl', 'r'), false)
+    assert.equal(isKernelSourcePath('analysis.py', 'python'), true)
+  })
+
+  it('synthesizes sibling language mirrors from cells (Files virtual preview)', () => {
+    const cells = [
+      { id: 'r1', name: 'R', code: 'x <- 1', kind: 'code' as const },
+      {
+        id: 'py1',
+        name: 'Py',
+        code: 'y = 2',
+        kind: 'code' as const,
+        language: 'python' as const,
+      },
+      {
+        id: 'jl1',
+        name: 'Jl',
+        code: 'z = 3',
+        kind: 'code' as const,
+        language: 'julia' as const,
+      },
+    ]
+    const projectLanguage = 'r' as const
+    const rText = cellsToScript(cells, 'r', projectLanguage)
+    const pyText = cellsToScript(cells, 'python', projectLanguage)
+    const jlText = cellsToScript(cells, 'julia', projectLanguage)
+    assert.equal(kernelLanguageFromSourcePath('analysis.R'), 'r')
+    assert.equal(kernelLanguageFromSourcePath('analysis.py'), 'python')
+    assert.equal(kernelLanguageFromSourcePath('analysis.jl'), 'julia')
+    assert.match(rText, /x <- 1/)
+    assert.match(pyText, /y = 2/)
+    assert.match(jlText, /z = 3/)
+    // Each mirror stays single-language (no mixed dump).
+    assert.equal(rText.includes('y = 2'), false)
+    assert.equal(rText.includes('z = 3'), false)
+    assert.equal(pyText.includes('x <- 1'), false)
+    assert.equal(jlText.includes('y = 2'), false)
   })
 
   it('plans one source file per language for polyglot cells', () => {
