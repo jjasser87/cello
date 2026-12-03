@@ -4,7 +4,8 @@
  *
  * Every number the explanations cite is already checked inside the cells
  * (stopifnot / assert / @assert), so a clean run is the main test. This
- * script adds checks on the three bridge files and the Julia plot.
+ * script adds checks on the three bridge files, native R plot PNGs (2.3 / 5.1),
+ * and the Julia plot.
  *
  * All runtimes present: one `/api/kernel/run-all`, like Run all in Cello.
  * Otherwise: cells run one by one via `/api/kernel/eval` and the pipeline
@@ -145,6 +146,19 @@ function checkJuliaPlot(result) {
   assert.equal(total, 5000, 'histogram should count 5,000 resamples')
 }
 
+function checkNativeRPlot(result, label) {
+  assert.equal(result.plot?.kind, 'image', `${label}: expected native image plot`)
+  assert.ok(
+    typeof result.plot?.imageData === 'string' &&
+      result.plot.imageData.startsWith('data:image/png;base64,'),
+    `${label}: missing PNG data URL`,
+  )
+  assert.ok(
+    result.plot.imageData.length > 1000,
+    `${label}: PNG payload looks empty`,
+  )
+}
+
 async function main() {
   const cells = await loadCodeCells()
   await rm(BRIDGE, { recursive: true, force: true })
@@ -205,6 +219,10 @@ async function main() {
       if (cell.id === 'cell_jl_plot') {
         checkJuliaPlot(results[i])
         report.push('OK Julia histogram: 5,000 resamples, 0 on a bin edge')
+      }
+      if (cell.id === 'cell_r_glm_calib' || cell.id === 'cell_r_calib_both') {
+        checkNativeRPlot(results[i], cell.name)
+        report.push(`OK ${cell.name}: native R plot PNG captured`)
       }
     }
   } finally {

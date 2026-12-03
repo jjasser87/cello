@@ -83,6 +83,7 @@ import {
   isGroupCell,
   moveCellAmongSiblings,
   normalizeCellHierarchy,
+  preferredOutputPanel,
   removeCellTree,
   toggleGroupCollapsed as toggleCollapsedInList,
 } from '../lib/cellGroups'
@@ -500,11 +501,22 @@ export function useWorkspace() {
       // Env follows the selected cell's kernel — do not keep a sibling language's
       // last-run snapshot (that looked like Cello "deleted" the environment).
       const displayLang = resolveEnvDisplayLanguage(selected, cells, prev.language)
+      // Keep Flow/Files/Env/… as-is. On Plot/Data/Console, prefer the panel that
+      // matches this cell's artifacts so plot cells that also load a table (demo
+      // 5.1) surface Plot after Run all instead of staying on Data.
+      const activePanel =
+        panel ??
+        (preferredOutputPanel({
+          currentPanel: prev.activePanel,
+          hasPlot: cellPlots.length > 0,
+          hasTable: cellTables.length > 0,
+          hasConsole: cellConsole.length > 0,
+        }) as typeof prev.activePanel)
       return {
         ...prev,
         cells,
         activeCellId: cellId,
-        activePanel: panel ?? prev.activePanel,
+        activePanel,
         sidePanelOpen: panel ? true : prev.sidePanelOpen,
         activePlotId: cellPlots[cellPlots.length - 1]?.id ?? null,
         activeTableId: cellTables[cellTables.length - 1]?.id ?? null,
