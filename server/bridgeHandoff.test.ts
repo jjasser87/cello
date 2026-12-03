@@ -5,7 +5,7 @@
 import assert from 'node:assert/strict'
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { access, mkdtemp, mkdir, readFile, rm } from 'node:fs/promises'
+import { mkdtemp, readFile, rm } from 'node:fs/promises'
 import { createServer } from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
@@ -32,15 +32,6 @@ import { createKernelSession } from './rKernelHost.ts'
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const R_WORKER = path.join(ROOT, 'kernel', 'r', 'worker.R')
 const R_LIB = path.join(ROOT, 'kernel', 'r', '.lib')
-
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await access(target)
-    return true
-  } catch {
-    return false
-  }
-}
 
 class RWorkerClient {
   private child: ChildProcessWithoutNullStreams

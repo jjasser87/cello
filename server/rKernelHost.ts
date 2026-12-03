@@ -47,7 +47,7 @@ import {
   isValidPackageSpec,
 } from './packageLibrary.ts'
 import { ensureJsonlite } from './ensureJsonlite.ts'
-import { buildRWorkerEnv, DEFAULT_CRAN_REPOS } from './rLibsEnv.ts'
+import { buildRWorkerEnv } from './rLibsEnv.ts'
 
 export type KernelLanguage = 'r' | 'python' | 'julia' | 'javascript'
 export type {
