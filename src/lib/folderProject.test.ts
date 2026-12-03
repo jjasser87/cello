@@ -102,6 +102,68 @@ describe('folder project (structure B)', () => {
     assert.equal(isKernelSourcePath('notes.txt', 'r'), false)
   })
 
+  it('plans one source file per language for polyglot cells', () => {
+    const planned = planFolderSaveWrites({
+      cells: [
+        {
+          id: 'cell_r',
+          name: 'R step',
+          code: 'x <- 1',
+          explanation: '',
+          comments: [],
+        },
+        {
+          id: 'cell_py',
+          name: 'Python step',
+          code: 'y = 1',
+          language: 'python',
+          explanation: '',
+          comments: [],
+        },
+        {
+          id: 'cell_jl',
+          name: 'Julia step',
+          code: 'z = 1',
+          language: 'julia',
+          explanation: '',
+          comments: [],
+        },
+        {
+          id: 'grp',
+          name: 'Stage',
+          code: '',
+          kind: 'group',
+          explanation: '',
+          comments: [],
+        },
+      ],
+      activeCellId: 'cell_r',
+      activePanel: 'files',
+      language: 'r',
+      scriptPath: 'analysis.R',
+      meta: { name: 'poly', createdAt: 1, updatedAt: 1 },
+    })
+
+    const paths = planned.files.map((file) => file.relativePath)
+    assert.ok(paths.includes(MANIFEST_NAME))
+    assert.ok(paths.includes('analysis.R'))
+    assert.ok(paths.includes('analysis.py'))
+    assert.ok(paths.includes('analysis.jl'))
+    assert.equal(paths.filter((path) => path.startsWith('analysis.')).length, 3)
+
+    const r = planned.files.find((file) => file.relativePath === 'analysis.R')
+    const py = planned.files.find((file) => file.relativePath === 'analysis.py')
+    const jl = planned.files.find((file) => file.relativePath === 'analysis.jl')
+    assert.ok(r && py && jl)
+    assert.match(r.contents, /x <- 1/)
+    assert.doesNotMatch(r.contents, /y = 1/)
+    assert.doesNotMatch(r.contents, /z = 1/)
+    assert.match(py.contents, /y = 1/)
+    assert.doesNotMatch(py.contents, /x <- 1/)
+    assert.match(jl.contents, /z = 1/)
+    assert.doesNotMatch(jl.contents, /x <- 1/)
+  })
+
   it('plans Save writes for an existing folder with scriptPath cello.json and no analysis.R', () => {
     // Mirrors real test folders opened before the R-mirror fix: lean cello.json only,
     // Active script accidentally set to the manifest, no analysis.R on disk yet.

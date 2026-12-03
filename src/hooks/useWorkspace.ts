@@ -1151,8 +1151,8 @@ export function useWorkspace() {
       return { ok: false, error: 'Nothing to save — project has no cells' }
     }
 
-    // Lean manifest + kernel source mirror (analysis.R even when scriptPath was
-    // cello.json / missing). Existing folders do not need to be re-created.
+    // Lean manifest + per-language kernel mirrors (analysis.R / .py / .jl even
+    // when scriptPath was cello.json / missing). Existing folders keep working.
     const planned = planFolderSaveWrites(snapshot)
     const sidecar = planSidecarWrites(snapshot)
     const files = [...planned.files, ...sidecar.files]
