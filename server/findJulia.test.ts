@@ -7,6 +7,7 @@ import {
   findJulia,
   juliaAppBundleCandidates,
   juliaFallbackDirs,
+  juliaWindowsInstallCandidates,
 } from './findJulia.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -102,6 +103,38 @@ describe('findJulia', () => {
       '/Applications/Julia-1.11.app/Contents/Resources/julia/bin/julia',
     )
   })
+
+  it('falls back to %USERPROFILE%\\.juliaup\\bin on sparse Windows PATH', async () => {
+    const found = await findJulia({
+      platform: 'win32',
+      env: {
+        PATH: 'C:\\Windows\\System32',
+        USERPROFILE: 'C:\\Users\\cello',
+        LOCALAPPDATA: 'C:\\Users\\cello\\AppData\\Local',
+      },
+      pathExists: async (target) =>
+        target === 'C:\\Users\\cello\\.juliaup\\bin\\julia.exe',
+      listDir: async () => [],
+    })
+    assert.equal(found, 'C:\\Users\\cello\\.juliaup\\bin\\julia.exe')
+  })
+
+  it('resolves Windows Program Files Julia-*.x installs when PATH/juliaup miss', async () => {
+    const found = await findJulia({
+      platform: 'win32',
+      env: {
+        PATH: 'C:\\Windows\\System32',
+        USERPROFILE: 'C:\\Users\\cello',
+        LOCALAPPDATA: 'C:\\Users\\cello\\AppData\\Local',
+        ProgramFiles: 'C:\\Program Files',
+      },
+      pathExists: async (target) =>
+        target === 'C:\\Program Files\\Julia-1.11.3\\bin\\julia.exe',
+      listDir: async (dir) =>
+        dir === 'C:\\Program Files' ? ['Julia-1.10.0', 'Julia-1.11.3'] : [],
+    })
+    assert.equal(found, 'C:\\Program Files\\Julia-1.11.3\\bin\\julia.exe')
+  })
 })
 
 describe('juliaFallbackDirs', () => {
@@ -111,8 +144,16 @@ describe('juliaFallbackDirs', () => {
     assert.ok(dirs.includes('/opt/homebrew/bin'))
   })
 
-  it('is empty on Windows (PATH / override only)', () => {
-    assert.deepEqual(juliaFallbackDirs('win32', { HOME: 'C:\\Users\\cello' }), [])
+  it('includes juliaup + Local\\Programs for Windows desktop installs', () => {
+    const dirs = juliaFallbackDirs('win32', {
+      USERPROFILE: 'C:\\Users\\cello',
+      LOCALAPPDATA: 'C:\\Users\\cello\\AppData\\Local',
+    })
+    assert.ok(dirs.includes('C:\\Users\\cello\\.juliaup\\bin'))
+    assert.ok(dirs.includes('C:\\Users\\cello\\AppData\\Local\\juliaup\\bin'))
+    assert.ok(
+      dirs.includes('C:\\Users\\cello\\AppData\\Local\\Programs\\Julia\\bin'),
+    )
   })
 })
 
@@ -133,6 +174,31 @@ describe('juliaAppBundleCandidates', () => {
     assert.ok(
       candidates.includes(
         '/Users/cello/Applications/Julia.app/Contents/Resources/julia/bin/julia',
+      ),
+    )
+  })
+})
+
+describe('juliaWindowsInstallCandidates', () => {
+  it('prefers newer Julia-* Program Files names', async () => {
+    const candidates = await juliaWindowsInstallCandidates({
+      env: {
+        USERPROFILE: 'C:\\Users\\cello',
+        LOCALAPPDATA: 'C:\\Users\\cello\\AppData\\Local',
+        ProgramFiles: 'C:\\Program Files',
+      },
+      listDir: async (dir) => {
+        if (dir === 'C:\\Program Files') return ['Julia-1.10.0', 'Julia-1.11.3']
+        if (dir === 'C:\\Users\\cello\\AppData\\Local\\Programs') {
+          return ['Julia-1.11.1']
+        }
+        return []
+      },
+    })
+    assert.equal(candidates[0], 'C:\\Program Files\\Julia-1.11.3\\bin\\julia.exe')
+    assert.ok(
+      candidates.includes(
+        'C:\\Users\\cello\\AppData\\Local\\Programs\\Julia-1.11.1\\bin\\julia.exe',
       ),
     )
   })

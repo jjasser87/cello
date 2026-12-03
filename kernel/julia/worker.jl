@@ -3,6 +3,12 @@
 #
 # Stdlib-only boot (no package install). Structured `cello.plot` / `cello.table`
 # always work. DataFrames.jl / Plots.jl PNG capture are deferred (soft-absent).
+#
+# Emit an immediate boot heartbeat before defining the rest of the worker so the
+# host can use an idle-based ready deadline (important on slow Windows cold
+# starts once we no longer run under --compile=min for the whole process).
+println("{\"type\":\"boot\",\"phase\":\"start\"}")
+flush(stdout)
 
 const CELLO_MAX_TABLE_ROWS = 250
 const CELLO_ENV_VECTOR_MAX = 40
@@ -1208,16 +1214,39 @@ end
 # Request loop must stay at true top-level (not inside a `function`).
 # Soft-scope + include_string into USER_MOD only exposes new globals to
 # names()/isdefined once we return to top-level — Env snapshot needs that.
+emit(Dict("type" => "boot", "phase" => "init"))
 reset_user_ns!()
 
-# Host spawns with `--compile=min` so "ready" is not blocked on compiling the
-# whole worker. Without a warmup, that deferred JIT cost lands on the first
-# real `cwd`/`eval` and can trip the host request timeout ("Julia kernel
-# request timed out") even though boot already succeeded.
+# Warm the real eval path before ready. The host no longer keeps the process on
+# `--compile=min` for life (that made Windows cell eval interpret-heavy and
+# false-timeout at 180s). Warmup still pulls first-use JIT for stdlib + cello
+# helpers into the boot window so the first user cell is not a cold cliff.
+emit(Dict("type" => "boot", "phase" => "warmup"))
 try
     let warmup = Dict{String,Any}(
             "id" => "__cello_warmup__",
-            "code" => "1",
+            "code" => """
+                using Random
+                using Statistics
+                println("cello-warmup")
+                xs = rand(MersenneTwister(1), 64)
+                _ = mean(xs)
+                _ = quantile(xs, (0.25, 0.75))
+                # Tiny loop so for/index methods are compiled (bootstrap-like).
+                acc = 0.0
+                for i in 1:32
+                    acc += xs[mod1(i, length(xs))]
+                end
+                rows = [Dict("n" => 1), Dict("n" => 2)]
+                cello.table(rows, "warmup_rows")
+                cello.plot(Dict(
+                    "title" => "warmup",
+                    "kind" => "bar",
+                    "labels" => ["a", "b"],
+                    "values" => [1.0, 2.0],
+                ))
+                (acc = acc, n = length(xs))
+                """,
             "cellId" => "__cello_warmup__",
         )
         local result = run_eval(warmup)
@@ -1226,9 +1255,17 @@ try
     end
     handle_cwd(Dict{String,Any}("id" => "__cello_warmup_cwd__", "path" => nothing))
     reset_user_ns!()
-catch
+catch err
+    # Still become ready — host can run cells — but surface warmup failure on stderr
+    # for desktop diagnostics (Windows Event / electron stderr capture).
+    try
+        println(stderr, "cello julia warmup failed: ", sprint(showerror, err))
+        flush(stderr)
+    catch
+    end
 end
 
+emit(Dict("type" => "boot", "phase" => "ready"))
 emit(Dict("type" => "ready", "language" => "julia", "version" => string(VERSION)))
 
 while !eof(stdin)
