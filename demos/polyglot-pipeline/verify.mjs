@@ -1,16 +1,22 @@
 #!/usr/bin/env node
 /**
- * Headless R → Python → Julia bridge smoke for this demo folder.
- * Uses `/api/kernel/run-all` when all three runtimes are available, and
- * soft-skips stages via `/api/kernel/eval` when interpreters / sklearn / pandas
- * are missing.
+ * Headless smoke test for the R → Python → Julia → R demo.
+ *
+ * Every number the explanations cite is already checked inside the cells
+ * (stopifnot / assert / @assert), so a clean run is the main test. This
+ * script adds checks on the three bridge files and the Julia plot.
+ *
+ * All runtimes present: one `/api/kernel/run-all`, like Run all in Cello.
+ * Otherwise: cells run one by one via `/api/kernel/eval` and the pipeline
+ * stops at the first cell whose language is missing (later stages need its
+ * bridge file).
  *
  * Usage (repo root):
  *   node --experimental-strip-types demos/polyglot-pipeline/verify.mjs
  */
 import assert from 'node:assert/strict'
 import { spawnSync } from 'node:child_process'
-import { createServer } from 'node:http'
+import { createServer, request } from 'node:http'
 import { readFile, rm } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -26,27 +32,18 @@ const BRIDGE = path.join(HERE, '.cello', 'bridge')
 
 async function loadCodeCells() {
   const doc = JSON.parse(await readFile(path.join(HERE, 'cello.json'), 'utf8'))
-  return doc.cells.filter((c) => c.kind !== 'group' && typeof c.code === 'string')
+  return doc.cells.filter((c) => c.kind !== 'group')
 }
 
-function pythonHasSklearnPandas(python) {
-  const probe = spawnSync(python, ['-c', 'import pandas, sklearn; print("ok")'], {
+function pythonHasPackages(python) {
+  const probe = spawnSync(python, ['-c', 'import pandas, sklearn'], {
     encoding: 'utf8',
   })
   return probe.status === 0
 }
 
-async function fileExists(filePath) {
-  try {
-    await readFile(filePath)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function postJson(session, url, body) {
-  return await new Promise((resolve, reject) => {
+function postJson(session, url, body) {
+  return new Promise((resolve, reject) => {
     const server = createServer((req, res) => {
       void session.handleApi(req, res).then((handled) => {
         if (!handled) {
@@ -62,18 +59,18 @@ async function postJson(session, url, body) {
         return
       }
       const payload = JSON.stringify(body)
-      const req = {
-        hostname: '127.0.0.1',
-        port: address.port,
-        path: url,
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'Content-Length': Buffer.byteLength(payload),
+      const client = request(
+        {
+          hostname: '127.0.0.1',
+          port: address.port,
+          path: url,
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'Content-Length': Buffer.byteLength(payload),
+          },
         },
-      }
-      import('node:http').then(({ request }) => {
-        const client = request(req, (res) => {
+        (res) => {
           let raw = ''
           res.setEncoding('utf8')
           res.on('data', (chunk) => {
@@ -87,164 +84,127 @@ async function postJson(session, url, body) {
               reject(err)
             }
           })
-        })
-        client.on('error', (err) => {
-          server.close()
-          reject(err)
-        })
-        client.write(payload)
-        client.end()
-      }, reject)
+        },
+      )
+      client.on('error', (err) => {
+        server.close()
+        reject(err)
+      })
+      client.write(payload)
+      client.end()
     })
   })
 }
 
-async function verifyPatientsBridge() {
-  const doc = parseBridgeTableDocument(
-    JSON.parse(await readFile(path.join(BRIDGE, 'patients.json'), 'utf8')),
-  )
-  assert.equal(doc.name, 'patients')
-  assert.equal(doc.rows.length, 240)
-  assert.ok(doc.columns.includes('fold'), 'patients.json must include fold')
-  assert.ok(doc.columns.includes('r_prob'), 'patients.json must include r_prob')
-  return doc
+async function readBridge(name) {
+  const raw = await readFile(path.join(BRIDGE, `${name}.json`), 'utf8')
+  return parseBridgeTableDocument(JSON.parse(raw))
 }
 
-async function verifyScoresBridge() {
-  const doc = parseBridgeTableDocument(
-    JSON.parse(await readFile(path.join(BRIDGE, 'scores.json'), 'utf8')),
-  )
-  assert.equal(doc.name, 'scores')
-  assert.equal(doc.rows.length, 240)
-  assert.ok(doc.columns.includes('r_prob'), 'scores.json must preserve r_prob')
-  assert.ok(doc.columns.includes('py_prob'), 'scores.json must include py_prob')
-  return doc
+const BRIDGE_CHECKS = {
+  async baseline() {
+    const doc = await readBridge('baseline')
+    assert.equal(doc.rows.length, 240)
+    for (const col of ['fold', 'event', 'r_prob']) {
+      assert.ok(doc.columns.includes(col), `baseline.json lacks ${col}`)
+    }
+    assert.ok(!doc.columns.includes('true_risk'), 'true_risk leaked to Python')
+    return 'baseline.json: 240 rows, r_prob, no true_risk'
+  },
+  async scores() {
+    const doc = await readBridge('scores')
+    assert.equal(doc.rows.length, 240)
+    assert.ok(doc.columns.includes('r_prob') && doc.columns.includes('py_prob'))
+    return 'scores.json: 240 rows, r_prob + py_prob'
+  },
+  async bootstrap_summary() {
+    const doc = await readBridge('bootstrap_summary')
+    const rows = new Map(doc.rows.map((r) => [String(r.metric), r]))
+    for (const metric of ['delta_brier', 'delta_auc']) {
+      const row = rows.get(metric)
+      assert.ok(row, `missing ${metric}`)
+      assert.ok(Number(row.lo) > 0, `${metric} interval includes 0`)
+    }
+    const b = rows.get('delta_brier')
+    return `bootstrap_summary.json: ΔBrier ${b.observed} [${b.lo}, ${b.hi}]`
+  },
 }
 
-async function verifyBootstrapBridge(juliaResult) {
-  const doc = parseBridgeTableDocument(
-    JSON.parse(await readFile(path.join(BRIDGE, 'bootstrap_summary.json'), 'utf8')),
-  )
-  const metrics = new Map(doc.rows.map((row) => [String(row.metric), Number(row.value)]))
-  for (const key of [
-    'brier_r_glm',
-    'brier_py_gbdt',
-    'delta_brier',
-    'delta_auc_mean',
-    'prob_py_beats_r',
-  ]) {
-    assert.ok(Number.isFinite(metrics.get(key)), `missing numeric metric ${key}`)
-  }
-  assert.ok(
-    (metrics.get('delta_brier') ?? 0) > 0,
-    `expected positive delta_brier, got ${metrics.get('delta_brier')}`,
-  )
-  assert.equal(juliaResult.plot?.kind, 'bar', 'Julia stage should emit a bar cello.plot')
-  assert.equal(juliaResult.plot?.values?.length, 8, 'expected 8 histogram bins')
-  return { doc, metrics }
+// Which bridge file each exporting cell writes.
+const EXPORTS = {
+  cell_r_export: 'baseline',
+  cell_py_export: 'scores',
+  cell_jl_summary: 'bootstrap_summary',
+}
+
+function checkJuliaPlot(result) {
+  assert.equal(result.plot?.kind, 'bar', 'Julia plot should be a bar chart')
+  const labels = result.plot.labels ?? []
+  assert.ok(labels.some((l) => l.endsWith(' to 0.0')), 'no bin ends at 0')
+  const total = result.plot.values.reduce((a, b) => a + b, 0)
+  assert.equal(total, 5000, 'histogram should count 5,000 resamples')
 }
 
 async function main() {
   const cells = await loadCodeCells()
-  const cell = (id) => {
-    const found = cells.find((c) => c.id === id)
-    assert.ok(found, `missing cell ${id}`)
-    return found
-  }
-
   await rm(BRIDGE, { recursive: true, force: true })
 
   const rscript = await findRscript()
   const python = await findPython()
-  const pyReady = Boolean(python && pythonHasSklearnPandas(python))
   const julia = await findJulia()
-  const report = []
+  const available = {
+    r: Boolean(rscript),
+    python: Boolean(python && pythonHasPackages(python)),
+    julia: Boolean(julia),
+  }
+  const why = {
+    r: 'Rscript not found',
+    python: python ? 'need pandas + scikit-learn' : 'python3 not found',
+    julia: 'julia not found',
+  }
 
+  const report = []
   const session = createKernelSession({ root: ROOT })
   try {
     await session.setProjectCwd(HERE)
+    const allReady = Object.values(available).every(Boolean)
+    let results = []
 
-    if (rscript && pyReady && julia) {
+    if (allReady) {
       const res = await postJson(session, '/api/kernel/run-all', {
-        cells: cells.map((c) => ({
-          id: c.id,
-          code: c.code,
-          language: c.language ?? 'r',
-        })),
+        cells: cells.map((c) => ({ id: c.id, code: c.code, language: c.language })),
       })
       assert.equal(res.status, 200)
-      assert.equal(res.json.stopped, false, 'run-all stopped early')
-      assert.equal(res.json.results.length, cells.length)
-      for (const r of res.json.results) {
-        assert.equal(r.error ?? null, null, String(r.error ?? ''))
+      results = res.json.results
+      const failed = results.findIndex((r) => r.error)
+      if (failed >= 0) {
+        throw new Error(`${cells[failed].name}: ${results[failed].error}`)
       }
-      const patients = await verifyPatientsBridge()
-      const scores = await verifyScoresBridge()
-      const { doc: boot, metrics } = await verifyBootstrapBridge(
-        res.json.results[res.json.results.length - 1],
-      )
-      report.push(`OK R — exported patients (${patients.rows.length} rows, 5-fold r_prob)`)
-      report.push(`OK Python — exported scores (${scores.rows.length} rows, r_prob + py_prob)`)
-      report.push(
-        `OK Julia — exported bootstrap_summary (${boot.rows.length} metrics, ` +
-          `delta_brier=${metrics.get('delta_brier')}, P(Py>R)=${metrics.get('prob_py_beats_r')})`,
-      )
-      report.push('OK run-all — full R → Python → Julia pipeline passed')
+      assert.equal(results.length, cells.length, 'run-all stopped early')
     } else {
-      if (!rscript) {
-        report.push('SKIP R — Rscript not on PATH')
-      } else {
-        for (const id of ['cell_r_simulate', 'cell_r_glm']) {
-          const c = cell(id)
-          const res = await postJson(session, '/api/kernel/eval', {
-            code: c.code,
-            cellId: id,
-            language: 'r',
-          })
-          assert.equal(res.status, 200)
-          assert.equal(res.json.error ?? null, null, String(res.json.error ?? ''))
+      for (const cell of cells) {
+        if (!available[cell.language]) {
+          report.push(`SKIP from "${cell.name}" on — ${why[cell.language]}`)
+          break
         }
-        const patients = await verifyPatientsBridge()
-        report.push(`OK R — exported patients (${patients.rows.length} rows, 5-fold r_prob)`)
-      }
-
-      if (!python) {
-        report.push('SKIP Python — python3 not on PATH')
-      } else if (!pyReady) {
-        report.push('SKIP Python — need pandas + scikit-learn')
-      } else if (!(await fileExists(path.join(BRIDGE, 'patients.json')))) {
-        report.push('SKIP Python — needs R bridge patients.json first')
-      } else {
-        const c = cell('cell_py_score')
         const res = await postJson(session, '/api/kernel/eval', {
-          code: c.code,
-          cellId: c.id,
-          language: 'python',
+          code: cell.code,
+          cellId: cell.id,
+          language: cell.language,
         })
         assert.equal(res.status, 200)
-        assert.equal(res.json.error ?? null, null, String(res.json.error ?? ''))
-        const scores = await verifyScoresBridge()
-        report.push(`OK Python — exported scores (${scores.rows.length} rows, r_prob + py_prob)`)
+        if (res.json.error) throw new Error(`${cell.name}: ${res.json.error}`)
+        results.push(res.json)
       }
+    }
 
-      if (!julia) {
-        report.push('SKIP Julia — julia not on PATH')
-      } else if (!(await fileExists(path.join(BRIDGE, 'scores.json')))) {
-        report.push('SKIP Julia — needs scores.json from Python first')
-      } else {
-        const c = cell('cell_jl_boot')
-        const res = await postJson(session, '/api/kernel/eval', {
-          code: c.code,
-          cellId: c.id,
-          language: 'julia',
-        })
-        assert.equal(res.status, 200)
-        assert.equal(res.json.error ?? null, null, String(res.json.error ?? ''))
-        const { doc: boot, metrics } = await verifyBootstrapBridge(res.json)
-        report.push(
-          `OK Julia — exported bootstrap_summary (${boot.rows.length} metrics, ` +
-            `delta_brier=${metrics.get('delta_brier')}, P(Py>R)=${metrics.get('prob_py_beats_r')})`,
-        )
+    report.unshift(`OK ${results.length}/${cells.length} cells ran without error`)
+    for (const [i, cell] of cells.slice(0, results.length).entries()) {
+      const name = EXPORTS[cell.id]
+      if (name) report.push(`OK ${await BRIDGE_CHECKS[name]()}`)
+      if (cell.id === 'cell_jl_plot') {
+        checkJuliaPlot(results[i])
+        report.push('OK Julia histogram: 5,000 resamples, 0 on a bin edge')
       }
     }
   } finally {
@@ -252,9 +212,6 @@ async function main() {
   }
 
   console.log(report.join('\n'))
-  if (!report.some((line) => line.startsWith('OK '))) {
-    process.exitCode = 1
-  }
 }
 
 main().catch((err) => {

@@ -107,7 +107,7 @@ cello.table(sales, "sales")
 
 Files land under `.cello/bridge/<name>.json`. `cello.register` is an alias of `export`; R/Julia also accept `cello.import` as an alias of `load` (Python uses `cello.load` because `import` is a keyword).
 
-**Demo folder:** open [`demos/polyglot-pipeline/`](demos/polyglot-pipeline/) (Structure B `cello.json`) for a full R GLM baseline → Python nonlinear GBDT → Julia paired bootstrap walkthrough.
+**Demo folder:** open [`demos/polyglot-pipeline/`](demos/polyglot-pipeline/) (Structure B `cello.json`) for a staged R GLM baseline → Python GBDT → Julia paired bootstrap → R conclusions walkthrough, documented for focus auditing (per-cell and per-stage explanations, every cited number checked in code).
 
 ## Desktop (Electron)
 
