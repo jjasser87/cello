@@ -73,6 +73,42 @@ async function resolveJulia(override: string | null): Promise<string | null> {
   return findJulia({ override })
 }
 
+/**
+ * Env for the Julia worker process.
+ *
+ * Parent shells often set `JULIA_PROJECT` / `JULIA_LOAD_PATH` for a specific
+ * package project. Inheriting those can hide stdlibs (`using Random` fails with
+ * "Package Random not found") or activate a broken Project.toml under the
+ * notebook folder. Always pin a platform-correct LOAD_PATH that includes
+ * `@stdlib`, and drop inherited project activation.
+ */
+export function buildJuliaWorkerEnv(
+  baseEnv: NodeJS.ProcessEnv = process.env,
+  options: {
+    bridgeFallbackDir?: string
+    platform?: NodeJS.Platform
+  } = {},
+): NodeJS.ProcessEnv {
+  const platform = options.platform ?? process.platform
+  const delim = platform === 'win32' ? ';' : ':'
+  const env: NodeJS.ProcessEnv = { ...baseEnv }
+
+  // Drop inherited project / load-path so a shell-activated env cannot hide
+  // stdlibs or force a bad Project.toml onto notebook cells.
+  delete env.JULIA_PROJECT
+  delete env.JULIA_LOAD_PATH
+
+  // `@` = default shared env (packages the user installed globally);
+  // `@stdlib` = Random, Statistics, … — required for polyglot demo cells.
+  env.JULIA_LOAD_PATH = ['@', '@stdlib'].join(delim)
+
+  if (options.bridgeFallbackDir) {
+    env.CELLO_BRIDGE_FALLBACK_DIR = options.bridgeFallbackDir
+  }
+
+  return env
+}
+
 /** Normalize cell source before sending to the worker (CRLF / BOM). */
 export function normalizeJuliaSource(code: string): string {
   let text = String(code ?? '')
@@ -205,6 +241,10 @@ export class JuliaKernelProcess implements ProcessKernel {
       const child = spawn(
         julia,
         [
+          // Empty --project disables auto-activation of a Project.toml next to
+          // cwd (app root or an opened folder). Notebook cells still `cd` via
+          // the cwd op without turning that folder into the active project.
+          '--project=',
           '--startup-file=no',
           '--history-file=no',
           '--color=no',
@@ -213,13 +253,9 @@ export class JuliaKernelProcess implements ProcessKernel {
         ],
         {
           cwd: this.paths.root,
-          env: {
-            ...process.env,
-            JULIA_LOAD_PATH: '@:@stdlib',
-            ...(this.paths.bridgeFallbackDir
-              ? { CELLO_BRIDGE_FALLBACK_DIR: this.paths.bridgeFallbackDir }
-              : {}),
-          },
+          env: buildJuliaWorkerEnv(process.env, {
+            bridgeFallbackDir: this.paths.bridgeFallbackDir,
+          }),
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,
         },
