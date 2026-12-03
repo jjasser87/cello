@@ -6,6 +6,7 @@ import { findJulia } from './findJulia.ts'
 import {
   buildJuliaWorkerEnv,
   JuliaKernelProcess,
+  juliaWorkerArgs,
   normalizeJuliaSource,
   resolveJuliaKernelPaths,
 } from './juliaKernelProcess.ts'
@@ -25,6 +26,15 @@ describe('resolveJuliaKernelPaths', () => {
     const paths = resolveJuliaKernelPaths({ root, workerPath: worker })
     assert.equal(paths.root, root)
     assert.equal(paths.worker, worker)
+  })
+})
+
+describe('juliaWorkerArgs', () => {
+  it('includes --compile=min so ready is not blocked on full worker compile', () => {
+    const args = juliaWorkerArgs('/tmp/worker.jl')
+    assert.ok(args.includes('--compile=min'))
+    assert.ok(args.includes('--project='))
+    assert.equal(args[args.length - 1], '/tmp/worker.jl')
   })
 })
 
@@ -84,6 +94,14 @@ describe('JuliaKernelProcess', () => {
       assert.ok(plot.plot)
       assert.equal(plot.plot?.kind, 'bar')
       assert.deepEqual(plot.plot?.labels, ['a', 'b'])
+
+      const scatter = await kernel.eval(
+        'cello.plot(Dict("title" => "S", "kind" => "scatter", "x" => [1, 2, 3], "y" => [3, 1, 4]))',
+        'cell_2b',
+      )
+      assert.equal(scatter.error, undefined, scatter.error)
+      assert.equal(scatter.plot?.kind, 'scatter')
+      assert.deepEqual(scatter.plot?.x, [1, 2, 3])
 
       const table = await kernel.eval(
         'rows = [Dict("n" => 1), Dict("n" => 2)]\ncello.table(rows, "rows")',

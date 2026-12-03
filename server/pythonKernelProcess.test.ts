@@ -51,6 +51,23 @@ describe('PythonKernelProcess', () => {
       assert.equal(plot.plot?.kind, 'bar')
       assert.deepEqual(plot.plot?.labels, ['a', 'b'])
 
+      const scatter = await kernel.eval(
+        'cello.plot({"title": "S", "kind": "scatter", "x": [1, 2, 3], "y": [3, 1, 4], "xLabel": "x"})',
+        'cell_2b',
+      )
+      assert.equal(scatter.error, undefined, scatter.error)
+      assert.equal(scatter.plot?.kind, 'scatter')
+      assert.deepEqual(scatter.plot?.x, [1, 2, 3])
+      assert.equal(scatter.plot?.xLabel, 'x')
+
+      const box = await kernel.eval(
+        'cello.plot({"kind": "box", "groups": [{"name": "A", "values": [1, 2, 3]}, {"name": "B", "values": [4, 5, 6]}]})',
+        'cell_2c',
+      )
+      assert.equal(box.error, undefined, box.error)
+      assert.equal(box.plot?.kind, 'box')
+      assert.equal(box.plot?.groups?.length, 2)
+
       const table = await kernel.eval(
         'rows = [{"n": 1}, {"n": 2}]\ncello.table(rows, "rows")',
         'cell_3',

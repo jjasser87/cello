@@ -2429,6 +2429,108 @@ html.is-desktop .workspace {
   border-radius: 2px 2px 4px 4px;
 }
 
+.plot-chart-block {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.plot-axis-labels {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  padding: 0 0.35rem;
+  font-size: 0.68rem;
+  color: var(--muted);
+}
+
+.plot-y-label {
+  color: var(--wood-text);
+}
+
+.plot-x-label {
+  margin-left: auto;
+  color: var(--wood-text);
+}
+
+.plot-legend {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.45rem 0.75rem;
+  padding: 0.15rem 0.35rem 0.25rem;
+}
+
+.plot-legend-item {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  font-size: 0.68rem;
+  color: var(--ink-soft);
+}
+
+.plot-legend-item i {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 2px;
+  display: inline-block;
+}
+
+.plot-facets {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(140px, 1fr));
+  gap: 0.55rem;
+}
+
+.plot-facets.is-expanded {
+  grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+}
+
+.plot-facet-title {
+  font-size: 0.72rem;
+  color: var(--wood-text-bright);
+  margin-bottom: 0.25rem;
+}
+
+.scatter-chart,
+.density-chart,
+.box-chart,
+.violin-chart,
+.heatmap-chart {
+  border-radius: 8px;
+  border: 1px solid var(--line);
+  background: var(--bg-code);
+  padding: 0.5rem 0.4rem 0.35rem;
+}
+
+.heatmap-grid {
+  display: grid;
+  gap: 2px;
+  min-height: 140px;
+}
+
+.heatmap-corner {
+  min-width: 1.5rem;
+}
+
+.heatmap-x-label,
+.heatmap-y-label {
+  font-size: 0.62rem;
+  color: var(--muted);
+  text-align: center;
+  align-self: center;
+}
+
+.heatmap-y-label {
+  text-align: right;
+  padding-right: 0.25rem;
+}
+
+.heatmap-cell {
+  min-height: 18px;
+  border-radius: 2px;
+}
+
 .bar-col span {
   font-size: 0.68rem;
   color: var(--muted);

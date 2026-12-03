@@ -53,4 +53,47 @@ describe('normalizeResult plot payloads', () => {
     assert.deepEqual(result.plot?.values, [1, 2])
     assert.equal(result.plot?.imageData, undefined)
   })
+
+  it('accepts expanded structured kinds through the host normalizer', () => {
+    const scatter = normalizeResult({
+      logs: [],
+      env: [],
+      plot: {
+        title: 'Scatter',
+        kind: 'scatter',
+        x: [1, 2],
+        y: [3, 4],
+        xLabel: 'x',
+        theme: 'cello',
+      },
+    })
+    assert.equal(scatter.plot?.kind, 'scatter')
+    assert.deepEqual(scatter.plot?.x, [1, 2])
+    assert.equal(scatter.plot?.theme, 'cello')
+
+    const box = normalizeResult({
+      logs: [],
+      env: [],
+      plot: {
+        kind: 'box',
+        groups: [{ name: 'A', values: [1, 2, 3] }],
+      },
+    })
+    assert.equal(box.plot?.kind, 'box')
+    assert.equal(box.plot?.groups?.[0]?.name, 'A')
+
+    const heat = normalizeResult({
+      logs: [],
+      env: [],
+      plot: {
+        kind: 'heatmap',
+        matrix: [
+          [1, 0],
+          [0, 1],
+        ],
+      },
+    })
+    assert.equal(heat.plot?.kind, 'heatmap')
+    assert.equal(heat.plot?.matrix?.length, 2)
+  })
 })

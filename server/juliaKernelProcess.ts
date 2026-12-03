@@ -20,8 +20,13 @@ interface Pending {
 
 const REQUEST_TIMEOUT_MS = 60_000
 const COMPLETE_TIMEOUT_MS = 5_000
-/** Julia first boot can compile — allow a longer ready window than R/Python. */
-const BOOT_TIMEOUT_MS = 60_000
+/**
+ * Julia first boot can compile the worker script. Windows CI runners are
+ * especially slow; keep a longer ready window than R/Python and prefer
+ * `--compile=min` so "ready" is not blocked on compiling the whole file.
+ */
+const BOOT_TIMEOUT_MS = process.platform === 'win32' ? 180_000 : 90_000
+const BOOT_ATTEMPTS = 2
 
 export type JuliaKernelPaths = {
   /** App / repo root (always used as Julia spawn cwd; project folder uses cd). */
@@ -114,6 +119,24 @@ export function normalizeJuliaSource(code: string): string {
   let text = String(code ?? '')
   if (text.charCodeAt(0) === 0xfeff) text = text.slice(1)
   return text.replace(/\r\n/g, '\n').replace(/\r/g, '\n')
+}
+
+/** Args passed to `julia` when spawning the NDJSON worker. */
+export function juliaWorkerArgs(workerPath: string): string[] {
+  return [
+    // Empty --project disables auto-activation of a Project.toml next to
+    // cwd (app root or an opened folder). Notebook cells still `cd` via
+    // the cwd op without turning that folder into the active project.
+    '--project=',
+    '--startup-file=no',
+    '--history-file=no',
+    '--color=no',
+    '--quiet',
+    // Defer method compile until first use so "ready" is not gated on
+    // compiling the whole worker (helps slow Windows CI runners).
+    '--compile=min',
+    workerPath,
+  ]
 }
 
 export function describeJuliaWorkerExit(
@@ -211,18 +234,16 @@ export class JuliaKernelProcess implements ProcessKernel {
   }
 
   async ensureStarted(): Promise<void> {
-    if (this.unavailableReason) {
-      throw new Error(this.unavailableReason)
-    }
     if (this.child && this.ready) {
       await this.ready
       return
     }
+    // Prior boot failures clear `child`/`ready` in cleanup; allow a fresh start
+    // instead of permanently sticky unavailableReason.
     await this.start()
   }
 
   private async start(): Promise<void> {
-    this.suppressExitReason = false
     const julia = await resolveJulia(this.juliaOverride)
     this.resolvedJulia = julia
     if (!julia) {
@@ -237,20 +258,35 @@ export class JuliaKernelProcess implements ProcessKernel {
       throw new Error(this.unavailableReason)
     }
 
+    let lastError: Error | null = null
+    for (let attempt = 1; attempt <= BOOT_ATTEMPTS; attempt += 1) {
+      this.unavailableReason = null
+      this.lastError = null
+      try {
+        await this.spawnWorker(julia)
+        if (this.projectCwd) {
+          await this.applyProjectCwd()
+        }
+        return
+      } catch (err) {
+        lastError = err instanceof Error ? err : new Error(String(err))
+        this.stop()
+        if (attempt < BOOT_ATTEMPTS) {
+          // Brief pause before retry — Windows runners occasionally stall on first spawn.
+          await new Promise((resolve) => setTimeout(resolve, 750))
+        }
+      }
+    }
+    this.unavailableReason = lastError?.message ?? 'Julia kernel failed to start.'
+    throw lastError ?? new Error(this.unavailableReason)
+  }
+
+  private async spawnWorker(julia: string): Promise<void> {
+    this.suppressExitReason = false
     this.ready = new Promise<void>((resolve, reject) => {
       const child = spawn(
         julia,
-        [
-          // Empty --project disables auto-activation of a Project.toml next to
-          // cwd (app root or an opened folder). Notebook cells still `cd` via
-          // the cwd op without turning that folder into the active project.
-          '--project=',
-          '--startup-file=no',
-          '--history-file=no',
-          '--color=no',
-          '--quiet',
-          this.paths.worker,
-        ],
+        juliaWorkerArgs(this.paths.worker),
         {
           cwd: this.paths.root,
           env: buildJuliaWorkerEnv(process.env, {
@@ -272,7 +308,10 @@ export class JuliaKernelProcess implements ProcessKernel {
       })
 
       const bootTimer = setTimeout(() => {
-        this.unavailableReason = 'Julia kernel did not become ready in time.'
+        const detail = stderr.trim()
+        this.unavailableReason = detail
+          ? `Julia kernel did not become ready in time. ${detail}`
+          : 'Julia kernel did not become ready in time.'
         reject(new Error(this.unavailableReason))
         this.stop()
       }, BOOT_TIMEOUT_MS)
@@ -317,9 +356,6 @@ export class JuliaKernelProcess implements ProcessKernel {
     })
 
     await this.ready
-    if (this.projectCwd) {
-      await this.applyProjectCwd()
-    }
   }
 
   private cleanupChild() {

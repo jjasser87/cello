@@ -21,6 +21,7 @@ import { languageLabel } from '../../lib/script'
 import { useOverflowFade } from '../../hooks/useOverflowFade'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import type { DataTable, EnvBinding, EnvDetail, PanelId, PlotSpec } from '../../types'
+import { StructuredPlot } from '../plots/PlotCharts'
 import { ExplainPanel } from './ExplainPanel'
 import { FilesPanel } from './FilesPanel'
 import { FindPanel, type CodeRevealRequest } from './FindPanel'
@@ -266,10 +267,7 @@ function PlotVisual({ plot, large = false }: { plot: PlotSpec; large?: boolean }
       <EmptyState text="This plot image is missing its PNG payload. Re-run the cell to capture it again." />
     )
   }
-  if (plot.kind === 'line') {
-    return <LineChart plot={plot} large={large} />
-  }
-  return <BarChart plot={plot} large={large} />
+  return <StructuredPlot plot={plot} large={large} />
 }
 
 function resolveCellPlots(api: WorkspaceApi) {
@@ -319,7 +317,7 @@ function PlotPanel({ api }: SidePanelProps) {
 
   if (!plot) {
     return (
-      <EmptyState text="No plot for this cell. Use plot() / ggplot(), or cello.plot({ labels, values }) — this panel opens automatically." />
+      <EmptyState text="No plot for this cell. Use native graphics (plot / ggplot / matplotlib), or cello.plot(…) — this panel opens automatically." />
     )
   }
 
@@ -381,103 +379,6 @@ function PlotPanel({ api }: SidePanelProps) {
           <PlotVisual plot={plot} large />
         </PanelExpandOverlay>
       ) : null}
-    </div>
-  )
-}
-
-function BarChart({
-  plot,
-  large = false,
-}: {
-  plot: { title: string; labels: string[]; values: number[] }
-  large?: boolean
-}) {
-  const max = Math.max(0, ...plot.values)
-  const min = Math.min(0, ...plot.values)
-  const span = max - min || 1
-  const zeroRatio = (max - 0) / span
-
-  return (
-    <div
-      className={`bar-chart has-baseline${large ? ' is-expanded' : ''}`}
-      role="img"
-      aria-label={plot.title}
-    >
-      {plot.labels.map((label, index) => {
-        const value = plot.values[index] ?? 0
-        const height = `${(Math.abs(value) / span) * 100}%`
-        const isNegative = value < 0
-        return (
-          <div key={`${label}-${index}`} className="bar-col">
-            <div className="bar-track">
-              <div className="bar-zero" style={{ top: `${zeroRatio * 100}%` }} />
-              <div
-                className={`bar ${isNegative ? 'is-negative' : 'is-positive'}`}
-                style={
-                  isNegative
-                    ? { top: `${zeroRatio * 100}%`, height }
-                    : { bottom: `${(0 - min) / span * 100}%`, height }
-                }
-                title={`${label}: ${value}`}
-              />
-            </div>
-            <span>{label}</span>
-          </div>
-        )
-      })}
-    </div>
-  )
-}
-
-function LineChart({
-  plot,
-  large = false,
-}: {
-  plot: { title: string; labels: string[]; values: number[] }
-  large?: boolean
-}) {
-  const width = large ? 960 : 320
-  const height = large ? 520 : 180
-  const pad = large ? 28 : 16
-  const max = Math.max(0, ...plot.values)
-  const min = Math.min(0, ...plot.values)
-  const span = max - min || 1
-  const points = plot.values.map((value, index) => {
-    const x =
-      plot.values.length === 1
-        ? width / 2
-        : pad + (index / (plot.values.length - 1)) * (width - pad * 2)
-    const y = pad + ((max - value) / span) * (height - pad * 2)
-    return `${x},${y}`
-  })
-
-  return (
-    <div
-      className={`line-chart${large ? ' is-expanded' : ''}`}
-      role="img"
-      aria-label={plot.title}
-    >
-      <svg viewBox={`0 0 ${width} ${height}`} width="100%" height={large ? undefined : 180}>
-        <line
-          x1={pad}
-          x2={width - pad}
-          y1={pad + ((max - 0) / span) * (height - pad * 2)}
-          y2={pad + ((max - 0) / span) * (height - pad * 2)}
-          className="chart-baseline"
-        />
-        <polyline points={points.join(' ')} className="chart-line" fill="none" />
-        {plot.values.map((value, index) => {
-          const [x, y] = points[index].split(',').map(Number)
-          return <circle key={index} cx={x} cy={y} r="3.5" className="chart-point">
-            <title>{`${plot.labels[index]}: ${value}`}</title>
-          </circle>
-        })}
-      </svg>
-      <div className="line-labels">
-        {plot.labels.map((label) => (
-          <span key={label}>{label}</span>
-        ))}
-      </div>
     </div>
   )
 }

@@ -82,14 +82,57 @@ export interface HistoryEntry {
   consoleId?: string
 }
 
+export type {
+  PlotFacet,
+  PlotGroup,
+  PlotKind,
+  PlotSeries,
+  PlotThemeName,
+} from '../shared/plotTypes'
+
+import type {
+  PlotFacet,
+  PlotGroup,
+  PlotKind,
+  PlotSeries,
+  PlotThemeName,
+} from '../shared/plotTypes'
+
 export interface PlotSpec {
   id: string
   cellId: string
   title: string
-  kind: 'bar' | 'line' | 'image'
+  kind: PlotKind
+  /** Category labels (bar/line) or bin labels when pre-binned. */
   labels: string[]
+  /** Primary numeric series (bar/line/hist/density). */
   values: number[]
-  /** data:image/png;base64,… for native R graphics (base plot / ggplot). */
+  /** Scatter / continuous x. */
+  x?: number[]
+  /** Scatter / continuous y. */
+  y?: number[]
+  /** Multi-series overlays. */
+  series?: PlotSeries[]
+  /** Box / violin groups. */
+  groups?: PlotGroup[]
+  /** Heatmap grid (row-major). */
+  matrix?: number[][]
+  /** Heatmap column labels. */
+  xLabels?: string[]
+  /** Heatmap row labels. */
+  yLabels?: string[]
+  xLabel?: string
+  yLabel?: string
+  /** Palette override; defaults to cello-wood. */
+  colors?: string[]
+  theme?: PlotThemeName
+  /** Show legend when multi-series / groups warrant it (default true when useful). */
+  legend?: boolean
+  /** Histogram bin count hint. */
+  bins?: number
+  /** Small-multiples facets. */
+  facets?: PlotFacet[]
+  /** data:image/png;base64,… for native R/Python graphics. */
   imageData?: string
   createdAt: number
   /** Cell source that produced this plot — restored when browsing Plot history. */

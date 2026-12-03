@@ -1,3 +1,12 @@
+import { normalizePlotFields, parsePlotKind } from '../shared/plotNormalize.ts'
+import type {
+  PlotFacet,
+  PlotGroup,
+  PlotKind,
+  PlotSeries,
+  PlotThemeName,
+} from '../shared/plotTypes.ts'
+
 export interface KernelEnvBinding {
   name: string
   kind: string
@@ -8,9 +17,23 @@ export interface KernelEnvBinding {
 
 export interface KernelPlotPayload {
   title: string
-  kind: 'bar' | 'line' | 'image'
+  kind: PlotKind
   labels: string[]
   values: number[]
+  x?: number[]
+  y?: number[]
+  series?: PlotSeries[]
+  groups?: PlotGroup[]
+  matrix?: number[][]
+  xLabels?: string[]
+  yLabels?: string[]
+  xLabel?: string
+  yLabel?: string
+  colors?: string[]
+  theme?: PlotThemeName
+  legend?: boolean
+  bins?: number
+  facets?: PlotFacet[]
   /** data:image/png;base64,… for native R graphics. */
   imageData?: string
   cellId?: string
@@ -89,39 +112,17 @@ export function normalizeResult(msg: Record<string, unknown>): KernelRunResult {
   let plot: KernelPlotPayload | null = null
   if (msg.plot && typeof msg.plot === 'object') {
     const raw = msg.plot as Record<string, unknown>
-    const title =
-      typeof raw.title === 'string' && raw.title.trim() ? raw.title.trim() : 'Plot'
     const cellId = typeof raw.cellId === 'string' ? raw.cellId : undefined
-    const imageData =
-      typeof raw.imageData === 'string' && raw.imageData.startsWith('data:image/')
-        ? raw.imageData
-        : undefined
-
-    if (raw.kind === 'image' && imageData) {
+    // Preserve legacy bar/line when kind is missing/unknown but labels+values align.
+    if (raw.kind == null && Array.isArray(raw.labels) && Array.isArray(raw.values)) {
+      raw.kind = 'bar'
+    }
+    const fields = normalizePlotFields(raw)
+    if (fields) {
       plot = {
-        title,
-        kind: 'image',
-        labels: [],
-        values: [],
-        imageData,
+        ...fields,
+        kind: fields.kind === 'image' ? 'image' : parsePlotKind(fields.kind),
         cellId,
-      }
-    } else {
-      const labels = Array.isArray(raw.labels) ? raw.labels.map((v) => String(v)) : []
-      const values = Array.isArray(raw.values)
-        ? raw.values.map((v) => {
-            const n = typeof v === 'number' ? v : Number(v)
-            return Number.isFinite(n) ? n : 0
-          })
-        : []
-      if (labels.length === values.length && labels.length > 0) {
-        plot = {
-          title,
-          kind: raw.kind === 'line' ? 'line' : 'bar',
-          labels,
-          values,
-          cellId,
-        }
       }
     }
   }

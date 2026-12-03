@@ -1,3 +1,4 @@
+import { normalizePlotFields } from '../../shared/plotNormalize'
 import type { DataTable, EnvBinding, PlotSpec } from '../types'
 import { buildJsEnvDetail } from './envPreview'
 import { createId } from './script'
@@ -64,39 +65,21 @@ function normalizePlotSpec(
   cellId: string,
 ): { plot?: PlotSpec; error?: string } {
   if (!spec || typeof spec !== 'object') {
-    return { error: 'cello.plot() expects an object with labels and values arrays' }
+    return { error: 'cello.plot() expects an object with a supported chart payload' }
   }
-  const input = spec as {
-    title?: unknown
-    kind?: unknown
-    labels?: unknown
-    values?: unknown
+  const fields = normalizePlotFields(spec as Record<string, unknown>)
+  if (!fields) {
+    return {
+      error:
+        'cello.plot() needs a valid payload for its kind (bar/line labels+values, scatter x/y, hist values, box groups, heatmap matrix, …)',
+    }
   }
-  if (!Array.isArray(input.labels) || !Array.isArray(input.values)) {
-    return { error: 'cello.plot() requires labels and values arrays' }
-  }
-  if (input.labels.length !== input.values.length) {
-    return { error: 'cello.plot() labels and values must be the same length' }
-  }
-  const labels = input.labels.map((label) => String(label))
-  const values = input.values.map((value) => {
-    const n = typeof value === 'number' ? value : Number(value)
-    return Number.isFinite(n) ? n : 0
-  })
-  const kind = input.kind === 'line' ? 'line' : 'bar'
-  const title =
-    typeof input.title === 'string' && input.title.trim()
-      ? input.title
-      : 'Plot'
 
   return {
     plot: {
       id: createId('plot'),
       cellId,
-      title,
-      kind,
-      labels: [...labels],
-      values: [...values],
+      ...fields,
       createdAt: Date.now(),
     },
   }
