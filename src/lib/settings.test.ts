@@ -237,16 +237,16 @@ describe('app settings', () => {
     assert.equal(document.documentElement.style.colorScheme, 'dark')
   })
 
-  it('applyTheme keeps dark color-scheme on Windows desktop for Bright captions', async () => {
+  it('applyTheme sets light color-scheme on Windows desktop Bright and syncs overlay', async () => {
     const win = installDom()
-    let overlayCalls = 0
+    const overlayThemes: string[] = []
     Object.defineProperty(win, 'celloDesktop', {
       value: {
         isDesktop: true,
         platform: 'win32',
-        assertTitleBarOverlay: async () => {
-          overlayCalls += 1
-          return { ok: true, applied: true }
+        assertTitleBarOverlay: async (theme: string) => {
+          overlayThemes.push(theme)
+          return { ok: true, applied: true, theme }
         },
       },
       configurable: true,
@@ -254,10 +254,10 @@ describe('app settings', () => {
     const { applyTheme } = await import('./settings.ts')
     applyTheme('bright')
     assert.equal(document.documentElement.dataset.theme, 'bright')
-    assert.equal(document.documentElement.style.colorScheme, 'dark')
-    assert.equal(overlayCalls, 1)
+    assert.equal(document.documentElement.style.colorScheme, 'light')
+    assert.deepEqual(overlayThemes, ['bright'])
     applyTheme('dark')
     assert.equal(document.documentElement.style.colorScheme, 'dark')
-    assert.equal(overlayCalls, 2)
+    assert.deepEqual(overlayThemes, ['bright', 'dark'])
   })
 })

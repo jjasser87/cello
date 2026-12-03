@@ -36,10 +36,11 @@ export type CelloDesktopApi = {
   maximizeToggle: () => Promise<unknown>
   close: () => Promise<unknown>
   /**
-   * Re-pin Windows/Linux title-bar overlay to charcoal (light icons).
-   * No-op on macOS / native-frame; used so Bright theme cannot lighten captions.
+   * Sync Windows/Linux title-bar overlay with app theme.
+   * Bright → light strip + dark icons; Dark → charcoal + light icons.
+   * No-op on macOS / native-frame.
    */
-  assertTitleBarOverlay?: () => Promise<unknown>
+  assertTitleBarOverlay?: (theme: 'dark' | 'bright') => Promise<unknown>
   openFolder?: () => Promise<
     | {
         ok: true

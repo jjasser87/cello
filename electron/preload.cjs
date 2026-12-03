@@ -50,11 +50,11 @@ contextBridge.exposeInMainWorld('celloDesktop', {
     return ipcRenderer.invoke('cello:window-close')
   },
   /**
-   * Re-assert charcoal Windows/Linux WCO caption colors (min/max/close).
-   * Called after theme flips so Bright does not lighten the overlay strip.
+   * Sync Windows/Linux WCO caption colors (min/max/close) with app theme.
+   * Bright → light strip + dark icons; Dark → charcoal + light icons.
    */
-  assertTitleBarOverlay() {
-    return ipcRenderer.invoke('cello:assert-title-bar-overlay')
+  assertTitleBarOverlay(theme) {
+    return ipcRenderer.invoke('cello:assert-title-bar-overlay', { theme })
   },
   openFolder() {
     return ipcRenderer.invoke('cello:open-folder')
