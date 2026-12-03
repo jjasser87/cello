@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { describe, it, beforeEach, afterEach } from 'node:test'
+import { Window } from 'happy-dom'
 
 /**
  * Node doesn't have localStorage; stub a minimal in-memory store for settings.
@@ -27,6 +28,34 @@ function installMemoryStorage() {
   return storage
 }
 
+function installDom(): Window {
+  const window = new Window({ url: 'https://localhost/' })
+  const assign = (key: string, value: unknown) => {
+    Object.defineProperty(globalThis, key, {
+      value,
+      configurable: true,
+      writable: true,
+    })
+  }
+  assign('window', window)
+  assign('document', window.document)
+  return window
+}
+
+function clearDom(): void {
+  for (const key of ['window', 'document'] as const) {
+    try {
+      delete (globalThis as Record<string, unknown>)[key]
+    } catch {
+      Object.defineProperty(globalThis, key, {
+        value: undefined,
+        configurable: true,
+        writable: true,
+      })
+    }
+  }
+}
+
 describe('app settings', () => {
   beforeEach(() => {
     installMemoryStorage()
@@ -35,6 +64,7 @@ describe('app settings', () => {
   afterEach(() => {
     // @ts-expect-error cleanup stub
     delete globalThis.localStorage
+    clearDom()
   })
 
   it('defaults helperDock to right, rLintEnabled off, theme dark, paths null', async () => {
@@ -192,8 +222,42 @@ describe('app settings', () => {
         theme: 'bright',
       })
     } finally {
-      // @ts-expect-error cleanup stub
-      delete globalThis.window
+      clearDom()
     }
+  })
+
+  it('applyTheme sets data-theme and light color-scheme for Bright in the browser', async () => {
+    installDom()
+    const { applyTheme } = await import('./settings.ts')
+    applyTheme('bright')
+    assert.equal(document.documentElement.dataset.theme, 'bright')
+    assert.equal(document.documentElement.style.colorScheme, 'light')
+    applyTheme('dark')
+    assert.equal(document.documentElement.dataset.theme, 'dark')
+    assert.equal(document.documentElement.style.colorScheme, 'dark')
+  })
+
+  it('applyTheme keeps dark color-scheme on Windows desktop for Bright captions', async () => {
+    const win = installDom()
+    let overlayCalls = 0
+    Object.defineProperty(win, 'celloDesktop', {
+      value: {
+        isDesktop: true,
+        platform: 'win32',
+        assertTitleBarOverlay: async () => {
+          overlayCalls += 1
+          return { ok: true, applied: true }
+        },
+      },
+      configurable: true,
+    })
+    const { applyTheme } = await import('./settings.ts')
+    applyTheme('bright')
+    assert.equal(document.documentElement.dataset.theme, 'bright')
+    assert.equal(document.documentElement.style.colorScheme, 'dark')
+    assert.equal(overlayCalls, 1)
+    applyTheme('dark')
+    assert.equal(document.documentElement.style.colorScheme, 'dark')
+    assert.equal(overlayCalls, 2)
   })
 })

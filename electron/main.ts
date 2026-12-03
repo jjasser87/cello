@@ -399,6 +399,22 @@ const TITLE_BAR_OVERLAY_HEIGHT = 32
 const MAC_TRAFFIC_LIGHT_POSITION = { x: 12, y: 12 } as const
 
 /**
+ * Windows/Linux WCO caption strip — always charcoal with light icons, even when
+ * the app Bright theme is on (do not follow the cream shell).
+ */
+function darkTitleBarOverlay(): {
+  color: string
+  symbolColor: string
+  height: number
+} {
+  return {
+    color: WINDOW_CHROME_BG,
+    symbolColor: WINDOW_CHROME_FG,
+    height: TITLE_BAR_OVERLAY_HEIGHT,
+  }
+}
+
+/**
  * Default: true frameless window (`frame: false`) + native overlay min/max/close.
  * Opt out with CELLO_NATIVE_FRAME=1 for the normal OS frame.
  *
@@ -434,11 +450,25 @@ function windowChromeOptions(): BrowserWindowConstructorOptions {
   return {
     frame: false,
     titleBarStyle: 'hidden',
-    titleBarOverlay: {
-      color: WINDOW_CHROME_BG,
-      symbolColor: WINDOW_CHROME_FG,
-      height: TITLE_BAR_OVERLAY_HEIGHT,
-    },
+    titleBarOverlay: darkTitleBarOverlay(),
+  }
+}
+
+/**
+ * Re-pin WCO caption colors to charcoal. Bright theme sets `color-scheme: light`
+ * in the renderer, which can make Chromium restyle the overlay — call this after
+ * theme apply so minimize/maximize/close stay dark with light icons on Windows.
+ */
+function assertDarkTitleBarOverlay(win: BrowserWindow | null): boolean {
+  if (!win || win.isDestroyed()) return false
+  if (nativeFrameRequested()) return false
+  if (process.platform === 'darwin') return false
+  if (typeof win.setTitleBarOverlay !== 'function') return false
+  try {
+    win.setTitleBarOverlay(darkTitleBarOverlay())
+    return true
+  } catch {
+    return false
   }
 }
 
@@ -506,6 +536,12 @@ function registerWindowIpc() {
   ipcMain.handle('cello:window-close', (event) => {
     windowFromEvent(event)?.close()
     return { ok: true as const }
+  })
+
+  // Keep Windows/Linux caption controls charcoal when Bright theme is on.
+  ipcMain.handle('cello:assert-title-bar-overlay', (event) => {
+    const ok = assertDarkTitleBarOverlay(windowFromEvent(event))
+    return { ok: true as const, applied: ok }
   })
 }
 
