@@ -170,26 +170,23 @@ export function saveSettings(partial: Partial<AppSettings>): AppSettings {
 /**
  * Apply theme to `<html>` so CSS `[data-theme]` and `color-scheme` update.
  *
- * On Windows desktop, keep root `color-scheme: dark` even for Bright so the
- * frameless Window Controls Overlay (min/max/close) stays a charcoal block with
- * light icons — Chromium otherwise restyles that strip with the light scheme.
- * Bright palette still comes from `[data-theme='bright']` tokens.
+ * On Windows/Linux desktop, also sync the frameless Window Controls Overlay
+ * (min/max/close) via `assertTitleBarOverlay`: Bright → light strip + dark
+ * icons; Dark → charcoal + light icons.
  */
 export function applyTheme(theme: AppTheme): void {
   if (typeof document === 'undefined') return
   const root = document.documentElement
   root.dataset.theme = theme
+  root.style.colorScheme = theme === 'bright' ? 'light' : 'dark'
 
   const desktop =
     typeof window !== 'undefined' && window.celloDesktop?.isDesktop
       ? window.celloDesktop
       : null
-  const pinDarkCaption = desktop?.platform === 'win32'
-  root.style.colorScheme =
-    theme === 'bright' && !pinDarkCaption ? 'light' : 'dark'
 
-  // Re-assert overlay colors after scheme flips (Windows/Linux WCO).
+  // Sync WCO caption colors with Dark / Bright (Windows/Linux).
   if (typeof desktop?.assertTitleBarOverlay === 'function') {
-    void desktop.assertTitleBarOverlay()
+    void desktop.assertTitleBarOverlay(theme)
   }
 }

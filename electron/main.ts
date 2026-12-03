@@ -398,20 +398,37 @@ const TITLE_BAR_OVERLAY_HEIGHT = 32
  */
 const MAC_TRAFFIC_LIGHT_POSITION = { x: 12, y: 12 } as const
 
+/** Bright theme shell — match `[data-theme='bright']` --bg / --ink. */
+const WINDOW_CHROME_BRIGHT_BG = '#f3efe6'
+const WINDOW_CHROME_BRIGHT_FG = '#1c1812'
+
+type TitleBarTheme = 'dark' | 'bright'
+
 /**
- * Windows/Linux WCO caption strip — always charcoal with light icons, even when
- * the app Bright theme is on (do not follow the cream shell).
+ * Windows/Linux WCO caption strip colors.
+ * Dark → charcoal + light icons; Bright → cream shell + dark icons.
  */
-function darkTitleBarOverlay(): {
+function titleBarOverlayFor(theme: TitleBarTheme = 'dark'): {
   color: string
   symbolColor: string
   height: number
 } {
+  if (theme === 'bright') {
+    return {
+      color: WINDOW_CHROME_BRIGHT_BG,
+      symbolColor: WINDOW_CHROME_BRIGHT_FG,
+      height: TITLE_BAR_OVERLAY_HEIGHT,
+    }
+  }
   return {
     color: WINDOW_CHROME_BG,
     symbolColor: WINDOW_CHROME_FG,
     height: TITLE_BAR_OVERLAY_HEIGHT,
   }
+}
+
+function normalizeTitleBarTheme(raw: unknown): TitleBarTheme {
+  return raw === 'bright' ? 'bright' : 'dark'
 }
 
 /**
@@ -446,26 +463,35 @@ function windowChromeOptions(): BrowserWindowConstructorOptions {
 
   // Windows / Linux: frameless + Window Controls Overlay for min/max/close.
   // thickFrame stays enabled on win32 so edge-resize works; the renderer
-  // fills that size instead of hugging the cell cluster.
+  // fills that size instead of hugging the cell cluster. Seed overlay from
+  // saved theme so Bright does not flash a dark caption before applyTheme.
+  const saved = readJsonFileSync(userDataFile(DESKTOP_SETTINGS_FILE))
+  const theme = normalizeTitleBarTheme(saved?.theme)
   return {
     frame: false,
     titleBarStyle: 'hidden',
-    titleBarOverlay: darkTitleBarOverlay(),
+    titleBarOverlay: titleBarOverlayFor(theme),
+    ...(theme === 'bright' ? { backgroundColor: WINDOW_CHROME_BRIGHT_BG } : {}),
   }
 }
 
 /**
- * Re-pin WCO caption colors to charcoal. Bright theme sets `color-scheme: light`
- * in the renderer, which can make Chromium restyle the overlay — call this after
- * theme apply so minimize/maximize/close stay dark with light icons on Windows.
+ * Apply WCO caption colors for the current app theme. Call after theme flips so
+ * Bright gets a light caption strip (dark icons) and Dark stays charcoal.
  */
-function assertDarkTitleBarOverlay(win: BrowserWindow | null): boolean {
+function applyTitleBarOverlay(
+  win: BrowserWindow | null,
+  theme: TitleBarTheme,
+): boolean {
   if (!win || win.isDestroyed()) return false
   if (nativeFrameRequested()) return false
   if (process.platform === 'darwin') return false
   if (typeof win.setTitleBarOverlay !== 'function') return false
   try {
-    win.setTitleBarOverlay(darkTitleBarOverlay())
+    win.setTitleBarOverlay(titleBarOverlayFor(theme))
+    win.setBackgroundColor(
+      theme === 'bright' ? WINDOW_CHROME_BRIGHT_BG : WINDOW_CHROME_BG,
+    )
     return true
   } catch {
     return false
@@ -538,10 +564,15 @@ function registerWindowIpc() {
     return { ok: true as const }
   })
 
-  // Keep Windows/Linux caption controls charcoal when Bright theme is on.
-  ipcMain.handle('cello:assert-title-bar-overlay', (event) => {
-    const ok = assertDarkTitleBarOverlay(windowFromEvent(event))
-    return { ok: true as const, applied: ok }
+  // Sync Windows/Linux caption controls with Dark / Bright theme.
+  ipcMain.handle('cello:assert-title-bar-overlay', (event, payload: unknown) => {
+    const body =
+      payload && typeof payload === 'object'
+        ? (payload as Record<string, unknown>)
+        : {}
+    const theme = normalizeTitleBarTheme(body.theme)
+    const ok = applyTitleBarOverlay(windowFromEvent(event), theme)
+    return { ok: true as const, applied: ok, theme }
   })
 }
 
