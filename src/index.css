@@ -871,32 +871,48 @@ html.is-desktop .workspace {
   background: color-mix(in srgb, var(--wood) 24%, transparent);
 }
 
-.code-diff-removal {
-  position: absolute;
-  left: 0;
-  right: 0;
-  height: 3px;
-  background: linear-gradient(
-    to right,
-    var(--danger) 0%,
-    color-mix(in srgb, var(--danger) 70%, transparent) 70%,
-    transparent 100%
-  );
-  opacity: 0.95;
-  box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent);
-  pointer-events: auto;
-  cursor: help;
+/* Syntax-layer wraps — stronger than the underlay alone. */
+.tok-diff-line {
+  display: inline;
+  border-radius: 2px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
 }
 
-.code-diff-removal::before {
-  content: '−';
+.tok-diff-line-add {
+  background: color-mix(in srgb, var(--add) 100%, transparent);
+  box-shadow: inset 3px 0 0 var(--wood-bright);
+}
+
+.tok-diff-line-change {
+  background: color-mix(in srgb, var(--wood) 32%, transparent);
+  box-shadow: inset 3px 0 0 var(--wood);
+}
+
+/*
+ * Deletion point marker in the editor gutter pad. Removed line text itself
+ * lives in the history-diff banner (older History picks are mostly removals;
+ * a 3px rule alone was invisible).
+ */
+.code-diff-removal-anchor {
   position: absolute;
-  left: 0.35rem;
-  top: -0.55rem;
-  font-size: 0.65rem;
-  line-height: 1;
+  left: 0.2rem;
+  z-index: 3;
+  min-width: 1.35rem;
+  height: 1.15rem;
+  padding: 0 0.28rem;
+  border-radius: 3px;
+  border: 1px solid color-mix(in srgb, var(--danger) 55%, transparent);
+  background: color-mix(in srgb, var(--danger) 28%, var(--bg-code));
   color: var(--danger);
   font-family: var(--font-mono);
+  font-size: 0.65rem;
+  font-weight: 600;
+  line-height: 1.15rem;
+  text-align: center;
+  pointer-events: auto;
+  cursor: help;
+  box-shadow: 0 1px 6px var(--shadow-strong);
 }
 
 .history-diff-banner {
@@ -905,10 +921,10 @@ html.is-desktop .workspace {
   right: 0.55rem;
   z-index: 4;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   gap: 0.45rem;
-  max-width: calc(100% - 1.2rem);
-  padding: 0.22rem 0.4rem 0.22rem 0.55rem;
+  max-width: min(36rem, calc(100% - 1.2rem));
+  padding: 0.35rem 0.45rem 0.35rem 0.55rem;
   border-radius: 6px;
   border: 1px solid var(--line-strong);
   background: color-mix(in srgb, var(--bg-elevated) 88%, var(--wood) 12%);
@@ -919,10 +935,35 @@ html.is-desktop .workspace {
   box-shadow: 0 4px 14px var(--shadow-strong);
 }
 
+.history-diff-banner-body {
+  min-width: 0;
+  flex: 1 1 auto;
+  display: flex;
+  flex-direction: column;
+  gap: 0.3rem;
+}
+
 .history-diff-banner-text {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.history-diff-removed-preview {
+  margin: 0;
+  padding: 0.3rem 0.4rem;
+  border-radius: 4px;
+  border: 1px solid color-mix(in srgb, var(--danger) 40%, transparent);
+  background: color-mix(in srgb, var(--danger) 14%, var(--bg-code));
+  color: var(--ink-soft);
+  font-family: var(--font-mono);
+  font-size: 0.72rem;
+  line-height: 1.4;
+  white-space: pre-wrap;
+  overflow: auto;
+  max-height: 7.5rem;
 }
 
 .history-diff-dismiss {
