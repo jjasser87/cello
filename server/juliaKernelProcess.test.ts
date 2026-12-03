@@ -6,6 +6,7 @@ import { findJulia } from './findJulia.ts'
 import {
   buildJuliaWorkerEnv,
   JuliaKernelProcess,
+  juliaWorkerArgs,
   normalizeJuliaSource,
   resolveJuliaKernelPaths,
 } from './juliaKernelProcess.ts'
@@ -25,6 +26,15 @@ describe('resolveJuliaKernelPaths', () => {
     const paths = resolveJuliaKernelPaths({ root, workerPath: worker })
     assert.equal(paths.root, root)
     assert.equal(paths.worker, worker)
+  })
+})
+
+describe('juliaWorkerArgs', () => {
+  it('includes --compile=min so ready is not blocked on full worker compile', () => {
+    const args = juliaWorkerArgs('/tmp/worker.jl')
+    assert.ok(args.includes('--compile=min'))
+    assert.ok(args.includes('--project='))
+    assert.equal(args[args.length - 1], '/tmp/worker.jl')
   })
 })
 
