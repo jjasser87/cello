@@ -831,6 +831,118 @@ html.is-desktop .workspace {
   box-shadow: 0 0 0 1px color-mix(in srgb, var(--wood) 45%, transparent);
 }
 
+/*
+ * History restore decorations — full-width line backgrounds + removal
+ * anchors under the highlight layer (scroll synced with the textarea).
+ */
+.code-diff-layer {
+  position: absolute;
+  inset: 0;
+  z-index: 0;
+  overflow: hidden;
+  pointer-events: none;
+  scrollbar-width: none;
+}
+
+.code-diff-layer::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.code-diff-layer-inner {
+  position: relative;
+  width: 100%;
+  min-width: 80ch;
+  pointer-events: none;
+}
+
+.code-diff-line {
+  position: absolute;
+  left: 0;
+  right: 0;
+  pointer-events: none;
+}
+
+.code-diff-line-add {
+  background: var(--add);
+}
+
+.code-diff-line-change {
+  background: color-mix(in srgb, var(--wood) 24%, transparent);
+}
+
+.code-diff-removal {
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 3px;
+  background: linear-gradient(
+    to right,
+    var(--danger) 0%,
+    color-mix(in srgb, var(--danger) 70%, transparent) 70%,
+    transparent 100%
+  );
+  opacity: 0.95;
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--danger) 40%, transparent);
+  pointer-events: auto;
+  cursor: help;
+}
+
+.code-diff-removal::before {
+  content: '−';
+  position: absolute;
+  left: 0.35rem;
+  top: -0.55rem;
+  font-size: 0.65rem;
+  line-height: 1;
+  color: var(--danger);
+  font-family: var(--font-mono);
+}
+
+.history-diff-banner {
+  position: absolute;
+  top: 0.45rem;
+  right: 0.55rem;
+  z-index: 4;
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  max-width: calc(100% - 1.2rem);
+  padding: 0.22rem 0.4rem 0.22rem 0.55rem;
+  border-radius: 6px;
+  border: 1px solid var(--line-strong);
+  background: color-mix(in srgb, var(--bg-elevated) 88%, var(--wood) 12%);
+  color: var(--ink-soft);
+  font-size: 0.68rem;
+  line-height: 1.3;
+  pointer-events: auto;
+  box-shadow: 0 4px 14px var(--shadow-strong);
+}
+
+.history-diff-banner-text {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.history-diff-dismiss {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 0.12rem 0.4rem;
+  border-radius: 4px;
+  border: 1px solid var(--line);
+  background: transparent;
+  color: var(--ink);
+  font: inherit;
+  font-size: 0.65rem;
+  cursor: pointer;
+}
+
+.history-diff-dismiss:hover {
+  border-color: var(--wood);
+  color: var(--wood-text-bright);
+}
+
 /* Floating lint message when hovering a highlight through the textarea. */
 .code-lint-tooltip {
   position: absolute;

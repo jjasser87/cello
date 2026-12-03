@@ -376,6 +376,8 @@ export default function App() {
             }
             onSelectChild={(cellId) => api.selectCell(cellId)}
             revealRequest={codeReveal}
+            historyCodeDiff={state.historyCodeDiff}
+            onClearHistoryDiff={api.clearHistoryCodeDiff}
             onChange={api.updateActiveCode}
             onRename={(name) => api.renameCell(activeCell.id, name)}
             onRun={() => void api.runCell(activeCell.id)}

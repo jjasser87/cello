@@ -101,6 +101,7 @@ import {
   sourceCodeForPlot,
   sourceCodeForTable,
 } from '../lib/panelRestore'
+import { historyCodeDiffFromRestore } from '../lib/historyDiff'
 import { loadWorkspace, loadWorkspaceUi, saveWorkspace } from '../lib/storage'
 import type {
   Cell,
@@ -150,6 +151,7 @@ function buildFromProject(
     saveOutputs: false,
     hideSidecar: true,
     flowMermaid: null,
+    historyCodeDiff: null,
   }
 }
 
@@ -195,6 +197,7 @@ function buildFresh(language: KernelLanguage = 'r', name = defaultProjectName())
     saveOutputs: false,
     hideSidecar: true,
     flowMermaid: null,
+    historyCodeDiff: null,
   }
 }
 
@@ -312,6 +315,7 @@ function applyRunToState(
           }
         : item,
     ),
+    historyCodeDiff: null,
     history,
     historyIndex: historyIndex >= 0 ? historyIndex : history.length - 1,
     plots,
@@ -375,6 +379,7 @@ export function useWorkspace() {
       saveOutputs: false,
       hideSidecar: true,
       flowMermaid: state.flowMermaid,
+      historyCodeDiff: null,
     }),
     [
       state.cells,
@@ -525,6 +530,11 @@ export function useWorkspace() {
           ? prev.history.findIndex((entry) => entry.id === latestHistory.id)
           : -1,
         env: envForLanguage(prev.envByLanguage, displayLang),
+        // Diff marks are for the restored cell — leave when jumping away.
+        historyCodeDiff:
+          prev.historyCodeDiff && prev.historyCodeDiff.cellId === cellId
+            ? prev.historyCodeDiff
+            : null,
       }
     })
   }, [])
@@ -540,8 +550,14 @@ export function useWorkspace() {
             ? { ...cell, code, status: 'idle', error: undefined }
             : cell,
         ),
+        // Typing dismisses history diff decorations.
+        historyCodeDiff: null,
       }
     })
+  }, [])
+
+  const clearHistoryCodeDiff = useCallback(() => {
+    setState((prev) => (prev.historyCodeDiff ? { ...prev, historyCodeDiff: null } : prev))
   }, [])
 
   const renameCell = useCallback((cellId: string, name: string) => {
@@ -754,6 +770,7 @@ export function useWorkspace() {
         activePanel: 'cells',
         sidePanelOpen: false,
         flowMermaid: null,
+        historyCodeDiff: null,
       }
     })
     if (isProcessLanguage(language)) {
@@ -1818,17 +1835,20 @@ export function useWorkspace() {
         return {
           ...prev,
           historyIndex: index,
+          historyCodeDiff: null,
           consoleLines: [
             ...prev.consoleLines,
             `warn: cannot restore — cell "${entry.cellName}" no longer exists`,
           ].slice(-200),
         }
       }
+      const before = prev.cells.find((cell) => cell.id === entry.cellId)?.code ?? ''
       return {
         ...prev,
         historyIndex: index,
         activeCellId: entry.cellId,
         cells: restoreCellCode(prev.cells, entry.cellId, entry.code),
+        historyCodeDiff: historyCodeDiffFromRestore(entry.cellId, before, entry.code),
       }
     })
   }, [])
@@ -1841,16 +1861,19 @@ export function useWorkspace() {
       if (!cellExists) {
         return {
           ...prev,
+          historyCodeDiff: null,
           consoleLines: [
             ...prev.consoleLines,
             `warn: cannot restore — cell "${entry.cellName}" no longer exists`,
           ].slice(-200),
         }
       }
+      const before = prev.cells.find((cell) => cell.id === entry.cellId)?.code ?? ''
       return {
         ...prev,
         cells: restoreCellCode(prev.cells, entry.cellId, entry.code),
         activeCellId: entry.cellId,
+        historyCodeDiff: historyCodeDiffFromRestore(entry.cellId, before, entry.code),
       }
     })
   }, [])
@@ -1871,12 +1894,15 @@ export function useWorkspace() {
           ].slice(-200),
         }
       }
+      const before = prev.cells.find((cell) => cell.id === next.activeCellId)?.code ?? ''
+      const after = next.cells.find((cell) => cell.id === next.activeCellId)?.code ?? before
       const dropped =
         prev.history.filter((e) => e.cellId === next.activeCellId).length -
         next.history.filter((e) => e.cellId === next.activeCellId).length
       return {
         ...prev,
         ...next,
+        historyCodeDiff: historyCodeDiffFromRestore(next.activeCellId, before, after),
         consoleLines: [
           ...prev.consoleLines,
           dropped > 0
@@ -1893,6 +1919,7 @@ export function useWorkspace() {
       const plot = prev.plots.find((item) => item.id === plotId)
       if (!plot) return prev
       const source = sourceCodeForPlot(plot, prev.history)
+      const before = prev.cells.find((cell) => cell.id === plot.cellId)?.code ?? ''
       const historyIndex = plot.historyId
         ? prev.history.findIndex((entry) => entry.id === plot.historyId)
         : prev.history.findIndex((entry) => entry.plotId === plot.id)
@@ -1902,6 +1929,7 @@ export function useWorkspace() {
         activeCellId: plot.cellId,
         cells: source ? restoreCellCode(prev.cells, plot.cellId, source) : prev.cells,
         historyIndex: historyIndex >= 0 ? historyIndex : prev.historyIndex,
+        historyCodeDiff: historyCodeDiffFromRestore(plot.cellId, before, source),
       }
     })
   }, [])
@@ -1912,6 +1940,7 @@ export function useWorkspace() {
       const table = prev.tables.find((item) => item.id === tableId)
       if (!table) return prev
       const source = sourceCodeForTable(table, prev.history)
+      const before = prev.cells.find((cell) => cell.id === table.cellId)?.code ?? ''
       const historyIndex = table.historyId
         ? prev.history.findIndex((entry) => entry.id === table.historyId)
         : prev.history.findIndex((entry) => entry.dataId === table.id)
@@ -1921,6 +1950,7 @@ export function useWorkspace() {
         activeCellId: table.cellId,
         cells: source ? restoreCellCode(prev.cells, table.cellId, source) : prev.cells,
         historyIndex: historyIndex >= 0 ? historyIndex : prev.historyIndex,
+        historyCodeDiff: historyCodeDiffFromRestore(table.cellId, before, source),
       }
     })
   }, [])
@@ -1931,6 +1961,7 @@ export function useWorkspace() {
       const entry = prev.consoleEntries.find((item) => item.id === consoleId)
       if (!entry) return prev
       const source = sourceCodeForConsole(entry, prev.history)
+      const before = prev.cells.find((cell) => cell.id === entry.cellId)?.code ?? ''
       const historyIndex = entry.historyId
         ? prev.history.findIndex((item) => item.id === entry.historyId)
         : -1
@@ -1940,6 +1971,7 @@ export function useWorkspace() {
         activeCellId: entry.cellId,
         cells: source ? restoreCellCode(prev.cells, entry.cellId, source) : prev.cells,
         historyIndex: historyIndex >= 0 ? historyIndex : prev.historyIndex,
+        historyCodeDiff: historyCodeDiffFromRestore(entry.cellId, before, source),
       }
     })
   }, [])
@@ -1950,6 +1982,7 @@ export function useWorkspace() {
       const plot = prev.plots.find((item) => item.id === plotId)
       if (!plot) return prev
       const source = sourceCodeForPlot(plot, prev.history)
+      const before = prev.cells.find((cell) => cell.id === plot.cellId)?.code ?? ''
       const result = applyTypedHistoryRevert({
         items: prev.plots,
         keepId: plotId,
@@ -1971,6 +2004,7 @@ export function useWorkspace() {
         activeCellId: result.activeCellId,
         historyIndex:
           result.historyIndex >= 0 ? result.historyIndex : prev.historyIndex,
+        historyCodeDiff: historyCodeDiffFromRestore(plot.cellId, before, source),
         consoleLines: [
           ...prev.consoleLines,
           dropped > 0
@@ -1987,6 +2021,7 @@ export function useWorkspace() {
       const table = prev.tables.find((item) => item.id === tableId)
       if (!table) return prev
       const source = sourceCodeForTable(table, prev.history)
+      const before = prev.cells.find((cell) => cell.id === table.cellId)?.code ?? ''
       const result = applyTypedHistoryRevert({
         items: prev.tables,
         keepId: tableId,
@@ -2008,6 +2043,7 @@ export function useWorkspace() {
         activeCellId: result.activeCellId,
         historyIndex:
           result.historyIndex >= 0 ? result.historyIndex : prev.historyIndex,
+        historyCodeDiff: historyCodeDiffFromRestore(table.cellId, before, source),
         consoleLines: [
           ...prev.consoleLines,
           dropped > 0
@@ -2024,6 +2060,7 @@ export function useWorkspace() {
       const entry = prev.consoleEntries.find((item) => item.id === consoleId)
       if (!entry) return prev
       const source = sourceCodeForConsole(entry, prev.history)
+      const before = prev.cells.find((cell) => cell.id === entry.cellId)?.code ?? ''
       const result = applyTypedHistoryRevert({
         items: prev.consoleEntries,
         keepId: consoleId,
@@ -2045,6 +2082,7 @@ export function useWorkspace() {
         activeCellId: result.activeCellId,
         historyIndex:
           result.historyIndex >= 0 ? result.historyIndex : prev.historyIndex,
+        historyCodeDiff: historyCodeDiffFromRestore(entry.cellId, before, source),
         consoleLines: [
           ...prev.consoleLines,
           dropped > 0
@@ -2092,6 +2130,7 @@ export function useWorkspace() {
       activePanel: 'cells',
       sidePanelOpen: false,
       flowMermaid: null,
+      historyCodeDiff: null,
       meta: { ...prev.meta, updatedAt: Date.now() },
     }))
   }, [])
@@ -2287,6 +2326,7 @@ export function useWorkspace() {
     setHistoryIndex,
     restoreHistoryCode,
     revertCodeHistory,
+    clearHistoryCodeDiff,
     setActivePlotId,
     setActiveTableId,
     setActiveConsoleId,

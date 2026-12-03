@@ -100,6 +100,7 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
               </div>
               <div className="side-panel-fade" aria-hidden="true" />
             </div>
+            {state.activePanel === 'cells' && <CodeHistoryBar api={api} />}
             {state.activePanel === 'plot' && <PlotHistoryBar api={api} />}
             {state.activePanel === 'data' && <DataHistoryBar api={api} />}
             {state.activePanel === 'console' && <ConsoleHistoryBar api={api} />}
@@ -132,7 +133,10 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
 
 function PanelHeader({ panel, onCollapse }: { panel: PanelId; onCollapse: () => void }) {
   const titles: Record<PanelId, { title: string; blurb: string }> = {
-    cells: { title: 'Cells', blurb: 'Order determines script flow.' },
+    cells: {
+      title: 'Cells',
+      blurb: 'Order determines script flow — code history at the bottom.',
+    },
     explain: { title: 'Explain', blurb: 'Purpose doc for this cell.' },
     plot: { title: 'Plot', blurb: 'Output for the selected cell — history at the bottom.' },
     files: { title: 'Files', blurb: 'Project tree.' },
@@ -249,6 +253,57 @@ function CellsPanel({ api }: SidePanelProps) {
 function historyOptionLabel(index: number, total: number, stamp: number, detail?: string) {
   const base = `#${index + 1}/${total} · ${formatPanelTimestamp(stamp)}`
   return detail ? `${base} · ${detail}` : base
+}
+
+function CodeHistoryBar({ api }: SidePanelProps) {
+  const { state, setHistoryIndex, revertCodeHistory } = api
+  const scope = new Set(artifactScopeIds(state.cells, state.activeCellId))
+  const cellHistory = state.history.filter((entry) => scope.has(entry.cellId))
+  if (cellHistory.length === 0) return null
+
+  const current =
+    state.historyIndex >= 0 ? state.history[state.historyIndex] : undefined
+  let localIndex = cellHistory.length - 1
+  if (current && scope.has(current.cellId)) {
+    const match = cellHistory.findIndex((entry) => entry.id === current.id)
+    if (match >= 0) localIndex = match
+  }
+  const entry = cellHistory[localIndex]
+  if (!entry) return null
+
+  const options = cellHistory
+    .map((item, index) => {
+      const preview = item.code.trim().split('\n')[0]?.slice(0, 36) || '(empty)'
+      return {
+        id: item.id,
+        label: historyOptionLabel(
+          index,
+          cellHistory.length,
+          item.timestamp,
+          item.status === 'error' ? `err · ${preview}` : preview,
+        ),
+      }
+    })
+    .reverse()
+
+  return (
+    <PanelHistorySelect
+      ariaLabel="Code history for this cell"
+      options={options}
+      value={entry.id}
+      onSelect={(id) => {
+        const globalIndex = state.history.findIndex((item) => item.id === id)
+        if (globalIndex >= 0) setHistoryIndex(globalIndex)
+      }}
+      onRevert={() => revertCodeHistory(entry.id)}
+      canRevert={localIndex >= 0 && localIndex < cellHistory.length - 1}
+      revertTitle={
+        localIndex >= 0 && localIndex < cellHistory.length - 1
+          ? 'Restore this source and delete every newer code history entry for this cell'
+          : 'Already at the latest code version'
+      }
+    />
+  )
 }
 
 function PlotVisual({ plot, large = false }: { plot: PlotSpec; large?: boolean }) {
