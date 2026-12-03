@@ -68,6 +68,14 @@ import {
   starterScript,
 } from '../lib/script'
 import {
+  emptyEnvByLanguage,
+  envForLanguage,
+  resolveEnvDisplayLanguage,
+  withLanguageEnv,
+  withLanguageEnvBatch,
+} from '../lib/envByLanguage'
+import { showSidecarForOpen } from '../lib/folderOpenListing'
+import {
   childrenOf,
   codeCellsInOrder,
   expandAncestors,
@@ -131,6 +139,7 @@ function buildFromProject(
     consoleEntries: [],
     activeConsoleId: null,
     env: [],
+    envByLanguage: emptyEnvByLanguage(),
     consoleLines: extras?.consoleLines ?? ['Ready. Run a cell with ⌘/Ctrl+Enter.'],
     files: project.files.length > 0 ? project.files : defaultProjectFiles(project.meta.name, project.language),
     meta: project.meta,
@@ -175,6 +184,7 @@ function buildFresh(language: KernelLanguage = 'r', name = defaultProjectName())
     consoleEntries: [],
     activeConsoleId: null,
     env: [],
+    envByLanguage: emptyEnvByLanguage(),
     consoleLines: ['Ready. Run a cell with ⌘/Ctrl+Enter.'],
     files: defaultProjectFiles(name, language),
     meta: { name, createdAt: now, updatedAt: now },
@@ -231,9 +241,12 @@ function applyRunToState(
     cellName: string
     code: string
     result: RunArtifacts
+    /** Kernel that produced `result.env` — keeps sibling language caches. */
+    language: KernelLanguage
   },
 ): WorkspaceState {
-  const { cellId, cellName, code, result } = args
+  const { cellId, cellName, code, result, language } = args
+  const envState = withLanguageEnv(prev.envByLanguage, language, result.env, language)
   const previousEntry = [...prev.history].reverse().find((entry) => entry.cellId === cellId)
   const previousPlot = latestPanelItemForCell(prev.plots, cellId)
   const previousTable = latestPanelItemForCell(prev.tables, cellId)
@@ -306,7 +319,8 @@ function applyRunToState(
     activeTableId: cellTableId,
     consoleEntries,
     activeConsoleId: packaged.consoleEntry.id,
-    env: result.env,
+    env: envState.env,
+    envByLanguage: envState.envByLanguage,
     consoleLines: [
       ...prev.consoleLines,
       `▸ ${cellName}`,
@@ -347,6 +361,7 @@ export function useWorkspace() {
       consoleEntries: [] as WorkspaceState['consoleEntries'],
       activeConsoleId: null,
       env: [] as WorkspaceState['env'],
+      envByLanguage: emptyEnvByLanguage(),
       consoleLines: [] as string[],
       // localStorage stays memory-mode; never persist a live disk listing.
       files:
@@ -482,6 +497,9 @@ export function useWorkspace() {
       )
       const cellHistory = prev.history.filter((entry) => artifactIds.has(entry.cellId))
       const latestHistory = cellHistory[cellHistory.length - 1]
+      // Env follows the selected cell's kernel — do not keep a sibling language's
+      // last-run snapshot (that looked like Cello "deleted" the environment).
+      const displayLang = resolveEnvDisplayLanguage(selected, cells, prev.language)
       return {
         ...prev,
         cells,
@@ -494,6 +512,7 @@ export function useWorkspace() {
         historyIndex: latestHistory
           ? prev.history.findIndex((entry) => entry.id === latestHistory.id)
           : -1,
+        env: envForLanguage(prev.envByLanguage, displayLang),
       }
     })
   }, [])
@@ -715,6 +734,7 @@ export function useWorkspace() {
         tables: [],
         consoleEntries: [],
         env: [],
+        envByLanguage: emptyEnvByLanguage(),
         activePlotId: null,
         activeTableId: null,
         activeConsoleId: null,
@@ -918,19 +938,6 @@ export function useWorkspace() {
       return { ok: false, error: parsed.error }
     }
 
-    const listed = await listProjectFolder(picked.root, { showSidecar: false })
-    const folderName = folderDisplayName(picked.root)
-    const diskFiles = listed.ok
-      ? diskEntriesToProjectFiles(folderName, listed.entries, { showSidecar: false })
-      : [
-          {
-            id: 'disk:',
-            name: folderName,
-            kind: 'folder' as const,
-            children: [{ id: `disk:${MANIFEST_NAME}`, name: MANIFEST_NAME, kind: 'file' as const }],
-          },
-        ]
-
     // Existing folders may have scriptPath pointing at cello.json (File panel click).
     // Normalize so Active script / Save target the language source without a new folder.
     const normalizedScriptPath = normalizeFolderScriptPath(
@@ -949,8 +956,10 @@ export function useWorkspace() {
       await setKernelProjectCwd(null)
     }
 
-    // Restore structure B sidecar: history always; runs when previously saved.
-    const [historyFile, uiFile, artifactsFile] = picked.root.startsWith('web:')
+    // Restore structure B sidecar first so the disk listing can honor
+    // ui.json `hideSidecar` (polyglot demo sets false so `.cello/` is visible).
+    const isWebRoot = picked.root.startsWith('web:')
+    const [historyFile, uiFile, artifactsFile] = isWebRoot
       ? [
           { ok: false as const, error: 'web' },
           { ok: false as const, error: 'web' },
@@ -966,8 +975,24 @@ export function useWorkspace() {
       uiText: uiFile.ok ? uiFile.text : null,
       artifactsText: artifactsFile.ok ? artifactsFile.text : null,
     })
+    const hideSidecar = sidecar.ui.hideSidecar ?? true
+    const showSidecar = showSidecarForOpen(hideSidecar)
 
-    const isWebRoot = picked.root.startsWith('web:')
+    const folderName = folderDisplayName(picked.root)
+    const listed = isWebRoot
+      ? { ok: false as const, error: 'web' }
+      : await listProjectFolder(picked.root, { showSidecar })
+    const diskFiles = listed.ok
+      ? diskEntriesToProjectFiles(folderName, listed.entries, { showSidecar })
+      : [
+          {
+            id: 'disk:',
+            name: folderName,
+            kind: 'folder' as const,
+            children: [{ id: `disk:${MANIFEST_NAME}`, name: MANIFEST_NAME, kind: 'file' as const }],
+          },
+        ]
+
     setState((prev) => {
       const next = buildFromProject(asV1, {
         kernelStatus: prev.kernelStatus,
@@ -983,6 +1008,8 @@ export function useWorkspace() {
         next.cells.some((cell) => cell.id === sidecar.ui.activeCellId)
           ? sidecar.ui.activeCellId
           : next.activeCellId
+      const activeCell = next.cells.find((cell) => cell.id === activeFromUi)
+      const displayLang = resolveEnvDisplayLanguage(activeCell, next.cells, next.language)
       return {
         ...next,
         files: isWebRoot
@@ -1001,7 +1028,7 @@ export function useWorkspace() {
         filesSource: isWebRoot ? 'virtual' : 'disk',
         scriptPath: normalizedScriptPath,
         saveOutputs: sidecar.ui.saveOutputs ?? false,
-        hideSidecar: sidecar.ui.hideSidecar ?? true,
+        hideSidecar,
         helperDock: sidecar.ui.helperDock ?? next.helperDock,
         flowMermaid:
           typeof sidecar.ui.flowMermaid === 'string' ? sidecar.ui.flowMermaid : null,
@@ -1016,6 +1043,7 @@ export function useWorkspace() {
         activePlotId: sidecar.activePlotId,
         activeTableId: sidecar.activeTableId,
         activeConsoleId: sidecar.activeConsoleId,
+        env: envForLanguage(next.envByLanguage, displayLang),
         meta: {
           ...next.meta,
           name: parsed.project.meta.name || folderName.replace(/^web:/, ''),
@@ -1270,7 +1298,7 @@ export function useWorkspace() {
               logs: [],
               plot: null,
               table: null,
-              env: stateRef.current.env,
+              env: envForLanguage(stateRef.current.envByLanguage, kidLang),
               error: err instanceof Error ? err.message : String(err),
             }
           }
@@ -1281,6 +1309,7 @@ export function useWorkspace() {
               cellName: kid.name,
               code: kid.code,
               result,
+              language: kidLang,
             }),
             activeCellId: kid.id,
           }))
@@ -1328,15 +1357,17 @@ export function useWorkspace() {
           cellName: cell.name,
           code: cell.code,
           result,
+          language: cellLang,
         }),
       )
     } catch (err) {
       const message = err instanceof Error ? err.message : String(err)
+      const cellLang = resolveCellLanguage(cell, snapshot.language)
       const result: RunArtifacts = {
         logs: [],
         plot: null,
         table: null,
-        env: snapshot.env,
+        env: envForLanguage(snapshot.envByLanguage, cellLang),
         error: message,
       }
       setState((prev) =>
@@ -1345,6 +1376,7 @@ export function useWorkspace() {
           cellName: cell.name,
           code: cell.code,
           result,
+          language: cellLang,
         }),
       )
     } finally {
@@ -1460,9 +1492,22 @@ export function useWorkspace() {
             ? historyCursor.findIndex((entry) => entry.id === lastHistoryId)
             : historyCursor.length - 1
 
+          const envUpdates = results.flatMap((result, index) => {
+            const cell = cells[index]
+            if (!cell) return []
+            return [{ language: cellLangs[index] ?? snapshot.language, env: result.env }]
+          })
+          const lastLang =
+            cellLangs[results.length - 1] ??
+            (cells[results.length - 1]
+              ? resolveCellLanguage(cells[results.length - 1], snapshot.language)
+              : snapshot.language)
+          const envState = withLanguageEnvBatch(prev.envByLanguage, envUpdates, lastLang)
+
           return {
             ...prev,
-            env: last?.env ?? [],
+            env: envState.env,
+            envByLanguage: envState.envByLanguage,
             plots,
             tables,
             consoleEntries,
@@ -1475,8 +1520,8 @@ export function useWorkspace() {
             consoleLines: [
               ...prev.consoleLines,
               stopped
-                ? 'R kernel reset. Running all cells in order (stopped on error)…'
-                : 'R kernel reset. Running all cells in order…',
+                ? 'Kernel reset. Running all cells in order (stopped on error)…'
+                : 'Kernel reset. Running all cells in order…',
               ...consoleExtra,
             ].slice(-200),
             activePanel,
@@ -1508,6 +1553,7 @@ export function useWorkspace() {
 
         type Batch = {
           cellId: string
+          language: KernelLanguage
           status: Cell['status']
           error?: string
           historyEntry: HistoryEntry
@@ -1547,7 +1593,7 @@ export function useWorkspace() {
               logs: [],
               plot: null,
               table: null,
-              env: stateRef.current.env,
+              env: envForLanguage(stateRef.current.envByLanguage, cellLang),
               error: err instanceof Error ? err.message : String(err),
             }
           }
@@ -1575,6 +1621,7 @@ export function useWorkspace() {
           )
           batches.push({
             cellId: cell.id,
+            language: cellLang,
             status: result.error ? 'error' : 'ok',
             error: result.error,
             historyEntry: packaged.historyEntry,
@@ -1655,9 +1702,16 @@ export function useWorkspace() {
             ? history.findIndex((entry) => entry.id === last.historyEntry.id)
             : history.length - 1
 
+          const envState = withLanguageEnvBatch(
+            prev.envByLanguage,
+            batches.map((batch) => ({ language: batch.language, env: batch.env })),
+            last?.language ?? snapshot.language,
+          )
+
           return {
             ...prev,
-            env: last?.env ?? [],
+            env: envState.env,
+            envByLanguage: envState.envByLanguage,
             plots,
             tables,
             consoleEntries,
@@ -1725,6 +1779,7 @@ export function useWorkspace() {
     setState((prev) => ({
       ...prev,
       env: [],
+      envByLanguage: emptyEnvByLanguage(),
       plots: [],
       tables: [],
       consoleEntries: [],
@@ -2013,6 +2068,7 @@ export function useWorkspace() {
       tables: [],
       consoleEntries: [],
       env: [],
+      envByLanguage: emptyEnvByLanguage(),
       activePlotId: null,
       activeTableId: null,
       activeConsoleId: null,

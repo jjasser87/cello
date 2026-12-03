@@ -192,7 +192,17 @@ export interface WorkspaceState {
   activeTableId: string | null
   consoleEntries: ConsoleEntry[]
   activeConsoleId: string | null
+  /**
+   * Env panel / completions bindings for the selected cell's kernel.
+   * Derived from `envByLanguage` — do not treat as the only snapshot in
+   * polyglot projects.
+   */
   env: EnvBinding[]
+  /**
+   * Per-kernel Environment snapshots (R / Python / Julia / JS). Running a
+   * Python cell must not clear the cached R bindings (and vice versa).
+   */
+  envByLanguage: Partial<Record<KernelLanguage, EnvBinding[]>>
   consoleLines: string[]
   /** Project file tree shown in the Files ribbon panel (virtual or disk listing). */
   files: ProjectFile[]

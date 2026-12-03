@@ -16,6 +16,8 @@ import {
   isGroupCell,
   visibleCells,
 } from '../../lib/cellGroups'
+import { resolveEnvDisplayLanguage } from '../../lib/envByLanguage'
+import { languageLabel } from '../../lib/script'
 import { useOverflowFade } from '../../hooks/useOverflowFade'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import type { DataTable, EnvBinding, EnvDetail, PanelId, PlotSpec } from '../../types'
@@ -121,7 +123,7 @@ function PanelHeader({ panel, onCollapse }: { panel: PanelId; onCollapse: () => 
     explain: { title: 'Explain', blurb: 'Purpose doc for this cell.' },
     plot: { title: 'Plot', blurb: 'Output for the selected cell — history at the bottom.' },
     files: { title: 'Files', blurb: 'Project tree.' },
-    env: { title: 'Environment', blurb: 'Bindings in the kernel.' },
+    env: { title: 'Environment', blurb: 'Bindings in the selected cell’s kernel.' },
     data: { title: 'Data', blurb: 'Output for the selected cell — history at the bottom.' },
     structure: { title: 'Script flow', blurb: 'Mermaid graph of how cells connect — Edit to customize.' },
     console: { title: 'Console', blurb: 'Output for the selected cell — history at the bottom.' },
@@ -462,7 +464,9 @@ function LineChart({
 }
 
 function EnvPanel({ api }: SidePanelProps) {
-  const { env } = api.state
+  const { env, cells, activeCellId, language } = api.state
+  const active = cells.find((cell) => cell.id === activeCellId)
+  const kernelLabel = languageLabel(resolveEnvDisplayLanguage(active, cells, language))
   const [previewName, setPreviewName] = useState<string | null>(null)
   // Derive against the current snapshot so a removed binding collapses the pane.
   const resolvedPreview = resolveEnvPreviewName(
@@ -471,11 +475,16 @@ function EnvPanel({ api }: SidePanelProps) {
   )
 
   if (env.length === 0) {
-    return <EmptyState text="Environment is empty. Run cells to populate bindings." />
+    return (
+      <EmptyState
+        text={`${kernelLabel} environment is empty. Run cells in this language to populate bindings.`}
+      />
+    )
   }
 
   return (
     <div className="env-panel">
+      <p className="muted small env-kernel-cue">{kernelLabel} kernel</p>
       <table className="data-table env-table">
         <thead>
           <tr>
