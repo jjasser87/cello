@@ -67,6 +67,9 @@ interface CellEditorProps {
   onRun: () => void
   onPrevCell: () => void
   onNextCell: () => void
+  /** Pipeline ends — keep ribbon ←/→ in sync with selection nav (not reorder). */
+  canGoPrev?: boolean
+  canGoNext?: boolean
   /** Compact action icons beside the title. */
   toolbar: ReactNode
   /** Ribbon/panel cluster; height-pinned to the code frame only. */
@@ -117,6 +120,8 @@ export function CellEditor({
   onRun,
   onPrevCell,
   onNextCell,
+  canGoPrev = index > 0,
+  canGoNext = index < total - 1,
   toolbar,
   sidePanel,
 }: CellEditorProps) {
@@ -933,14 +938,14 @@ export function CellEditor({
           type="button"
           className="cell-nav-btn"
           onClick={onPrevCell}
-          disabled={index <= 0}
-          title="Previous cell (Alt+↑)"
+          disabled={!canGoPrev}
+          title="Previous cell"
           aria-label="Previous cell"
         >
           ←
         </button>
         <span className="cell-nav-pos" aria-live="polite">
-          {index + 1}
+          {total === 0 ? 0 : index + 1}
           <span className="cell-nav-sep">/</span>
           {total}
         </span>
@@ -948,8 +953,8 @@ export function CellEditor({
           type="button"
           className="cell-nav-btn"
           onClick={onNextCell}
-          disabled={index >= total - 1}
-          title="Next cell (Alt+↓)"
+          disabled={!canGoNext}
+          title="Next cell"
           aria-label="Next cell"
         >
           →

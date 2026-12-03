@@ -7,8 +7,11 @@ import {
   cellIndexLabel,
   childrenOf,
   codeCellsInOrder,
+  cellNavSequence,
   expandAncestors,
   groupSummary,
+  neighborInPipeline,
+  pipelineNavCells,
   insertCellAfter,
   moveCellAmongSiblings,
   normalizeCellHierarchy,
@@ -106,6 +109,56 @@ describe('cell groups', () => {
       codeCellsInOrder(removed).map((item) => item.id),
       ['top'],
     )
+  })
+
+  it('cellNavSequence expands a collapsed parent so prev/next index is real', () => {
+    const cells = normalizeCellHierarchy([
+      cell({ id: 'top', name: 'Top', code: 't' }),
+      cell({ id: 'g1', name: 'Stage', kind: 'group', collapsed: true }),
+      cell({ id: 'a', name: 'A', parentId: 'g1', code: 'a' }),
+      cell({ id: 'b', name: 'B', parentId: 'g1', code: 'b' }),
+      cell({ id: 'end', name: 'End', code: 'e' }),
+    ])
+    // Naive visible findIndex pretends the hidden child is index 0.
+    assert.equal(visibleCells(cells).findIndex((item) => item.id === 'b'), -1)
+
+    const nav = cellNavSequence(cells, 'b')
+    assert.equal(nav.cells.find((item) => item.id === 'g1')?.collapsed, false)
+    // Expanded stage: pipeline walks subcells, not the stage shell.
+    assert.deepEqual(
+      nav.nav.map((item) => item.id),
+      ['top', 'a', 'b', 'end'],
+    )
+    assert.equal(nav.index, 2)
+    assert.equal(nav.nav[nav.index - 1]?.id, 'a')
+    assert.equal(nav.nav[nav.index + 1]?.id, 'end')
+  })
+
+  it('pipeline nav enters unfolded subcells instead of jumping stages', () => {
+    const expanded = normalizeCellHierarchy([
+      cell({ id: 'top', name: 'Top', code: 't' }),
+      cell({ id: 'g1', name: 'Stage', kind: 'group', collapsed: false }),
+      cell({ id: 'a', name: 'A', parentId: 'g1', code: 'a' }),
+      cell({ id: 'b', name: 'B', parentId: 'g1', code: 'b' }),
+      cell({ id: 'end', name: 'End', code: 'e' }),
+    ])
+    assert.deepEqual(
+      pipelineNavCells(expanded).map((item) => item.id),
+      ['top', 'a', 'b', 'end'],
+    )
+    assert.equal(neighborInPipeline(expanded, 'top', 1), 'a')
+    assert.equal(neighborInPipeline(expanded, 'a', 1), 'b')
+    assert.equal(neighborInPipeline(expanded, 'b', 1), 'end')
+    assert.equal(neighborInPipeline(expanded, 'g1', 1), 'a')
+    assert.equal(neighborInPipeline(expanded, 'g1', -1), 'top')
+
+    const collapsed = toggleGroupCollapsed(expanded, 'g1')
+    assert.deepEqual(
+      pipelineNavCells(collapsed).map((item) => item.id),
+      ['top', 'g1', 'end'],
+    )
+    assert.equal(neighborInPipeline(collapsed, 'top', 1), 'g1')
+    assert.equal(neighborInPipeline(collapsed, 'g1', 1), 'end')
   })
 
   it('scopes panel artifacts to stage children', () => {

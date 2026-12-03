@@ -223,10 +223,10 @@ function CellsPanel({ api }: SidePanelProps) {
               <span className={`status-dot status-${status}`} />
             </div>
             <div className="stack-ops">
-              <button type="button" onClick={() => moveCell(cell.id, -1)} title="Move up">
+              <button type="button" onClick={() => moveCell(cell.id, -1)} title="Move cell up">
                 ↑
               </button>
-              <button type="button" onClick={() => moveCell(cell.id, 1)} title="Move down">
+              <button type="button" onClick={() => moveCell(cell.id, 1)} title="Move cell down">
                 ↓
               </button>
               <button
@@ -412,6 +412,7 @@ function PlotPanel({ api }: SidePanelProps) {
                   if (prev) setActivePlotId(prev.id)
                 }}
                 disabled={localIndex <= 0}
+                title="Previous plot"
                 aria-label="Previous plot"
               >
                 ←
@@ -423,6 +424,7 @@ function PlotPanel({ api }: SidePanelProps) {
                   if (next) setActivePlotId(next.id)
                 }}
                 disabled={localIndex >= cellPlots.length - 1}
+                title="Next plot"
                 aria-label="Next plot"
               >
                 →
@@ -738,6 +740,7 @@ function DataPanel({ api }: SidePanelProps) {
                   if (prev) setActiveTableId(prev.id)
                 }}
                 disabled={localIndex <= 0}
+                title="Previous table"
                 aria-label="Previous table"
               >
                 ←
@@ -749,6 +752,7 @@ function DataPanel({ api }: SidePanelProps) {
                   if (next) setActiveTableId(next.id)
                 }}
                 disabled={localIndex >= cellTables.length - 1}
+                title="Next table"
                 aria-label="Next table"
               >
                 →

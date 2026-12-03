@@ -69,3 +69,5 @@ jobs:
             release/Cello-Portable-*.exe
           if-no-files-found: error
           retention-days: 14
+
+# ci-trigger: noop for path-filtered PR checks
