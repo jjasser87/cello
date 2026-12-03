@@ -14,7 +14,12 @@ import {
   type RDiagnostic,
 } from '../lib/rLint'
 import type { CodeRevealRequest } from './panels/FindPanel'
-import { decorateHistoryDiff } from '../lib/historyDiff'
+import {
+  decorateHistoryDiff,
+  summarizeHistoryDiff,
+  wrapHighlightedDiffLines,
+  type HistoryDiffSummary,
+} from '../lib/historyDiff'
 import type {
   Cell,
   CellStatus,
@@ -429,17 +434,6 @@ export function CellEditor({
     ]
   }, [language, cell.code, caretOffset])
 
-  // Dual-layer highlight: colored <pre> under a transparent textarea (same metrics).
-  const highlighted = highlightHtml(cell.code, language, {
-    diagnostics: language === 'r' && rLintEnabled ? diagnostics : undefined,
-    matchRanges: language === 'r' ? matchRanges : undefined,
-  })
-
-  const lintMarkers = useMemo(
-    () => buildLintMarkers(diagnostics, cell.code),
-    [diagnostics, cell.code],
-  )
-
   const activeHistoryDiff =
     historyCodeDiff && historyCodeDiff.cellId === cell.id && historyCodeDiff.after === cell.code
       ? historyCodeDiff
@@ -451,6 +445,35 @@ export function CellEditor({
         ? decorateHistoryDiff(activeHistoryDiff.before, activeHistoryDiff.after)
         : null,
     [activeHistoryDiff],
+  )
+
+  const historyDiffSummary = useMemo(
+    () => (historyDiffDecor ? summarizeHistoryDiff(historyDiffDecor) : null),
+    [historyDiffDecor],
+  )
+
+  // Dual-layer highlight: colored <pre> under a transparent textarea (same metrics).
+  // When a history restore is active, wrap add/change lines so backgrounds sit
+  // with the syntax layer (older picks are mostly removals — those use the banner).
+  const highlighted = useMemo(() => {
+    const base = highlightHtml(cell.code, language, {
+      diagnostics: language === 'r' && rLintEnabled ? diagnostics : undefined,
+      matchRanges: language === 'r' ? matchRanges : undefined,
+    })
+    if (!historyDiffDecor) return base
+    return wrapHighlightedDiffLines(base, historyDiffDecor.lineKinds)
+  }, [
+    cell.code,
+    language,
+    rLintEnabled,
+    diagnostics,
+    matchRanges,
+    historyDiffDecor,
+  ])
+
+  const lintMarkers = useMemo(
+    () => buildLintMarkers(diagnostics, cell.code),
+    [diagnostics, cell.code],
   )
 
   // When lint markers / diff layer mount/update, align scroll with the live textarea.
@@ -641,19 +664,20 @@ export function CellEditor({
                   {historyDiffDecor.removals.map((removal, index) => (
                     <div
                       key={`diff-rm-${index}-${removal.beforeLine}`}
-                      className="code-diff-removal"
+                      className="code-diff-removal-anchor"
                       style={{
                         top:
                           LINT_PAD_TOP_PX +
-                          removal.beforeLine * LINT_LINE_HEIGHT_PX -
-                          1,
+                          removal.beforeLine * LINT_LINE_HEIGHT_PX,
                       }}
                       title={
                         removal.texts.length === 1
                           ? `Removed: ${removal.texts[0] || '(empty line)'}`
                           : `Removed ${removal.texts.length} lines:\n${removal.texts.join('\n')}`
                       }
-                    />
+                    >
+                      −{removal.texts.length}
+                    </div>
                   ))}
                 </div>
               </div>
@@ -797,11 +821,27 @@ export function CellEditor({
             {/* Edge shades cue overflow — no scrollbar chrome (match helper panels). */}
             <div className="code-surface-fade code-surface-fade-y" aria-hidden="true" />
             <div className="code-surface-fade code-surface-fade-x" aria-hidden="true" />
-            {activeHistoryDiff ? (
+            {activeHistoryDiff && historyDiffSummary ? (
               <div className="history-diff-banner" role="status">
-                <span className="history-diff-banner-text">
-                  History restore — highlighted vs prior editor
-                </span>
+                <div className="history-diff-banner-body">
+                  <span className="history-diff-banner-text">
+                    {formatHistoryDiffSummary(historyDiffSummary)}
+                  </span>
+                  {historyDiffSummary.removedTexts.length > 0 ? (
+                    <pre className="history-diff-removed-preview" aria-label="Removed lines">
+                      {historyDiffSummary.removedTexts
+                        .slice(0, 6)
+                        .map((text, index) => (
+                          <div key={`rm-preview-${index}`}>
+                            − {text.length === 0 ? '(empty line)' : text}
+                          </div>
+                        ))}
+                      {historyDiffSummary.removedTexts.length > 6 ? (
+                        <div>… +{historyDiffSummary.removedTexts.length - 6} more</div>
+                      ) : null}
+                    </pre>
+                  ) : null}
+                </div>
                 <button
                   type="button"
                   className="history-diff-dismiss"
@@ -955,6 +995,21 @@ export function CellEditor({
       </nav>
     </section>
   )
+}
+
+function formatHistoryDiffSummary(summary: HistoryDiffSummary): string {
+  const parts: string[] = []
+  if (summary.added > 0) {
+    parts.push(`${summary.added} added`)
+  }
+  if (summary.changed > 0) {
+    parts.push(`${summary.changed} changed`)
+  }
+  if (summary.removed > 0) {
+    parts.push(`${summary.removed} removed`)
+  }
+  if (parts.length === 0) return 'History restore — no line changes'
+  return `History restore — ${parts.join(' · ')}`
 }
 
 function StatusPill({ status }: { status: Cell['status'] }) {

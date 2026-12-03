@@ -74,3 +74,51 @@ export function historyCodeDiffFromRestore(
   if (before === after) return null
   return { cellId, before, after }
 }
+
+export interface HistoryDiffSummary {
+  added: number
+  changed: number
+  removed: number
+  removedTexts: string[]
+}
+
+export function summarizeHistoryDiff(decor: HistoryDiffDecoration): HistoryDiffSummary {
+  let added = 0
+  let changed = 0
+  for (const kind of decor.lineKinds) {
+    if (kind === 'add') added += 1
+    else if (kind === 'change') changed += 1
+  }
+  const removedTexts = decor.removals.flatMap((item) => item.texts)
+  return {
+    added,
+    changed,
+    removed: removedTexts.length,
+    removedTexts,
+  }
+}
+
+/**
+ * Wrap each highlighted HTML line in a `tok-diff-line-*` span so add/change
+ * backgrounds paint with the syntax layer (visible even when the underlay
+ * is hard to see). Lines are split on `\n` matching `decorateHistoryDiff`.
+ */
+export function wrapHighlightedDiffLines(
+  highlightedHtml: string,
+  lineKinds: readonly HistoryDiffLineKind[],
+): string {
+  if (lineKinds.length === 0) return highlightedHtml
+  const endsWithNewline = highlightedHtml.endsWith('\n')
+  const parts = highlightedHtml.split('\n')
+  // Trailing `\n` yields an empty final part — drop it so counts match lines.
+  if (endsWithNewline && parts.length > 0 && parts[parts.length - 1] === '') {
+    parts.pop()
+  }
+  const wrapped = parts.map((line, index) => {
+    const kind = lineKinds[index] ?? 'same'
+    if (kind === 'same') return line.length === 0 ? '' : line
+    const body = line.length === 0 ? ' ' : line
+    return `<span class="tok-diff-line tok-diff-line-${kind}">${body}</span>`
+  })
+  return endsWithNewline ? `${wrapped.join('\n')}\n` : wrapped.join('\n')
+}
