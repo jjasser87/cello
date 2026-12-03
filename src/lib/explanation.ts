@@ -51,8 +51,8 @@ export function createComment(body: string, author: ExplanationComment['author']
 /**
  * Lightweight Markdown → safe HTML for purpose docs.
  * Supports ATX headings (#–####), paragraphs, unordered lists, fenced code,
- * links, inline code, **bold**, and *italic*. Escapes HTML first so raw tags
- * in explanations cannot inject markup.
+ * GFM/pipe tables, links, inline code, **bold**, and *italic*. Escapes HTML
+ * first so raw tags in explanations cannot inject markup.
  */
 export function renderExplanationHtml(markdown: string): string {
   const source = markdown.replace(/\r\n/g, '\n')
@@ -108,13 +108,28 @@ export function renderExplanationHtml(markdown: string): string {
       continue
     }
 
+    // GFM pipe table: header row + delimiter row (| --- | :---: | ---: |).
+    if (isPipeTableStart(lines, i)) {
+      const headerCells = splitPipeRow(lines[i])
+      const aligns = splitPipeRow(lines[i + 1]).map(parseAlign)
+      i += 2
+      const bodyRows: string[][] = []
+      while (i < lines.length && isPipeTableRow(lines[i])) {
+        bodyRows.push(splitPipeRow(lines[i]))
+        i += 1
+      }
+      html.push(renderPipeTable(headerCells, aligns, bodyRows))
+      continue
+    }
+
     const para: string[] = []
     while (
       i < lines.length &&
       lines[i].trim() &&
       !/^(#{1,4})\s+/.test(lines[i]) &&
       !/^\s*[-*]\s+/.test(lines[i]) &&
-      !/^```/.test(lines[i])
+      !/^```/.test(lines[i]) &&
+      !isPipeTableStart(lines, i)
     ) {
       para.push(escapeHtml(lines[i].trim()))
       i += 1
@@ -123,6 +138,77 @@ export function renderExplanationHtml(markdown: string): string {
   }
 
   return html.join('\n') || '<p class="explain-p muted">Empty explanation.</p>'
+}
+
+/** True when `lines[index]` is a header row followed by a GFM delimiter row. */
+function isPipeTableStart(lines: string[], index: number): boolean {
+  if (index + 1 >= lines.length) return false
+  if (!isPipeTableRow(lines[index])) return false
+  return isPipeDelimiterRow(lines[index + 1])
+}
+
+/** A pipe-table row has at least one `|` and is not a bare list marker. */
+function isPipeTableRow(line: string): boolean {
+  if (!line.trim() || !line.includes('|')) return false
+  // Avoid treating ordinary paragraphs that happen to mention "|" alone.
+  return /^\s*\|/.test(line) || /\|.+\|/.test(line)
+}
+
+/** Delimiter cells look like ---, :---, ---:, or :---: */
+function isPipeDelimiterRow(line: string): boolean {
+  if (!isPipeTableRow(line)) return false
+  const cells = splitPipeRow(line)
+  return cells.length > 0 && cells.every((cell) => /^:?-{1,}:?$/.test(cell))
+}
+
+function splitPipeRow(line: string): string[] {
+  let row = line.trim()
+  if (row.startsWith('|')) row = row.slice(1)
+  if (row.endsWith('|')) row = row.slice(0, -1)
+  return row.split('|').map((cell) => cell.trim())
+}
+
+type CellAlign = 'left' | 'center' | 'right' | ''
+
+function parseAlign(cell: string): CellAlign {
+  const left = cell.startsWith(':')
+  const right = cell.endsWith(':')
+  if (left && right) return 'center'
+  if (right) return 'right'
+  if (left) return 'left'
+  return ''
+}
+
+function renderPipeTable(header: string[], aligns: CellAlign[], body: string[][]): string {
+  const colCount = Math.max(header.length, aligns.length, ...body.map((row) => row.length), 0)
+
+  const headCells = Array.from({ length: colCount }, (_, col) => {
+    const align = aligns[col] ?? ''
+    const style = align ? ` style="text-align:${align}"` : ''
+    const text = inlineMd(escapeHtml(header[col] ?? ''))
+    return `<th${style}>${text}</th>`
+  }).join('')
+
+  const bodyHtml = body
+    .map((row) => {
+      const cells = Array.from({ length: colCount }, (_, col) => {
+        const align = aligns[col] ?? ''
+        const style = align ? ` style="text-align:${align}"` : ''
+        const text = inlineMd(escapeHtml(row[col] ?? ''))
+        return `<td${style}>${text}</td>`
+      }).join('')
+      return `<tr>${cells}</tr>`
+    })
+    .join('')
+
+  return [
+    '<div class="explain-table-scroll">',
+    '<table class="explain-table">',
+    `<thead><tr>${headCells}</tr></thead>`,
+    bodyHtml ? `<tbody>${bodyHtml}</tbody>` : '',
+    '</table>',
+    '</div>',
+  ].join('')
 }
 
 function escapeHtml(text: string): string {

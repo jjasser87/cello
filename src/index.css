@@ -1747,6 +1747,48 @@ html.is-desktop .workspace {
   color: var(--ink);
 }
 
+.explain-preview .explain-table-scroll {
+  margin: 0 0 0.65rem;
+  overflow-x: auto;
+  border-radius: 6px;
+  border: 1px solid var(--line);
+  background: var(--bg-code);
+}
+
+.explain-preview .explain-table {
+  width: max-content;
+  min-width: 100%;
+  border-collapse: collapse;
+  table-layout: auto;
+  font-size: 0.8rem;
+}
+
+.explain-preview .explain-table th,
+.explain-preview .explain-table td {
+  border-bottom: 1px solid var(--line);
+  padding: 0.35rem 0.55rem;
+  text-align: left;
+  vertical-align: top;
+  color: var(--ink-soft);
+}
+
+.explain-preview .explain-table th {
+  color: var(--wood-text-bright);
+  font-weight: 600;
+  font-family: var(--font-display);
+  letter-spacing: -0.01em;
+  background: var(--wood-soft);
+  border-bottom-color: var(--line-strong);
+}
+
+.explain-preview .explain-table tbody tr:last-child td {
+  border-bottom: none;
+}
+
+.explain-preview .explain-table tbody tr:nth-child(even) td {
+  background: color-mix(in srgb, var(--bg-panel) 55%, transparent);
+}
+
 .explain-comments {
   display: flex;
   flex-direction: column;
