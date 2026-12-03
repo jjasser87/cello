@@ -70,16 +70,40 @@ function pathApi(platform: NodeJS.Platform) {
   return platform === 'win32' ? path.win32 : path.posix
 }
 
+function windowsProgramFilesRoots(env: NodeJS.ProcessEnv): string[] {
+  const roots = new Set<string>()
+  for (const key of ['ProgramFiles', 'ProgramFiles(x86)', 'PROGRAMFILES', 'PROGRAMFILES(X86)']) {
+    const value = env[key]
+    if (value) roots.add(value)
+  }
+  roots.add('C:\\Program Files')
+  roots.add('C:\\Program Files (x86)')
+  return [...roots]
+}
+
 /**
- * Extra dirs to probe when PATH is sparse (Electron GUI apps on macOS/Linux
- * often omit juliaup / Homebrew).
+ * Extra dirs to probe when PATH is sparse (Electron GUI apps often omit
+ * juliaup / Homebrew / user Local\\Programs shims).
  */
 export function juliaFallbackDirs(
   platform: NodeJS.Platform,
   env: NodeJS.ProcessEnv = {},
 ): string[] {
-  if (platform === 'win32') return []
   const paths = pathApi(platform)
+  if (platform === 'win32') {
+    const home = env.USERPROFILE ?? env.HOME ?? ''
+    const local = env.LOCALAPPDATA ?? (home ? paths.join(home, 'AppData', 'Local') : '')
+    const dirs: string[] = []
+    if (home) {
+      // juliaup user shim (Windows desktop / Start Menu launches often miss PATH).
+      dirs.push(paths.join(home, '.juliaup', 'bin'))
+    }
+    if (local) {
+      dirs.push(paths.join(local, 'juliaup', 'bin'))
+      dirs.push(paths.join(local, 'Programs', 'Julia', 'bin'))
+    }
+    return dirs
+  }
   const home = env.HOME ?? env.USERPROFILE ?? ''
   const dirs = [...POSIX_FALLBACK_DIRS]
   if (home) {
@@ -88,6 +112,39 @@ export function juliaFallbackDirs(
     dirs.push(paths.join(home, '.local', 'bin'))
   }
   return dirs
+}
+
+/**
+ * Locate Windows Julia installs under Program Files / Local\\Programs
+ * (Julia-1.x folders and juliaup-managed layouts). Prefer newer-looking names.
+ */
+export async function juliaWindowsInstallCandidates(
+  options: {
+    env?: NodeJS.ProcessEnv
+    listDir?: (dir: string) => Promise<string[]>
+  } = {},
+): Promise<string[]> {
+  const env = options.env ?? process.env
+  const listDir = options.listDir ?? defaultListDir
+  const paths = path.win32
+  const home = env.USERPROFILE ?? env.HOME ?? ''
+  const local = env.LOCALAPPDATA ?? (home ? paths.join(home, 'AppData', 'Local') : '')
+  const scanRoots = [...windowsProgramFilesRoots(env)]
+  if (local) scanRoots.push(paths.join(local, 'Programs'))
+
+  const candidates: string[] = []
+  for (const root of scanRoots) {
+    const entries = await listDir(root)
+    const apps = entries
+      .filter((name) => /^Julia([-_ ]?\d|\b)/i.test(name) || /^Julia$/i.test(name))
+      .sort()
+      .reverse()
+    for (const app of apps) {
+      candidates.push(paths.join(root, app, 'bin', 'julia.exe'))
+      candidates.push(paths.join(root, app, 'bin', 'julia'))
+    }
+  }
+  return candidates
 }
 
 /**
@@ -159,6 +216,12 @@ export async function findJulia(options: FindJuliaOptions = {}): Promise<string 
 
   if (platform === 'darwin') {
     for (const candidate of await juliaAppBundleCandidates({ env, listDir })) {
+      if (await pathExists(candidate)) return candidate
+    }
+  }
+
+  if (platform === 'win32') {
+    for (const candidate of await juliaWindowsInstallCandidates({ env, listDir })) {
       if (await pathExists(candidate)) return candidate
     }
   }

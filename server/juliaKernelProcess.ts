@@ -19,26 +19,43 @@ interface Pending {
 }
 
 /**
- * Eval/reset/cwd request budget. Longer than R/Python: even after boot
- * warmup, first use of packages / Methods can still JIT for a while, and
- * `--compile=min` (needed for fast ready) shifts more work into requests.
+ * Steady-state eval/reset/cwd budget. Longer than R/Python because residual
+ * first-use JIT (user-defined methods, stdlib) still happens on cold Windows
+ * boxes even after boot warmup.
  */
 export const JULIA_REQUEST_TIMEOUT_MS = 180_000
+/**
+ * First few post-ready evals get extra headroom: user cell methods are not
+ * in the worker warmup, and Windows Defender / cold disk can stretch first
+ * JIT. After that we fall back to JULIA_REQUEST_TIMEOUT_MS — not a permanent
+ * huge blind timeout.
+ */
+export const JULIA_FIRST_EVAL_TIMEOUT_MS = 300_000
+/** How many successful evals keep the first-eval grace budget. */
+export const JULIA_FIRST_EVAL_GRACE_COUNT = 2
 const COMPLETE_TIMEOUT_MS = 5_000
 /**
- * Julia first boot can compile the worker script. Windows CI and macOS
- * juliaup cold starts are especially slow; keep a longer ready window than
- * R/Python and prefer `--compile=min` so "ready" is not blocked on compiling
- * the whole file. The worker warms the eval/cwd path before emitting ready so
- * that deferred compile does not become a user-facing request timeout.
+ * Absolute boot ceiling. The worker emits `{"type":"boot",...}` heartbeats;
+ * the host also applies JULIA_BOOT_IDLE_MS and refreshes it on each heartbeat
+ * so a slow-but-alive Windows cold compile is not killed mid-boot.
  */
 export function juliaBootTimeoutMs(
   platform: NodeJS.Platform = process.platform,
 ): number {
   // Linux CI/dev is usually warm; win32 + darwin (juliaup / .app) need more.
-  return platform === 'linux' ? 90_000 : 180_000
+  return platform === 'linux' ? 120_000 : 300_000
+}
+/**
+ * Idle gap without a boot heartbeat before we declare boot dead. Absolute
+ * ceiling still comes from juliaBootTimeoutMs().
+ */
+export function juliaBootIdleMs(
+  platform: NodeJS.Platform = process.platform,
+): number {
+  return platform === 'linux' ? 60_000 : 90_000
 }
 const BOOT_TIMEOUT_MS = juliaBootTimeoutMs()
+const BOOT_IDLE_MS = juliaBootIdleMs()
 const BOOT_ATTEMPTS = 2
 
 export type JuliaKernelPaths = {
@@ -145,11 +162,19 @@ export function juliaWorkerArgs(workerPath: string): string[] {
     '--history-file=no',
     '--color=no',
     '--quiet',
-    // Defer method compile until first use so "ready" is not gated on
-    // compiling the whole worker (helps slow Windows CI runners).
-    '--compile=min',
+    // Do NOT pass --compile=min. That flag made "ready" cheap on Windows CI
+    // (#79) but left the process interpret-heavy for the whole lifetime, so
+    // ordinary cells (plots / bootstrap loops) still hit the host eval
+    // timeout after #89's 180s bump. Prefer real JIT + boot heartbeats.
     workerPath,
   ]
+}
+
+/** Request budget for an eval given how many evals have already succeeded. */
+export function juliaEvalTimeoutMs(evalsCompleted: number): number {
+  return evalsCompleted < JULIA_FIRST_EVAL_GRACE_COUNT
+    ? JULIA_FIRST_EVAL_TIMEOUT_MS
+    : JULIA_REQUEST_TIMEOUT_MS
 }
 
 export function describeJuliaWorkerExit(
@@ -176,6 +201,8 @@ export class JuliaKernelProcess implements ProcessKernel {
   private suppressExitReason = false
   private readonly paths: JuliaKernelPaths
   private bootHandler: ((msg: Record<string, unknown>) => void) | null = null
+  /** Successful evals since last start — drives first-eval grace timeout. */
+  private evalsCompleted = 0
 
   constructor(paths: JuliaKernelPaths) {
     this.paths = paths
@@ -208,15 +235,14 @@ export class JuliaKernelProcess implements ProcessKernel {
     if (!this.child || !this.booted) return
     const jlPath = this.projectCwd ? this.projectCwd.replace(/\\/g, '/') : null
     try {
-      // Same budget as eval — post-ready cwd is often the first real request
-      // and still pays residual JIT under `--compile=min`.
+      // cwd can still be the first host request after ready (folder project).
       const msg = await this.send(
         {
           op: 'cwd',
           id: createId(),
           path: jlPath,
         },
-        JULIA_REQUEST_TIMEOUT_MS,
+        JULIA_FIRST_EVAL_TIMEOUT_MS,
       )
       if (typeof msg.error === 'string' && msg.error) {
         this.lastError = msg.error
@@ -298,6 +324,7 @@ export class JuliaKernelProcess implements ProcessKernel {
 
   private async spawnWorker(julia: string): Promise<void> {
     this.suppressExitReason = false
+    this.evalsCompleted = 0
     this.ready = new Promise<void>((resolve, reject) => {
       const child = spawn(
         julia,
@@ -322,18 +349,51 @@ export class JuliaKernelProcess implements ProcessKernel {
         if (stderr.length > 4000) stderr = stderr.slice(-4000)
       })
 
-      const bootTimer = setTimeout(() => {
+      let settled = false
+      const failBoot = (reason: string) => {
+        if (settled) return
+        settled = true
+        clearTimeout(absoluteTimer)
+        clearTimeout(idleTimer)
+        this.unavailableReason = reason
+        reject(new Error(reason))
+        this.stop()
+      }
+
+      const bootDeadlineMessage = () => {
         const detail = stderr.trim()
-        this.unavailableReason = detail
+        return detail
           ? `Julia kernel did not become ready in time. ${detail}`
           : 'Julia kernel did not become ready in time.'
-        reject(new Error(this.unavailableReason))
-        this.stop()
+      }
+
+      // Absolute ceiling — even a chatty-but-stuck boot cannot run forever.
+      const absoluteTimer = setTimeout(() => {
+        failBoot(bootDeadlineMessage())
       }, BOOT_TIMEOUT_MS)
 
+      // Idle gap — refreshed on each `boot` heartbeat from the worker.
+      let idleTimer = setTimeout(() => {
+        failBoot(bootDeadlineMessage())
+      }, BOOT_IDLE_MS)
+
+      const refreshBootIdle = () => {
+        clearTimeout(idleTimer)
+        idleTimer = setTimeout(() => {
+          failBoot(bootDeadlineMessage())
+        }, BOOT_IDLE_MS)
+      }
+
       const onReady = (msg: Record<string, unknown>) => {
+        if (msg.type === 'boot') {
+          refreshBootIdle()
+          return
+        }
         if (msg.type === 'ready') {
-          clearTimeout(bootTimer)
+          if (settled) return
+          settled = true
+          clearTimeout(absoluteTimer)
+          clearTimeout(idleTimer)
           this.booted = true
           this.version = typeof msg.version === 'string' ? msg.version : null
           this.unavailableReason = null
@@ -343,15 +403,20 @@ export class JuliaKernelProcess implements ProcessKernel {
       this.bootHandler = onReady
 
       child.on('error', (err) => {
-        clearTimeout(bootTimer)
+        clearTimeout(absoluteTimer)
+        clearTimeout(idleTimer)
         this.unavailableReason = err.message
         this.lastError = err.message
-        if (!this.booted) reject(err)
+        if (!this.booted && !settled) {
+          settled = true
+          reject(err)
+        }
         this.cleanupChild()
       })
 
       child.on('close', (code) => {
-        clearTimeout(bootTimer)
+        clearTimeout(absoluteTimer)
+        clearTimeout(idleTimer)
         const detail = describeJuliaWorkerExit(code, stderr)
         if (!this.suppressExitReason) {
           this.lastError = detail
@@ -366,7 +431,10 @@ export class JuliaKernelProcess implements ProcessKernel {
         this.pending.clear()
         const wasBooted = this.booted
         this.cleanupChild()
-        if (!wasBooted && !this.suppressExitReason) reject(new Error(detail))
+        if (!wasBooted && !this.suppressExitReason && !settled) {
+          settled = true
+          reject(new Error(detail))
+        }
       })
     })
 
@@ -378,6 +446,7 @@ export class JuliaKernelProcess implements ProcessKernel {
     this.ready = null
     this.booted = false
     this.bootHandler = null
+    this.evalsCompleted = 0
   }
 
   private onLine(line: string) {
@@ -388,7 +457,7 @@ export class JuliaKernelProcess implements ProcessKernel {
       return
     }
 
-    if (msg.type === 'ready' || msg.type === 'fatal') {
+    if (msg.type === 'boot' || msg.type === 'ready' || msg.type === 'fatal') {
       this.bootHandler?.(msg)
       if (msg.type === 'fatal' && typeof msg.error === 'string') {
         this.unavailableReason = msg.error
@@ -433,13 +502,21 @@ export class JuliaKernelProcess implements ProcessKernel {
 
   async eval(code: string, cellId: string): Promise<KernelRunResult> {
     await this.ensureStarted()
-    const msg = await this.send({
-      op: 'eval',
-      id: createId(),
-      code: normalizeJuliaSource(code),
-      cellId,
-    })
-    return normalizeResult(msg)
+    const timeoutMs = juliaEvalTimeoutMs(this.evalsCompleted)
+    const msg = await this.send(
+      {
+        op: 'eval',
+        id: createId(),
+        code: normalizeJuliaSource(code),
+        cellId,
+      },
+      timeoutMs,
+    )
+    const result = normalizeResult(msg)
+    // Count completed attempts (including soft errors) — grace is about JIT
+    // residual, not about success. Hard send() failures throw before here.
+    this.evalsCompleted += 1
+    return result
   }
 
   async reset(): Promise<KernelRunResult> {
