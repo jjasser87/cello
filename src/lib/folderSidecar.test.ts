@@ -77,6 +77,7 @@ function baseState(over: Partial<WorkspaceState> = {}): WorkspaceState {
     ],
     activeConsoleId: 'con_1',
     env: [],
+    envByLanguage: {},
     consoleLines: [],
     files: [],
     meta: { name: 'demo', createdAt: 1, updatedAt: 1 },

@@ -81,6 +81,7 @@ describe('folder Save writes (existing project, no analysis.R yet)', () => {
         activeTableId: null,
         activeConsoleId: null,
         env: [],
+        envByLanguage: {},
         consoleLines: [],
         files: [],
         projectRoot: root,
