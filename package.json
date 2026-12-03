@@ -49,6 +49,7 @@
     "test:data-table-layout": "node --experimental-strip-types --test src/lib/dataTableLayout.test.ts",
     "test:editor-scroll-layout": "node --experimental-strip-types --test src/lib/editorScrollLayout.test.ts",
     "test:env-preview": "node --experimental-strip-types --test src/lib/envPreview.test.ts",
+    "test:file-preview": "node --experimental-strip-types --test src/lib/filePreview.test.ts",
     "test:env-by-language": "node --experimental-strip-types --test src/lib/envByLanguage.test.ts",
     "test:folder-open-listing": "node --experimental-strip-types --test src/lib/folderOpenListing.test.ts",
     "test:format-timestamp": "node --experimental-strip-types --test src/lib/formatTimestamp.test.ts",
@@ -59,7 +60,7 @@
     "test:find-in-cells": "node --experimental-strip-types --test src/lib/findInCells.test.ts",
     "test:package-library": "node --experimental-strip-types --test src/lib/packageLibrary.test.ts",
     "test:server": "node --experimental-strip-types --test server/*.test.ts",
-    "test": "npm run test:server && npm run test:cell-groups && npm run test:flow-graph && npm run test:flow-mermaid && npm run test:mermaid-runtime && npm run test:csp-policy && npm run test:explanation && npm run test:project-file && npm run test:r-completions && npm run test:r-lint && npm run test:highlight && npm run test:panel-restore && npm run test:desktop && npm run test:settings && npm run test:overflow && npm run test:data-table-layout && npm run test:editor-scroll-layout && npm run test:env-preview && npm run test:env-by-language && npm run test:folder-open-listing && npm run test:format-timestamp && npm run test:run-artifacts && npm run test:folder-project && npm run test:folder-save-writes && npm run test:folder-sidecar && npm run test:find-in-cells && npm run test:package-library"
+    "test": "npm run test:server && npm run test:cell-groups && npm run test:flow-graph && npm run test:flow-mermaid && npm run test:mermaid-runtime && npm run test:csp-policy && npm run test:explanation && npm run test:project-file && npm run test:r-completions && npm run test:r-lint && npm run test:highlight && npm run test:panel-restore && npm run test:desktop && npm run test:settings && npm run test:overflow && npm run test:data-table-layout && npm run test:editor-scroll-layout && npm run test:env-preview && npm run test:file-preview && npm run test:env-by-language && npm run test:folder-open-listing && npm run test:format-timestamp && npm run test:run-artifacts && npm run test:folder-project && npm run test:folder-save-writes && npm run test:folder-sidecar && npm run test:find-in-cells && npm run test:package-library"
   },
   "dependencies": {
     "mermaid": "^11.17.2",

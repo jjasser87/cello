@@ -2624,6 +2624,114 @@ html.is-desktop .workspace {
   color: var(--ink);
 }
 
+/* Files helper — Env-like in-helper content preview (list ↔ detail). */
+.file-preview {
+  display: flex;
+  flex-direction: column;
+  gap: 0.4rem;
+  min-height: 0;
+  flex: 1 1 auto;
+  max-height: 100%;
+  padding: 0.55rem 0.65rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-code);
+}
+
+.file-preview-header {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  flex-shrink: 0;
+}
+
+.file-preview-back {
+  flex-shrink: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--wood-text-bright);
+  font-size: 0.72rem;
+  line-height: 1.2;
+  padding: 0.28rem 0.45rem;
+  cursor: pointer;
+}
+
+.file-preview-back:hover,
+.file-preview-back:focus-visible {
+  border-color: var(--wood);
+  color: var(--ink);
+  outline: none;
+}
+
+.file-preview-title {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 0.1rem;
+  min-width: 0;
+  flex: 1;
+}
+
+.file-preview-title strong,
+.file-preview-title span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 100%;
+}
+
+.file-preview-close {
+  flex-shrink: 0;
+  width: 1.5rem;
+  height: 1.5rem;
+  padding: 0;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font-size: 1rem;
+  line-height: 1;
+  cursor: pointer;
+}
+
+.file-preview-close:hover,
+.file-preview-close:focus-visible {
+  color: var(--ink);
+  border-color: var(--wood);
+  outline: none;
+}
+
+.file-preview-cue {
+  margin: 0;
+  flex-shrink: 0;
+}
+
+.file-preview-body {
+  min-height: 0;
+  flex: 1 1 auto;
+  overflow: auto;
+  scrollbar-width: none;
+}
+
+.file-preview-body::-webkit-scrollbar {
+  width: 0;
+  height: 0;
+}
+
+.file-preview-text {
+  margin: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+  font-size: 0.78rem;
+  color: var(--ink-soft);
+}
+
+.file-preview-fallback {
+  margin: 0;
+  padding: 0.35rem 0;
+}
+
 .file-ops {
   display: inline-flex;
   gap: 0.1rem;
@@ -2670,6 +2778,16 @@ html.is-desktop .workspace {
 .file-tree ul {
   list-style: none;
   margin: 0;
+}
+
+.file-tree.is-previewing {
+  min-height: 0;
+  flex: 1 1 auto;
+}
+
+.file-tree.is-previewing .file-preview {
+  /* Stay inside the fixed helper; body scrolls with the panel fade cue. */
+  max-height: min(22rem, 100%);
 }
 
 /*
