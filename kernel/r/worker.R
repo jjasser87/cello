@@ -66,43 +66,241 @@ console <- list(
   error = function(...) append_log("error:", ...)
 )
 
-cello <- list(
-  plot = function(spec = NULL, ..., title = NULL, kind = NULL, labels = NULL, values = NULL) {
-    if (!is.null(spec)) {
-      if (!is.list(spec)) stop("cello.plot() expects a list/object with labels and values")
-      if (!is.null(spec$title)) title <- spec$title
-      if (!is.null(spec$kind)) kind <- spec$kind
-      if (!is.null(spec$labels)) labels <- spec$labels
-      if (!is.null(spec$values)) values <- spec$values
-    }
-    dots <- list(...)
-    if (is.null(labels) && !is.null(dots$labels)) labels <- dots$labels
-    if (is.null(values) && !is.null(dots$values)) values <- dots$values
-    if (is.null(title) && !is.null(dots$title)) title <- dots$title
-    if (is.null(kind) && !is.null(dots$kind)) kind <- dots$kind
+cello_plot_kinds <- c(
+  "bar", "line", "scatter", "hist", "density", "box", "violin", "heatmap"
+)
 
-    if (is.null(labels) || is.null(values)) {
-      stop("cello.plot() requires labels and values")
+cello_as_num_list <- function(x) {
+  if (is.null(x)) return(NULL)
+  vals <- as.numeric(unlist(x))
+  vals[!is.finite(vals)] <- 0
+  as.list(unname(vals))
+}
+
+cello_as_chr_list <- function(x) {
+  if (is.null(x)) return(NULL)
+  as.list(as.character(unlist(x)))
+}
+
+cello_parse_series <- function(series) {
+  if (is.null(series)) return(NULL)
+  if (!is.list(series)) stop("cello.plot() series must be a list of series objects")
+  # Single unnamed series dict → wrap
+  if (!is.null(series$values) || !is.null(series$x) || !is.null(series$y)) {
+    series <- list(series)
+  }
+  out <- list()
+  for (item in series) {
+    if (!is.list(item)) next
+    row <- list()
+    if (!is.null(item$name) && nzchar(as.character(item$name)[1])) {
+      row$name <- as.character(item$name)[1]
     }
-    labels <- as.character(unlist(labels))
-    values <- as.numeric(unlist(values))
-    if (length(labels) != length(values)) {
-      stop("cello.plot() labels and values must be the same length")
+    if (!is.null(item$color) && nzchar(as.character(item$color)[1])) {
+      row$color <- as.character(item$color)[1]
     }
-    values[!is.finite(values)] <- 0
-    kind <- if (identical(as.character(kind)[1], "line")) "line" else "bar"
+    if (!is.null(item$labels)) row$labels <- cello_as_chr_list(item$labels)
+    if (!is.null(item$values)) row$values <- cello_as_num_list(item$values)
+    if (!is.null(item$x)) row$x <- cello_as_num_list(item$x)
+    if (!is.null(item$y)) row$y <- cello_as_num_list(item$y)
+    out[[length(out) + 1]] <- row
+  }
+  if (length(out) == 0) NULL else out
+}
+
+cello_parse_groups <- function(groups) {
+  if (is.null(groups)) return(NULL)
+  if (!is.list(groups)) stop("cello.plot() groups must be a list of {name, values}")
+  if (!is.null(groups$values)) groups <- list(groups)
+  out <- list()
+  i <- 0
+  for (item in groups) {
+    if (!is.list(item) || is.null(item$values)) next
+    i <- i + 1
+    name <- if (!is.null(item$name) && nzchar(as.character(item$name)[1])) {
+      as.character(item$name)[1]
+    } else {
+      paste0("Group ", i)
+    }
+    out[[length(out) + 1]] <- list(name = name, values = cello_as_num_list(item$values))
+  }
+  if (length(out) == 0) NULL else out
+}
+
+cello_parse_matrix <- function(mat) {
+  if (is.null(mat)) return(NULL)
+  if (is.matrix(mat) || is.data.frame(mat)) {
+    mat <- as.matrix(mat)
+    rows <- lapply(seq_len(nrow(mat)), function(i) cello_as_num_list(mat[i, ]))
+    return(rows)
+  }
+  if (!is.list(mat)) stop("cello.plot() matrix must be a matrix or list of rows")
+  lapply(mat, function(row) cello_as_num_list(row))
+}
+
+cello_parse_facets <- function(facets) {
+  if (is.null(facets)) return(NULL)
+  if (!is.list(facets)) stop("cello.plot() facets must be a list")
+  out <- list()
+  for (item in facets) {
+    if (!is.list(item)) next
+    row <- list(
+      labels = if (is.null(item$labels)) list() else cello_as_chr_list(item$labels),
+      values = if (is.null(item$values)) list() else cello_as_num_list(item$values)
+    )
+    if (!is.null(item$title) && nzchar(as.character(item$title)[1])) {
+      row$title <- as.character(item$title)[1]
+    }
+    if (!is.null(item$x)) row$x <- cello_as_num_list(item$x)
+    if (!is.null(item$y)) row$y <- cello_as_num_list(item$y)
+    if (!is.null(item$groups)) row$groups <- cello_parse_groups(item$groups)
+    if (!is.null(item$matrix)) row$matrix <- cello_parse_matrix(item$matrix)
+    if (!is.null(item$xLabels)) row$xLabels <- cello_as_chr_list(item$xLabels)
+    if (!is.null(item$yLabels)) row$yLabels <- cello_as_chr_list(item$yLabels)
+    out[[length(out) + 1]] <- row
+  }
+  if (length(out) == 0) NULL else out
+}
+
+cello <- list(
+  plot = function(
+    spec = NULL,
+    ...,
+    title = NULL,
+    kind = NULL,
+    labels = NULL,
+    values = NULL,
+    x = NULL,
+    y = NULL,
+    series = NULL,
+    groups = NULL,
+    matrix = NULL,
+    xLabels = NULL,
+    yLabels = NULL,
+    xLabel = NULL,
+    yLabel = NULL,
+    colors = NULL,
+    theme = NULL,
+    legend = NULL,
+    bins = NULL,
+    facets = NULL
+  ) {
+    pick <- function(name, current) {
+      if (!is.null(current)) return(current)
+      if (!is.null(spec) && is.list(spec) && !is.null(spec[[name]])) return(spec[[name]])
+      dots <- list(...)
+      if (!is.null(dots[[name]])) return(dots[[name]])
+      NULL
+    }
+
+    if (!is.null(spec) && !is.list(spec)) {
+      stop("cello.plot() expects a list/object plot spec")
+    }
+
+    title <- pick("title", title)
+    kind <- pick("kind", kind)
+    labels <- pick("labels", labels)
+    values <- pick("values", values)
+    x <- pick("x", x)
+    y <- pick("y", y)
+    series <- pick("series", series)
+    groups <- pick("groups", groups)
+    matrix <- pick("matrix", matrix)
+    xLabels <- pick("xLabels", xLabels)
+    yLabels <- pick("yLabels", yLabels)
+    xLabel <- pick("xLabel", xLabel)
+    yLabel <- pick("yLabel", yLabel)
+    colors <- pick("colors", colors)
+    theme <- pick("theme", theme)
+    legend <- pick("legend", legend)
+    bins <- pick("bins", bins)
+    facets <- pick("facets", facets)
+
+    kind_chr <- if (is.null(kind) || !nzchar(as.character(kind)[1])) {
+      "bar"
+    } else {
+      as.character(kind)[1]
+    }
+    if (!(kind_chr %in% cello_plot_kinds)) {
+      # Backward compatible: unknown → bar (except explicit line)
+      kind_chr <- if (identical(kind_chr, "line")) "line" else "bar"
+    }
+
     title <- if (is.null(title) || !nzchar(as.character(title)[1])) {
       "Plot"
     } else {
       as.character(title)[1]
     }
 
-    .cello_state$plot <- list(
+    labels_list <- if (is.null(labels)) list() else cello_as_chr_list(labels)
+    values_list <- if (is.null(values)) list() else cello_as_num_list(values)
+    if (length(labels_list) > 0 && length(values_list) > 0 &&
+        length(labels_list) != length(values_list)) {
+      stop("cello.plot() labels and values must be the same length")
+    }
+
+    series_list <- cello_parse_series(series)
+    groups_list <- cello_parse_groups(groups)
+    matrix_list <- cello_parse_matrix(matrix)
+    facets_list <- cello_parse_facets(facets)
+    x_list <- cello_as_num_list(x)
+    y_list <- cello_as_num_list(y)
+    if (!is.null(x_list) && !is.null(y_list) && length(x_list) != length(y_list)) {
+      stop("cello.plot() x and y must be the same length")
+    }
+
+    has_label_values <- length(labels_list) > 0 && length(labels_list) == length(values_list)
+    has_values <- length(values_list) > 0
+    has_xy <- !is.null(x_list) && !is.null(y_list) && length(x_list) > 0
+    has_series <- !is.null(series_list)
+    has_groups <- !is.null(groups_list)
+    has_matrix <- !is.null(matrix_list)
+    has_facets <- !is.null(facets_list)
+
+    ok <- if (kind_chr %in% c("bar", "line")) {
+      has_label_values || has_series || has_facets
+    } else if (identical(kind_chr, "scatter")) {
+      has_xy || has_series || has_facets
+    } else if (kind_chr %in% c("hist", "density")) {
+      has_values || has_series || has_facets
+    } else if (kind_chr %in% c("box", "violin")) {
+      has_groups || has_facets
+    } else if (identical(kind_chr, "heatmap")) {
+      has_matrix || has_facets
+    } else {
+      FALSE
+    }
+    if (!ok) {
+      stop(paste0(
+        "cello.plot() missing data for kind=\"", kind_chr,
+        "\" (need labels+values, x/y, values, groups, matrix, series, or facets)"
+      ))
+    }
+
+    plot <- list(
       title = title,
-      kind = kind,
-      labels = as.list(labels),
-      values = as.list(unname(values))
+      kind = kind_chr,
+      labels = labels_list,
+      values = values_list
     )
+    if (has_xy) {
+      plot$x <- x_list
+      plot$y <- y_list
+    }
+    if (has_series) plot$series <- series_list
+    if (has_groups) plot$groups <- groups_list
+    if (has_matrix) plot$matrix <- matrix_list
+    if (!is.null(xLabels)) plot$xLabels <- cello_as_chr_list(xLabels)
+    if (!is.null(yLabels)) plot$yLabels <- cello_as_chr_list(yLabels)
+    if (!is.null(xLabel) && nzchar(as.character(xLabel)[1])) plot$xLabel <- as.character(xLabel)[1]
+    if (!is.null(yLabel) && nzchar(as.character(yLabel)[1])) plot$yLabel <- as.character(yLabel)[1]
+    if (!is.null(colors)) plot$colors <- cello_as_chr_list(colors)
+    if (!is.null(theme) && nzchar(as.character(theme)[1])) plot$theme <- as.character(theme)[1]
+    if (!is.null(legend)) plot$legend <- isTRUE(as.logical(legend)[1])
+    if (!is.null(bins) && is.finite(as.numeric(bins)[1])) plot$bins <- as.numeric(bins)[1]
+    if (has_facets) plot$facets <- facets_list
+
+    .cello_state$plot <- plot
     invisible(.cello_state$plot)
   },
   table = function(rows, name = "data") {

@@ -85,6 +85,14 @@ describe('JuliaKernelProcess', () => {
       assert.equal(plot.plot?.kind, 'bar')
       assert.deepEqual(plot.plot?.labels, ['a', 'b'])
 
+      const scatter = await kernel.eval(
+        'cello.plot(Dict("title" => "S", "kind" => "scatter", "x" => [1, 2, 3], "y" => [3, 1, 4]))',
+        'cell_2b',
+      )
+      assert.equal(scatter.error, undefined, scatter.error)
+      assert.equal(scatter.plot?.kind, 'scatter')
+      assert.deepEqual(scatter.plot?.x, [1, 2, 3])
+
       const table = await kernel.eval(
         'rows = [Dict("n" => 1), Dict("n" => 2)]\ncello.table(rows, "rows")',
         'cell_3',

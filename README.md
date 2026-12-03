@@ -48,10 +48,63 @@ cello.plot(list(
   title = "Monthly revenue",
   kind = "bar",
   labels = sales$month,
-  values = sales$revenue
+  values = sales$revenue,
+  xLabel = "Month",
+  yLabel = "Revenue",
+  theme = "cello"
 ))
 console$log("hello")
 ```
+
+`cello.plot` is a structured helper layer (bar, line, scatter, hist, density, box, violin, heatmap, multi-series, facets, labels/colors/theme). It does **not** replace native graphics — base `plot()` / `ggplot()` / matplotlib still appear in Plot as images.
+
+```r
+# scatter
+cello.plot(list(
+  title = "Revenue vs index",
+  kind = "scatter",
+  x = seq_along(sales$revenue),
+  y = sales$revenue,
+  xLabel = "Index",
+  yLabel = "Revenue"
+))
+
+# histogram / density
+cello.plot(list(title = "Revenue hist", kind = "hist", values = sales$revenue, bins = 8))
+cello.plot(list(title = "Revenue density", kind = "density", values = sales$revenue))
+
+# box / violin by group
+cello.plot(list(
+  title = "By region",
+  kind = "box",
+  groups = list(
+    list(name = "North", values = sales$revenue[sales$region == "North"]),
+    list(name = "South", values = sales$revenue[sales$region == "South"])
+  )
+))
+
+# heatmap
+cello.plot(list(
+  title = "Grid",
+  kind = "heatmap",
+  matrix = list(c(1, 2, 3), c(2, 4, 1), c(0, 3, 5)),
+  xLabels = c("a", "b", "c"),
+  yLabels = c("r1", "r2", "r3")
+))
+
+# multi-series line + legend
+cello.plot(list(
+  title = "Two series",
+  kind = "line",
+  labels = sales$month,
+  series = list(
+    list(name = "Revenue", values = sales$revenue),
+    list(name = "Revenue + 5", values = sales$revenue + 5)
+  ),
+  legend = TRUE
+))
+```
+
 
 Native graphics (no helper required) also fill Plot for that cell:
 

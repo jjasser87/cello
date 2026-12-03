@@ -4,6 +4,7 @@
  * - ui.json — active cell/panel + project UI prefs
  * - runs/artifacts.json — plots / console / data priors (when saveOutputs)
  */
+import { normalizePlotFields } from '../../shared/plotNormalize.ts'
 import type {
   ConsoleEntry,
   DataTable,
@@ -161,18 +162,13 @@ export function parseSidecarHistory(raw: unknown): HistoryEntry[] {
 function parsePlot(raw: unknown): PlotSpec | null {
   if (!isRecord(raw)) return null
   if (typeof raw.id !== 'string' || typeof raw.cellId !== 'string') return null
-  if (typeof raw.title !== 'string' || typeof raw.createdAt !== 'number') return null
-  const kind = raw.kind === 'line' || raw.kind === 'image' || raw.kind === 'bar' ? raw.kind : 'bar'
+  if (typeof raw.createdAt !== 'number') return null
+  const fields = normalizePlotFields(raw)
+  if (!fields) return null
   return {
     id: raw.id,
     cellId: raw.cellId,
-    title: raw.title,
-    kind,
-    labels: Array.isArray(raw.labels) ? raw.labels.map(String) : [],
-    values: Array.isArray(raw.values)
-      ? raw.values.map((v) => (typeof v === 'number' ? v : Number(v) || 0))
-      : [],
-    imageData: typeof raw.imageData === 'string' ? raw.imageData : undefined,
+    ...fields,
     createdAt: raw.createdAt,
     sourceCode: typeof raw.sourceCode === 'string' ? raw.sourceCode : undefined,
     historyId: typeof raw.historyId === 'string' ? raw.historyId : undefined,

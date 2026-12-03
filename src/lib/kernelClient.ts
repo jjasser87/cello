@@ -1,3 +1,4 @@
+import { normalizePlotFields } from '../../shared/plotNormalize'
 import type { DataTable, EnvBinding, KernelLanguage, PlotSpec } from '../types'
 import { normalizeEnvDetail } from './envPreview'
 import { createId } from './script'
@@ -28,14 +29,7 @@ export interface KernelStatus {
 
 interface ApiRunResult {
   logs?: string[]
-  plot?: {
-    title?: string
-    kind?: string
-    labels?: string[]
-    values?: number[]
-    imageData?: string
-    cellId?: string
-  } | null
+  plot?: Record<string, unknown> | null
   table?: {
     name?: string
     columns?: string[]
@@ -48,44 +42,15 @@ interface ApiRunResult {
 
 function toArtifacts(raw: ApiRunResult, cellId: string): RunArtifacts {
   let plot: PlotSpec | null = null
-  if (raw.plot) {
-    const title = raw.plot.title?.trim() || 'Plot'
-    const imageData =
-      typeof raw.plot.imageData === 'string' && raw.plot.imageData.startsWith('data:image/')
-        ? raw.plot.imageData
-        : undefined
-
-    if (raw.plot.kind === 'image') {
-      // Match server normalizeResult: image without a data URL is not a plot.
-      // Do not fall through to an empty bar chart (looks like a blank Plot panel).
-      if (imageData) {
-        plot = {
-          id: createId('plot'),
-          cellId,
-          title,
-          kind: 'image',
-          labels: [],
-          values: [],
-          imageData,
-          createdAt: Date.now(),
-        }
-      }
-    } else if (
-      Array.isArray(raw.plot.labels) &&
-      Array.isArray(raw.plot.values) &&
-      raw.plot.labels.length > 0 &&
-      raw.plot.labels.length === raw.plot.values.length
-    ) {
+  // Shared normalizer: expanded structured kinds + image-without-dataURL → null
+  // (no empty bar fallback that looks like a blank Plot panel — see #84).
+  if (raw.plot && typeof raw.plot === 'object') {
+    const fields = normalizePlotFields(raw.plot)
+    if (fields) {
       plot = {
         id: createId('plot'),
         cellId,
-        title,
-        kind: raw.plot.kind === 'line' ? 'line' : 'bar',
-        labels: raw.plot.labels.map(String),
-        values: raw.plot.values.map((value) => {
-          const n = typeof value === 'number' ? value : Number(value)
-          return Number.isFinite(n) ? n : 0
-        }),
+        ...fields,
         createdAt: Date.now(),
       }
     }

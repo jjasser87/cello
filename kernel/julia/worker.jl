@@ -314,8 +314,103 @@ function is_finite_number(value)::Bool
     end
 end
 
+const PLOT_KINDS = Set(["bar", "line", "scatter", "hist", "density", "box", "violin", "heatmap"])
+
+function as_num_list(values)
+    values === nothing && return Float64[]
+    return Float64[is_finite_number(v) ? Float64(v) : 0.0 for v in collect(values)]
+end
+
+function as_str_list(values)
+    values === nothing && return String[]
+    return String[string(x) for x in collect(values)]
+end
+
+function parse_series(series)
+    series === nothing && return nothing
+    items = series isa AbstractDict ? Any[series] : collect(series)
+    out = Dict{String,Any}[]
+    for item in items
+        item isa AbstractDict || continue
+        row = Dict{String,Any}()
+        name = get(item, "name", get(item, :name, nothing))
+        color = get(item, "color", get(item, :color, nothing))
+        if name !== nothing && !isempty(strip(string(name)))
+            row["name"] = string(name)
+        end
+        if color !== nothing && !isempty(strip(string(color)))
+            row["color"] = string(color)
+        end
+        labs = get(item, "labels", get(item, :labels, nothing))
+        vals = get(item, "values", get(item, :values, nothing))
+        xs = get(item, "x", get(item, :x, nothing))
+        ys = get(item, "y", get(item, :y, nothing))
+        labs !== nothing && (row["labels"] = as_str_list(labs))
+        vals !== nothing && (row["values"] = as_num_list(vals))
+        xs !== nothing && (row["x"] = as_num_list(xs))
+        ys !== nothing && (row["y"] = as_num_list(ys))
+        push!(out, row)
+    end
+    return isempty(out) ? nothing : out
+end
+
+function parse_groups(groups)
+    groups === nothing && return nothing
+    items = groups isa AbstractDict ? Any[groups] : collect(groups)
+    out = Dict{String,Any}[]
+    for (i, item) in enumerate(items)
+        item isa AbstractDict || continue
+        vals = get(item, "values", get(item, :values, nothing))
+        vals === nothing && continue
+        name = get(item, "name", get(item, :name, nothing))
+        label = name !== nothing && !isempty(strip(string(name))) ? string(name) : "Group $i"
+        push!(out, Dict{String,Any}("name" => label, "values" => as_num_list(vals)))
+    end
+    return isempty(out) ? nothing : out
+end
+
+function parse_matrix(matrix)
+    matrix === nothing && return nothing
+    rows = collect(matrix)
+    return [as_num_list(row) for row in rows]
+end
+
+function parse_facets(facets)
+    facets === nothing && return nothing
+    out = Dict{String,Any}[]
+    for item in collect(facets)
+        item isa AbstractDict || continue
+        row = Dict{String,Any}(
+            "labels" => as_str_list(get(item, "labels", get(item, :labels, nothing))),
+            "values" => as_num_list(get(item, "values", get(item, :values, nothing))),
+        )
+        title = get(item, "title", get(item, :title, nothing))
+        if title !== nothing && !isempty(strip(string(title)))
+            row["title"] = string(title)
+        end
+        xs = get(item, "x", get(item, :x, nothing))
+        ys = get(item, "y", get(item, :y, nothing))
+        xs !== nothing && (row["x"] = as_num_list(xs))
+        ys !== nothing && (row["y"] = as_num_list(ys))
+        groups = parse_groups(get(item, "groups", get(item, :groups, nothing)))
+        groups !== nothing && (row["groups"] = groups)
+        matrix = parse_matrix(get(item, "matrix", get(item, :matrix, nothing)))
+        matrix !== nothing && (row["matrix"] = matrix)
+        xl = get(item, "xLabels", get(item, :xLabels, nothing))
+        yl = get(item, "yLabels", get(item, :yLabels, nothing))
+        xl !== nothing && (row["xLabels"] = as_str_list(xl))
+        yl !== nothing && (row["yLabels"] = as_str_list(yl))
+        push!(out, row)
+    end
+    return isempty(out) ? nothing : out
+end
+
 function set_plot!(; title::AbstractString="Plot", kind::AbstractString="bar",
-                    labels=nothing, values=nothing, image_data=nothing)
+                    labels=nothing, values=nothing, x=nothing, y=nothing,
+                    series=nothing, groups=nothing, matrix=nothing,
+                    xLabels=nothing, yLabels=nothing, xLabel=nothing, yLabel=nothing,
+                    colors=nothing, theme=nothing, legend=nothing, bins=nothing,
+                    facets=nothing, image_data=nothing)
     if image_data !== nothing
         plot = Dict{String,Any}(
             "title" => String(title),
@@ -324,17 +419,75 @@ function set_plot!(; title::AbstractString="Plot", kind::AbstractString="bar",
             "values" => Float64[],
             "imageData" => String(image_data),
         )
-    else
-        labs = labels === nothing ? Any[] : collect(labels)
-        vals = values === nothing ? Any[] : collect(values)
-        length(labs) == length(vals) || error("cello.plot() labels and values must be the same length")
-        plot = Dict{String,Any}(
-            "title" => isempty(title) ? "Plot" : String(title),
-            "kind" => kind == "line" ? "line" : "bar",
-            "labels" => String[string(x) for x in labs],
-            "values" => Float64[is_finite_number(v) ? Float64(v) : 0.0 for v in vals],
-        )
+        STATE["plot"] = plot
+        return plot
     end
+
+    kind_chr = kind in PLOT_KINDS ? String(kind) : (kind == "line" ? "line" : "bar")
+    labs = as_str_list(labels)
+    vals = as_num_list(values)
+    if !isempty(labs) && !isempty(vals) && length(labs) != length(vals)
+        error("cello.plot() labels and values must be the same length")
+    end
+    xs = x === nothing ? nothing : as_num_list(x)
+    ys = y === nothing ? nothing : as_num_list(y)
+    if xs !== nothing && ys !== nothing && length(xs) != length(ys)
+        error("cello.plot() x and y must be the same length")
+    end
+
+    series_list = parse_series(series)
+    groups_list = parse_groups(groups)
+    matrix_list = parse_matrix(matrix)
+    facets_list = parse_facets(facets)
+
+    has_label_values = !isempty(labs) && length(labs) == length(vals)
+    has_values = !isempty(vals)
+    has_xy = xs !== nothing && ys !== nothing && !isempty(xs)
+    has_series = series_list !== nothing
+    has_groups = groups_list !== nothing
+    has_matrix = matrix_list !== nothing
+    has_facets = facets_list !== nothing
+
+    ok = if kind_chr in ("bar", "line")
+        has_label_values || has_series || has_facets
+    elseif kind_chr == "scatter"
+        has_xy || has_series || has_facets
+    elseif kind_chr in ("hist", "density")
+        has_values || has_series || has_facets
+    elseif kind_chr in ("box", "violin")
+        has_groups || has_facets
+    elseif kind_chr == "heatmap"
+        has_matrix || has_facets
+    else
+        false
+    end
+    ok || error("cello.plot() missing data for kind=\"$kind_chr\"")
+
+    plot = Dict{String,Any}(
+        "title" => isempty(title) ? "Plot" : String(title),
+        "kind" => kind_chr,
+        "labels" => labs,
+        "values" => vals,
+    )
+    if has_xy
+        plot["x"] = xs
+        plot["y"] = ys
+    end
+    series_list !== nothing && (plot["series"] = series_list)
+    groups_list !== nothing && (plot["groups"] = groups_list)
+    matrix_list !== nothing && (plot["matrix"] = matrix_list)
+    xLabels !== nothing && (plot["xLabels"] = as_str_list(xLabels))
+    yLabels !== nothing && (plot["yLabels"] = as_str_list(yLabels))
+    xLabel !== nothing && !isempty(strip(string(xLabel))) && (plot["xLabel"] = string(xLabel))
+    yLabel !== nothing && !isempty(strip(string(yLabel))) && (plot["yLabel"] = string(yLabel))
+    colors !== nothing && (plot["colors"] = as_str_list(colors))
+    theme !== nothing && !isempty(strip(string(theme))) && (plot["theme"] = string(theme))
+    legend !== nothing && (plot["legend"] = Bool(legend))
+    if bins !== nothing && is_finite_number(bins) && Float64(bins) > 0
+        plot["bins"] = Int(floor(Float64(bins)))
+    end
+    facets_list !== nothing && (plot["facets"] = facets_list)
+
     STATE["plot"] = plot
     return plot
 end
@@ -505,26 +658,70 @@ function Base.propertynames(::ConsoleAPI; private::Bool=false)
     return (:log, :warn, :error)
 end
 
-function _cello_plot(spec=nothing; title=nothing, kind=nothing, labels=nothing, values=nothing)
+function _cello_plot(spec=nothing; title=nothing, kind=nothing, labels=nothing, values=nothing,
+                      x=nothing, y=nothing, series=nothing, groups=nothing, matrix=nothing,
+                      xLabels=nothing, yLabels=nothing, xLabel=nothing, yLabel=nothing,
+                      colors=nothing, theme=nothing, legend=nothing, bins=nothing, facets=nothing)
     local_title = title
     local_kind = kind
     local_labels = labels
     local_values = values
+    local_x = x
+    local_y = y
+    local_series = series
+    local_groups = groups
+    local_matrix = matrix
+    local_xLabels = xLabels
+    local_yLabels = yLabels
+    local_xLabel = xLabel
+    local_yLabel = yLabel
+    local_colors = colors
+    local_theme = theme
+    local_legend = legend
+    local_bins = bins
+    local_facets = facets
     if spec isa AbstractDict
-        local_title = get(spec, "title", get(spec, :title, local_title))
-        local_kind = get(spec, "kind", get(spec, :kind, local_kind))
-        local_labels = get(spec, "labels", get(spec, :labels, local_labels))
-        local_values = get(spec, "values", get(spec, :values, local_values))
+        pick(key::String, sym::Symbol, cur) = cur !== nothing ? cur : get(spec, key, get(spec, sym, nothing))
+        local_title = pick("title", :title, local_title)
+        local_kind = pick("kind", :kind, local_kind)
+        local_labels = pick("labels", :labels, local_labels)
+        local_values = pick("values", :values, local_values)
+        local_x = pick("x", :x, local_x)
+        local_y = pick("y", :y, local_y)
+        local_series = pick("series", :series, local_series)
+        local_groups = pick("groups", :groups, local_groups)
+        local_matrix = pick("matrix", :matrix, local_matrix)
+        local_xLabels = pick("xLabels", :xLabels, local_xLabels)
+        local_yLabels = pick("yLabels", :yLabels, local_yLabels)
+        local_xLabel = pick("xLabel", :xLabel, local_xLabel)
+        local_yLabel = pick("yLabel", :yLabel, local_yLabel)
+        local_colors = pick("colors", :colors, local_colors)
+        local_theme = pick("theme", :theme, local_theme)
+        local_legend = pick("legend", :legend, local_legend)
+        local_bins = pick("bins", :bins, local_bins)
+        local_facets = pick("facets", :facets, local_facets)
     elseif spec !== nothing
-        error("cello.plot() expects a Dict with labels and values")
+        error("cello.plot() expects a Dict plot spec")
     end
-    local_labels === nothing && error("cello.plot() requires labels and values")
-    local_values === nothing && error("cello.plot() requires labels and values")
     return set_plot!(
         title = local_title === nothing ? "Plot" : string(local_title),
         kind = local_kind === nothing ? "bar" : string(local_kind),
         labels = local_labels,
         values = local_values,
+        x = local_x,
+        y = local_y,
+        series = local_series,
+        groups = local_groups,
+        matrix = local_matrix,
+        xLabels = local_xLabels,
+        yLabels = local_yLabels,
+        xLabel = local_xLabel,
+        yLabel = local_yLabel,
+        colors = local_colors,
+        theme = local_theme,
+        legend = local_legend,
+        bins = local_bins,
+        facets = local_facets,
     )
 end
 

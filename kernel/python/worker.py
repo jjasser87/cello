@@ -82,12 +82,138 @@ class _Console:
         append_log("error:", *args)
 
 
+_PLOT_KINDS = {
+    "bar",
+    "line",
+    "scatter",
+    "hist",
+    "density",
+    "box",
+    "violin",
+    "heatmap",
+}
+
+
+def _as_num_list(values: Any) -> list[float]:
+    return [float(v) if _is_finite_number(v) else 0.0 for v in list(values or [])]
+
+
+def _as_str_list(values: Any) -> list[str]:
+    return [str(x) for x in list(values or [])]
+
+
+def _parse_series(series: Any) -> list[dict[str, Any]] | None:
+    if series is None:
+        return None
+    items = series
+    if isinstance(series, dict):
+        items = [series]
+    if not isinstance(items, list):
+        raise TypeError("cello.plot() series must be a list of series objects")
+    out: list[dict[str, Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        row: dict[str, Any] = {}
+        if isinstance(item.get("name"), str) and item["name"].strip():
+            row["name"] = item["name"].strip()
+        if isinstance(item.get("color"), str) and item["color"].strip():
+            row["color"] = item["color"].strip()
+        if item.get("labels") is not None:
+            row["labels"] = _as_str_list(item.get("labels"))
+        if item.get("values") is not None:
+            row["values"] = _as_num_list(item.get("values"))
+        if item.get("x") is not None:
+            row["x"] = _as_num_list(item.get("x"))
+        if item.get("y") is not None:
+            row["y"] = _as_num_list(item.get("y"))
+        out.append(row)
+    return out or None
+
+
+def _parse_groups(groups: Any) -> list[dict[str, Any]] | None:
+    if groups is None:
+        return None
+    items = groups
+    if isinstance(groups, dict):
+        items = [groups]
+    if not isinstance(items, list):
+        raise TypeError("cello.plot() groups must be a list of {name, values}")
+    out: list[dict[str, Any]] = []
+    for i, item in enumerate(items):
+        if not isinstance(item, dict) or item.get("values") is None:
+            continue
+        name = item.get("name")
+        out.append(
+            {
+                "name": name.strip() if isinstance(name, str) and name.strip() else f"Group {i + 1}",
+                "values": _as_num_list(item.get("values")),
+            }
+        )
+    return out or None
+
+
+def _parse_matrix(matrix: Any) -> list[list[float]] | None:
+    if matrix is None:
+        return None
+    if not isinstance(matrix, (list, tuple)):
+        raise TypeError("cello.plot() matrix must be a list of rows")
+    return [_as_num_list(row) for row in matrix]
+
+
+def _parse_facets(facets: Any) -> list[dict[str, Any]] | None:
+    if facets is None:
+        return None
+    if not isinstance(facets, list):
+        raise TypeError("cello.plot() facets must be a list")
+    out: list[dict[str, Any]] = []
+    for item in facets:
+        if not isinstance(item, dict):
+            continue
+        row: dict[str, Any] = {
+            "labels": _as_str_list(item.get("labels")),
+            "values": _as_num_list(item.get("values")),
+        }
+        if isinstance(item.get("title"), str) and item["title"].strip():
+            row["title"] = item["title"].strip()
+        if item.get("x") is not None:
+            row["x"] = _as_num_list(item.get("x"))
+        if item.get("y") is not None:
+            row["y"] = _as_num_list(item.get("y"))
+        groups = _parse_groups(item.get("groups"))
+        if groups:
+            row["groups"] = groups
+        matrix = _parse_matrix(item.get("matrix"))
+        if matrix:
+            row["matrix"] = matrix
+        if item.get("xLabels") is not None:
+            row["xLabels"] = _as_str_list(item.get("xLabels"))
+        if item.get("yLabels") is not None:
+            row["yLabels"] = _as_str_list(item.get("yLabels"))
+        out.append(row)
+    return out or None
+
+
 def _set_plot(
     *,
     title: str = "Plot",
     kind: str = "bar",
     labels: list[Any] | None = None,
     values: list[Any] | None = None,
+    x: list[Any] | None = None,
+    y: list[Any] | None = None,
+    series: Any = None,
+    groups: Any = None,
+    matrix: Any = None,
+    x_labels: list[Any] | None = None,
+    y_labels: list[Any] | None = None,
+    x_label: str | None = None,
+    y_label: str | None = None,
+    colors: list[Any] | None = None,
+    theme: str | None = None,
+    legend: bool | None = None,
+    bins: float | None = None,
+    facets: Any = None,
     image_data: str | None = None,
 ) -> dict[str, Any]:
     if image_data:
@@ -98,17 +224,85 @@ def _set_plot(
             "values": [],
             "imageData": image_data,
         }
+        STATE["plot"] = plot
+        return plot
+
+    kind_chr = kind if kind in _PLOT_KINDS else ("line" if kind == "line" else "bar")
+    labels_list = _as_str_list(labels)
+    values_list = _as_num_list(values)
+    if labels_list and values_list and len(labels_list) != len(values_list):
+        raise ValueError("cello.plot() labels and values must be the same length")
+
+    x_list = _as_num_list(x) if x is not None else None
+    y_list = _as_num_list(y) if y is not None else None
+    if x_list is not None and y_list is not None and len(x_list) != len(y_list):
+        raise ValueError("cello.plot() x and y must be the same length")
+
+    series_list = _parse_series(series)
+    groups_list = _parse_groups(groups)
+    matrix_list = _parse_matrix(matrix)
+    facets_list = _parse_facets(facets)
+
+    has_label_values = bool(labels_list) and len(labels_list) == len(values_list)
+    has_values = bool(values_list)
+    has_xy = bool(x_list) and bool(y_list)
+    has_series = bool(series_list)
+    has_groups = bool(groups_list)
+    has_matrix = bool(matrix_list)
+    has_facets = bool(facets_list)
+
+    if kind_chr in ("bar", "line"):
+        ok = has_label_values or has_series or has_facets
+    elif kind_chr == "scatter":
+        ok = has_xy or has_series or has_facets
+    elif kind_chr in ("hist", "density"):
+        ok = has_values or has_series or has_facets
+    elif kind_chr in ("box", "violin"):
+        ok = has_groups or has_facets
+    elif kind_chr == "heatmap":
+        ok = has_matrix or has_facets
     else:
-        labels = list(labels or [])
-        values = [float(v) if _is_finite_number(v) else 0.0 for v in (values or [])]
-        if len(labels) != len(values):
-            raise ValueError("cello.plot() labels and values must be the same length")
-        plot = {
-            "title": title or "Plot",
-            "kind": "line" if kind == "line" else "bar",
-            "labels": [str(x) for x in labels],
-            "values": values,
-        }
+        ok = False
+    if not ok:
+        raise ValueError(
+            f'cello.plot() missing data for kind="{kind_chr}" '
+            "(need labels+values, x/y, values, groups, matrix, series, or facets)"
+        )
+
+    plot: dict[str, Any] = {
+        "title": title or "Plot",
+        "kind": kind_chr,
+        "labels": labels_list,
+        "values": values_list,
+    }
+    if has_xy:
+        plot["x"] = x_list
+        plot["y"] = y_list
+    if series_list:
+        plot["series"] = series_list
+    if groups_list:
+        plot["groups"] = groups_list
+    if matrix_list:
+        plot["matrix"] = matrix_list
+    if x_labels is not None:
+        plot["xLabels"] = _as_str_list(x_labels)
+    if y_labels is not None:
+        plot["yLabels"] = _as_str_list(y_labels)
+    if isinstance(x_label, str) and x_label.strip():
+        plot["xLabel"] = x_label.strip()
+    if isinstance(y_label, str) and y_label.strip():
+        plot["yLabel"] = y_label.strip()
+    if colors is not None:
+        plot["colors"] = _as_str_list(colors)
+    if isinstance(theme, str) and theme.strip():
+        plot["theme"] = theme.strip()
+    if legend is not None:
+        plot["legend"] = bool(legend)
+    if bins is not None and _is_finite_number(bins) and float(bins) > 0:
+        plot["bins"] = int(float(bins))
+    if facets_list:
+        plot["facets"] = facets_list
+
     STATE["plot"] = plot
     return plot
 
@@ -135,24 +329,32 @@ def _set_table_artifact(rows: Any, name: str = "data") -> dict[str, Any]:
 
 class _Cello:
     def plot(self, spec: Any = None, **kwargs: Any) -> dict[str, Any]:
-        title = kwargs.get("title")
-        kind = kwargs.get("kind")
-        labels = kwargs.get("labels")
-        values = kwargs.get("values")
+        fields = dict(kwargs)
         if isinstance(spec, dict):
-            title = spec.get("title", title)
-            kind = spec.get("kind", kind)
-            labels = spec.get("labels", labels)
-            values = spec.get("values", values)
+            merged = dict(spec)
+            merged.update({k: v for k, v in kwargs.items() if v is not None})
+            fields = merged
         elif spec is not None:
-            raise TypeError("cello.plot() expects a dict with labels and values")
-        if labels is None or values is None:
-            raise ValueError("cello.plot() requires labels and values")
+            raise TypeError("cello.plot() expects a dict plot spec")
         return _set_plot(
-            title=str(title) if title else "Plot",
-            kind=str(kind) if kind else "bar",
-            labels=list(labels),
-            values=list(values),
+            title=str(fields["title"]) if fields.get("title") else "Plot",
+            kind=str(fields["kind"]) if fields.get("kind") else "bar",
+            labels=fields.get("labels"),
+            values=fields.get("values"),
+            x=fields.get("x"),
+            y=fields.get("y"),
+            series=fields.get("series"),
+            groups=fields.get("groups"),
+            matrix=fields.get("matrix"),
+            x_labels=fields.get("xLabels"),
+            y_labels=fields.get("yLabels"),
+            x_label=fields.get("xLabel") if isinstance(fields.get("xLabel"), str) else None,
+            y_label=fields.get("yLabel") if isinstance(fields.get("yLabel"), str) else None,
+            colors=fields.get("colors"),
+            theme=fields.get("theme") if isinstance(fields.get("theme"), str) else None,
+            legend=fields.get("legend") if isinstance(fields.get("legend"), bool) else None,
+            bins=fields.get("bins"),
+            facets=fields.get("facets"),
         )
 
     def table(self, rows: Any, name: str = "data") -> dict[str, Any]:
