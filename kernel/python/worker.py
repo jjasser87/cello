@@ -35,6 +35,7 @@ STATE: dict[str, Any] = {
     "plot": None,
     "table": None,
     "last_visible": None,
+    "has_project_cwd": False,
 }
 
 
@@ -189,8 +190,16 @@ def sanitize_bridge_name(name: Any) -> str:
     return safe[:64]
 
 
+def bridge_dir_path() -> str:
+    if not STATE.get("has_project_cwd"):
+        fallback = os.environ.get("CELLO_BRIDGE_FALLBACK_DIR", "").strip()
+        if fallback:
+            return fallback
+    return BRIDGE_DIR
+
+
 def bridge_file_path(name: Any) -> str:
-    return os.path.join(BRIDGE_DIR, f"{sanitize_bridge_name(name)}.json")
+    return os.path.join(bridge_dir_path(), f"{sanitize_bridge_name(name)}.json")
 
 
 def rows_to_native(columns: list[str], rows: list[Any]) -> list[dict[str, Any]]:
@@ -210,16 +219,19 @@ def cello_bridge_export(rows: Any, name: str = "data") -> dict[str, Any]:
     safe_name = sanitize_bridge_name(table_name)
     USER_NS[safe_name] = rows
     table = _set_table_artifact(rows, safe_name)
+    # Full-fidelity bridge export — never silently truncate at the Data preview cap.
+    full = normalize_rows(rows, max_rows=None)
     doc = {
         "format": BRIDGE_FORMAT,
         "version": BRIDGE_VERSION,
         "name": safe_name,
-        "columns": table["columns"],
-        "rows": table["rows"],
+        "columns": full["columns"],
+        "rows": full["rows"],
         "exportedAt": int(time.time() * 1000),
         "sourceLanguage": "python",
     }
-    os.makedirs(BRIDGE_DIR, exist_ok=True)
+    target_dir = bridge_dir_path()
+    os.makedirs(target_dir, exist_ok=True)
     path = bridge_file_path(safe_name)
     with open(path, "w", encoding="utf-8") as fh:
         json.dump(doc, fh, ensure_ascii=False, allow_nan=False)
@@ -325,27 +337,30 @@ def snapshot_tabular_env() -> dict[str, dict[str, Any]]:
 def scalarize(value: Any) -> Any:
     if value is None:
         return None
-    # pandas NA / NaN
-    try:
-        import math
-
-        if isinstance(value, float) and math.isnan(value):
-            return None
-    except Exception:
-        pass
+    if type(value).__name__ == "NAType":
+        return None
     if hasattr(value, "item") and callable(value.item):
         try:
             value = value.item()
         except Exception:
             pass
-    if isinstance(value, (str, int, float, bool)) or value is None:
+    if value is None:
+        return None
+    # JSON forbids NaN and +/-Infinity; normalize to null across kernels.
+    if isinstance(value, float):
+        import math
+
+        if math.isnan(value) or math.isinf(value):
+            return None
+        return value
+    if isinstance(value, (str, int, bool)):
         return value
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="replace")
     return str(value)
 
 
-def normalize_rows(input_value: Any) -> dict[str, Any]:
+def normalize_rows(input_value: Any, max_rows: int | None = CELLO_MAX_TABLE_ROWS) -> dict[str, Any]:
     if input_value is None:
         return {"columns": [], "rows": []}
 
@@ -354,7 +369,8 @@ def normalize_rows(input_value: Any) -> dict[str, Any]:
         "pandas"
     ):
         columns = [str(c) for c in list(input_value.columns)]
-        take = min(int(len(input_value)), CELLO_MAX_TABLE_ROWS)
+        total = int(len(input_value))
+        take = total if max_rows is None else min(total, max_rows)
         rows = []
         for i in range(take):
             row = input_value.iloc[i]
@@ -365,7 +381,8 @@ def normalize_rows(input_value: Any) -> dict[str, Any]:
     if type(input_value).__name__ == "Series" and type(input_value).__module__.startswith(
         "pandas"
     ):
-        take = min(int(len(input_value)), CELLO_MAX_TABLE_ROWS)
+        total = int(len(input_value))
+        take = total if max_rows is None else min(total, max_rows)
         rows = [{"value": scalarize(input_value.iloc[i])} for i in range(take)]
         return {"columns": ["value"], "rows": rows}
 
@@ -379,7 +396,7 @@ def normalize_rows(input_value: Any) -> dict[str, Any]:
                     if name not in seen:
                         seen.add(name)
                         columns.append(name)
-        take = min(len(input_value), CELLO_MAX_TABLE_ROWS)
+        take = len(input_value) if max_rows is None else min(len(input_value), max_rows)
         rows = []
         for item in input_value[:take]:
             row = {}
@@ -389,7 +406,7 @@ def normalize_rows(input_value: Any) -> dict[str, Any]:
         return {"columns": columns, "rows": rows}
 
     if isinstance(input_value, (list, tuple)):
-        vals = list(input_value)[:CELLO_MAX_TABLE_ROWS]
+        vals = list(input_value) if max_rows is None else list(input_value)[:max_rows]
         return {
             "columns": ["value"],
             "rows": [{"value": scalarize(v)} for v in vals],
@@ -690,8 +707,11 @@ def handle_cwd(req: dict[str, Any]) -> dict[str, Any]:
     if isinstance(target, str) and target.strip():
         try:
             os.chdir(target.strip())
+            STATE["has_project_cwd"] = True
         except Exception as exc:
             err = str(exc)
+    else:
+        STATE["has_project_cwd"] = False
     return {
         "type": "result",
         "id": req.get("id"),

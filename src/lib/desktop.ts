@@ -10,6 +10,19 @@ export type CelloDesktopApi = {
   isDesktop: true
   /** Electron process.platform when preload exposes it (`darwin` / `win32` / …). */
   platform?: string
+  /** Per-session auth token sent in `X-Cello-Token` on `/api/kernel/*`. */
+  kernelToken?: string | null
+  /** Persistent desktop settings stored in Electron userData (survives port:0 restarts). */
+  loadSettingsSync?: () => Record<string, unknown> | null
+  saveSettingsSync?: (
+    settings: Record<string, unknown>,
+  ) => { ok: true } | { ok: false; error?: string }
+  /** Persistent desktop workspace autosave stored in Electron userData. */
+  loadStorageSync?: (key: string) => string | null
+  saveStorageSync?: (
+    key: string,
+    value: string,
+  ) => { ok: true } | { ok: false; error?: string }
   /**
    * Resize the OS window to the measured cell+helper cluster.
    * `mode: 'grow'` only expands (helper open); `exact` may shrink (collapse).

@@ -3,7 +3,10 @@
 
 emit_fatal <- function(message) {
   # Minimal JSON without jsonlite so boot failures still parse on the host.
-  escaped <- gsub('"', '\\"', message, fixed = TRUE)
+  escaped <- gsub("\\", "\\\\", as.character(message)[1], fixed = TRUE)
+  escaped <- gsub('"', '\\"', escaped, fixed = TRUE)
+  escaped <- gsub("\r", "\\r", escaped, fixed = TRUE)
+  escaped <- gsub("\n", "\\n", escaped, fixed = TRUE)
   cat(sprintf('{"type":"fatal","error":"%s"}\n', escaped))
   flush(stdout())
   quit(status = 2)
@@ -21,6 +24,7 @@ suppressPackageStartupMessages(library(jsonlite, quietly = TRUE))
 .cello_state$table <- NULL
 .cello_state$native_plotted <- FALSE
 .cello_state$last_visible <- NULL
+.cello_state$has_project_cwd <- FALSE
 # Cap Data-panel payloads so large frames stay responsive.
 .CELLO_MAX_TABLE_ROWS <- 250L
 # Inline Environment preview caps (smaller than Data-panel table capture).
@@ -248,7 +252,11 @@ capture_native_table <- function(code, visible_value, before_tabular) {
   invisible(TRUE)
 }
 
-normalize_rows <- function(input) {
+normalize_rows <- function(input, max_rows = .CELLO_MAX_TABLE_ROWS) {
+  cap <- function(total) {
+    if (is.null(max_rows)) seq_len(total) else seq_len(min(total, max_rows))
+  }
+
   if (is.null(input)) {
     return(list(columns = character(0), rows = list()))
   }
@@ -258,7 +266,7 @@ normalize_rows <- function(input) {
     if (is.null(columns)) columns <- character(0)
     n <- nrow(input)
     if (is.null(n) || is.na(n)) n <- 0L
-    take <- seq_len(min(n, .CELLO_MAX_TABLE_ROWS))
+    take <- cap(n)
     rows <- lapply(take, function(i) {
       row <- list()
       for (col in columns) {
@@ -274,7 +282,7 @@ normalize_rows <- function(input) {
     if (is.null(columns)) columns <- paste0("V", seq_len(ncol(input)))
     n <- nrow(input)
     if (is.null(n) || is.na(n)) n <- 0L
-    take <- seq_len(min(n, .CELLO_MAX_TABLE_ROWS))
+    take <- cap(n)
     rows <- lapply(take, function(i) {
       row <- list()
       for (j in seq_along(columns)) {
@@ -288,7 +296,7 @@ normalize_rows <- function(input) {
   if (is.list(input) && length(input) > 0 && is.list(input[[1]]) && !is.data.frame(input[[1]])) {
     columns <- unique(unlist(lapply(input, names)))
     if (is.null(columns)) columns <- character(0)
-    take <- seq_len(min(length(input), .CELLO_MAX_TABLE_ROWS))
+    take <- cap(length(input))
     rows <- lapply(input[take], function(item) {
       row <- list()
       for (col in columns) {
@@ -301,8 +309,8 @@ normalize_rows <- function(input) {
 
   if (is.atomic(input) || is.list(input)) {
     vals <- as.list(input)
-    if (length(vals) > .CELLO_MAX_TABLE_ROWS) {
-      vals <- vals[seq_len(.CELLO_MAX_TABLE_ROWS)]
+    if (!is.null(max_rows) && length(vals) > max_rows) {
+      vals <- vals[seq_len(max_rows)]
     }
     rows <- lapply(vals, function(v) list(value = scalarize(v)))
     return(list(columns = "value", rows = rows))
@@ -316,6 +324,7 @@ scalarize <- function(value) {
   if (length(value) > 1) return(paste(as.character(value), collapse = ", "))
   if (is.logical(value) || is.numeric(value) || is.character(value)) {
     if (is.na(value)) return(NULL)
+    if (is.numeric(value) && !is.finite(value)) return(NULL)
     return(unname(value[[1]]))
   }
   paste(as.character(value), collapse = " ")
@@ -542,8 +551,16 @@ sanitize_bridge_name <- function(name) {
   safe
 }
 
+bridge_dir_path <- function() {
+  if (!isTRUE(.cello_state$has_project_cwd)) {
+    fallback <- Sys.getenv("CELLO_BRIDGE_FALLBACK_DIR", unset = "")
+    if (nzchar(fallback)) return(fallback)
+  }
+  .CELLO_BRIDGE_DIR
+}
+
 bridge_file_path <- function(name) {
-  file.path(.CELLO_BRIDGE_DIR, paste0(sanitize_bridge_name(name), ".json"))
+  file.path(bridge_dir_path(), paste0(sanitize_bridge_name(name), ".json"))
 }
 
 rows_to_data_frame <- function(columns, rows) {
@@ -585,7 +602,8 @@ cello_bridge_export <- function(rows, name = "data") {
   safe_name <- sanitize_bridge_name(table_name)
   assign(safe_name, rows, envir = .GlobalEnv)
   set_table_artifact(rows, safe_name)
-  normalized <- normalize_rows(rows)
+  # Full-fidelity bridge export — never silently truncate at the Data preview cap.
+  normalized <- normalize_rows(rows, max_rows = NULL)
   doc <- list(
     format = .CELLO_BRIDGE_FORMAT,
     version = .CELLO_BRIDGE_VERSION,
@@ -595,7 +613,8 @@ cello_bridge_export <- function(rows, name = "data") {
     exportedAt = as.numeric(Sys.time()) * 1000,
     sourceLanguage = "r"
   )
-  dir.create(.CELLO_BRIDGE_DIR, recursive = TRUE, showWarnings = FALSE)
+  target_dir <- bridge_dir_path()
+  dir.create(target_dir, recursive = TRUE, showWarnings = FALSE)
   path <- bridge_file_path(safe_name)
   jsonlite::write_json(doc, path, auto_unbox = TRUE, null = "null", digits = NA)
   append_log(paste0("cello.export -> ", gsub("\\\\", "/", path)))
@@ -1158,11 +1177,16 @@ local({
       err <- NULL
       if (!is.null(target)) {
         tryCatch(
-          setwd(target),
+          {
+            setwd(target)
+            .cello_state$has_project_cwd <- TRUE
+          },
           error = function(e) {
             err <<- conditionMessage(e)
           }
         )
+      } else {
+        .cello_state$has_project_cwd <- FALSE
       }
       cwd_now <- tryCatch(
         normalizePath(getwd(), winslash = "/", mustWork = FALSE),

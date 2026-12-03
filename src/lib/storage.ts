@@ -28,27 +28,60 @@ export type WorkspaceUiPrefs = {
  * Plain script export (`⇩` / `cellsToScript`) stays code-only with cell markers.
  * Flow custom Mermaid is stored separately under `cello.ui.v1` (UI state).
  */
+function readDesktopStorage(key: string): string | null {
+  if (typeof window === 'undefined') return null
+  const api = window.celloDesktop
+  if (!api?.isDesktop || typeof api.loadStorageSync !== 'function') return null
+  try {
+    const value = api.loadStorageSync(key)
+    return typeof value === 'string' ? value : null
+  } catch {
+    return null
+  }
+}
+
+function writeDesktopStorage(
+  key: string,
+  value: string,
+): { ok: true } | { ok: false; error: string } | null {
+  if (typeof window === 'undefined') return null
+  const api = window.celloDesktop
+  if (!api?.isDesktop || typeof api.saveStorageSync !== 'function') return null
+  try {
+    const res = api.saveStorageSync(key, value)
+    if (res && res.ok) return { ok: true }
+    return { ok: false, error: res?.error ?? 'Desktop storage write failed' }
+  } catch (err) {
+    return { ok: false, error: err instanceof Error ? err.message : String(err) }
+  }
+}
+
 export function saveWorkspace(state: WorkspaceState): { ok: true } | { ok: false; error: string } {
   const project = serializeProject(state)
+  const serialized = stringifyProject(project)
+  const desktopWrite = writeDesktopStorage(KEY_V1, serialized)
+  saveWorkspaceUi({ flowMermaid: state.flowMermaid ?? null })
   try {
-    localStorage.setItem(KEY_V1, stringifyProject(project))
-    saveWorkspaceUi({ flowMermaid: state.flowMermaid ?? null })
+    localStorage.setItem(KEY_V1, serialized)
     // Drop legacy key once v1 is written successfully.
     try {
       localStorage.removeItem(KEY_V0)
     } catch {
       /* ignore */
     }
-    return { ok: true }
+    return desktopWrite ?? { ok: true }
   } catch (err) {
+    if (desktopWrite?.ok) return { ok: true }
     const message = err instanceof Error ? err.message : String(err)
     return { ok: false, error: message || 'localStorage write failed' }
   }
 }
 
 export function saveWorkspaceUi(ui: WorkspaceUiPrefs): void {
+  const serialized = JSON.stringify({ version: 1, flowMermaid: ui.flowMermaid })
+  writeDesktopStorage(KEY_UI, serialized)
   try {
-    localStorage.setItem(KEY_UI, JSON.stringify({ version: 1, flowMermaid: ui.flowMermaid }))
+    localStorage.setItem(KEY_UI, serialized)
   } catch {
     /* ignore quota */
   }
@@ -56,7 +89,7 @@ export function saveWorkspaceUi(ui: WorkspaceUiPrefs): void {
 
 export function loadWorkspaceUi(): WorkspaceUiPrefs {
   try {
-    const raw = localStorage.getItem(KEY_UI)
+    const raw = readDesktopStorage(KEY_UI) ?? localStorage.getItem(KEY_UI)
     if (!raw) return { flowMermaid: null }
     const parsed = JSON.parse(raw) as { flowMermaid?: unknown }
     if (typeof parsed.flowMermaid === 'string') return { flowMermaid: parsed.flowMermaid }
@@ -68,7 +101,7 @@ export function loadWorkspaceUi(): WorkspaceUiPrefs {
 
 export function loadWorkspace(): CelloProjectV1 | null {
   try {
-    const v1 = localStorage.getItem(KEY_V1)
+    const v1 = readDesktopStorage(KEY_V1) ?? localStorage.getItem(KEY_V1)
     if (v1) {
       const parsed = parseProject(v1)
       return parsed.ok ? parsed.project : null

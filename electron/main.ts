@@ -17,11 +17,24 @@ import {
   type NativeImage,
 } from 'electron'
 import { createServer, type IncomingMessage, type ServerResponse } from 'node:http'
-import { createReadStream } from 'node:fs'
+import { randomBytes } from 'node:crypto'
+import {
+  createReadStream,
+  mkdirSync,
+  readFileSync,
+  renameSync,
+  writeFileSync,
+} from 'node:fs'
 import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { CELLO_CONTENT_SECURITY_POLICY } from '../src/lib/cspPolicy.ts'
+import {
+  isPathInsideDir,
+  isRealPathInsideDir,
+  isSafeExternalUrl,
+  resolveDistPath,
+} from '../server/hostSecurity.ts'
 import { createKernelSession, type KernelSession } from '../server/rKernelHost.ts'
 
 const MANIFEST_NAME = 'cello.json'
@@ -122,17 +135,18 @@ function sendText(res: ServerResponse, status: number, body: string, type: strin
 
 async function serveDist(req: IncomingMessage, res: ServerResponse): Promise<void> {
   const dist = distDir()
-  const rawUrl = req.url?.split('?')[0] ?? '/'
-  let rel = decodeURIComponent(rawUrl)
-  if (rel === '/') rel = '/index.html'
-  // Prevent path traversal outside dist.
-  const filePath = path.normalize(path.join(dist, rel))
-  if (!filePath.startsWith(dist)) {
-    sendText(res, 403, 'Forbidden', 'text/plain; charset=utf-8')
+  const resolved = resolveDistPath(dist, req.url)
+  if (!resolved.ok) {
+    sendText(
+      res,
+      resolved.status,
+      resolved.status === 400 ? 'Bad Request' : 'Forbidden',
+      'text/plain; charset=utf-8',
+    )
     return
   }
 
-  let target = filePath
+  let target = resolved.filePath
   if (!(await pathExists(target))) {
     // SPA-style fallback for client routes (none today, but harmless).
     target = path.join(dist, 'index.html')
@@ -173,6 +187,7 @@ async function startHost(): Promise<{
   url: string
   close: () => Promise<void>
   session: KernelSession
+  authToken: string
 }> {
   if (!(await pathExists(path.join(distDir(), 'index.html')))) {
     throw new Error(
@@ -180,7 +195,8 @@ async function startHost(): Promise<{
     )
   }
 
-  const session = createKernelSession(kernelSessionOptions())
+  const authToken = randomBytes(32).toString('hex')
+  const session = createKernelSession({ ...kernelSessionOptions(), authToken })
   void session.ensureStarted().catch(() => {
     /* status endpoint surfaces the reason */
   })
@@ -223,7 +239,7 @@ async function startHost(): Promise<{
     })
   }
 
-  return { url, close, session }
+  return { url, close, session, authToken }
 }
 
 type DiskEntry = {
@@ -271,18 +287,106 @@ async function listDiskTree(
   return out
 }
 
-function isPathInside(root: string, target: string): boolean {
-  const resolvedRoot = path.resolve(root)
-  const resolvedTarget = path.resolve(target)
-  return resolvedTarget === resolvedRoot || resolvedTarget.startsWith(resolvedRoot + path.sep)
-}
+const DESKTOP_SETTINGS_FILE = 'settings.json'
+const DESKTOP_STORAGE_FILE = 'workspace-storage.json'
+const ALLOWED_STORAGE_KEYS = new Set(['cello.workspace.v1', 'cello.ui.v1'])
 
 let mainWindow: BrowserWindow | null = null
 let closeHost: (() => Promise<void>) | null = null
 let kernelSession: KernelSession | null = null
+let kernelAuthToken: string | null = null
 let windowShown = false
-/** Last opened project root — used to sandbox read/write IPC. */
+/** Last opened project root — set only by native dialogs; sandboxes disk IPC. */
 let projectRoot: string | null = null
+/** Parent folders chosen via native directory picker for New project → Create. */
+const authorizedParentDirs = new Set<string>()
+
+function userDataFile(name: string): string {
+  return path.join(app.getPath('userData'), name)
+}
+
+function readJsonFileSync(filePath: string): Record<string, unknown> | null {
+  try {
+    const raw = readFileSync(filePath, 'utf8')
+    const parsed = JSON.parse(raw) as unknown
+    return parsed && typeof parsed === 'object' && !Array.isArray(parsed)
+      ? (parsed as Record<string, unknown>)
+      : null
+  } catch {
+    return null
+  }
+}
+
+function writeJsonFileAtomicSync(filePath: string, value: unknown): void {
+  const dir = path.dirname(filePath)
+  mkdirSync(dir, { recursive: true })
+  const tmp = `${filePath}.${process.pid}.tmp`
+  writeFileSync(tmp, `${JSON.stringify(value, null, 2)}\n`, 'utf8')
+  renameSync(tmp, filePath)
+}
+
+function registerDesktopStoreIpc() {
+  ipcMain.on('cello:kernel-token-sync', (event) => {
+    event.returnValue = kernelAuthToken
+  })
+
+  ipcMain.on('cello:load-settings-sync', (event) => {
+    event.returnValue = readJsonFileSync(userDataFile(DESKTOP_SETTINGS_FILE))
+  })
+
+  ipcMain.on('cello:save-settings-sync', (event, payload: unknown) => {
+    if (!payload || typeof payload !== 'object' || Array.isArray(payload)) {
+      event.returnValue = { ok: false, error: 'Invalid settings payload' }
+      return
+    }
+    try {
+      writeJsonFileAtomicSync(userDataFile(DESKTOP_SETTINGS_FILE), payload)
+      event.returnValue = { ok: true }
+    } catch (err) {
+      event.returnValue = {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  })
+
+  ipcMain.on('cello:load-storage-sync', (event, payload: unknown) => {
+    const key =
+      payload && typeof payload === 'object' && 'key' in payload
+        ? String((payload as { key: unknown }).key)
+        : ''
+    if (!ALLOWED_STORAGE_KEYS.has(key)) {
+      event.returnValue = null
+      return
+    }
+    const bag = readJsonFileSync(userDataFile(DESKTOP_STORAGE_FILE))
+    const val = bag ? bag[key] : null
+    event.returnValue = typeof val === 'string' ? val : null
+  })
+
+  ipcMain.on('cello:save-storage-sync', (event, payload: unknown) => {
+    const body =
+      payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const key = typeof body.key === 'string' ? body.key : ''
+    const value = typeof body.value === 'string' ? body.value : null
+    if (!ALLOWED_STORAGE_KEYS.has(key) || value === null) {
+      event.returnValue = { ok: false, error: 'Invalid storage key or value' }
+      return
+    }
+    try {
+      const filePath = userDataFile(DESKTOP_STORAGE_FILE)
+      const bag = readJsonFileSync(filePath) ?? {}
+      bag[key] = value
+      writeJsonFileAtomicSync(filePath, bag)
+      event.returnValue = { ok: true }
+    } catch (err) {
+      event.returnValue = {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  })
+}
 
 /** Match BrowserWindow backgroundColor / charcoal shell. */
 const WINDOW_CHROME_BG = '#0c0b0a'
@@ -499,7 +603,9 @@ function registerProjectIpc() {
     if (result.canceled || !result.filePaths[0]) {
       return { ok: false as const, error: 'Cancelled', cancelled: true as const }
     }
-    return { ok: true as const, path: path.resolve(result.filePaths[0]) }
+    const chosen = path.resolve(result.filePaths[0])
+    authorizedParentDirs.add(chosen)
+    return { ok: true as const, path: chosen }
   })
 
   ipcMain.handle('cello:create-project-folder', async (_event, payload: unknown) => {
@@ -513,7 +619,16 @@ function registerProjectIpc() {
       }
     }
     const parent = path.resolve(parentRaw)
+    if (!authorizedParentDirs.has(parent)) {
+      return {
+        ok: false as const,
+        error: 'Parent folder was not chosen through the folder picker.',
+      }
+    }
     const root = path.join(parent, folderName)
+    if (!isPathInsideDir(parent, root)) {
+      return { ok: false as const, error: 'Invalid project folder name.' }
+    }
     // If the target already exists with a Cello project, open it instead of clobbering.
     const ensured = await ensureFolderProject(root, folderName)
     if (!ensured.ok) return { ok: false as const, error: ensured.error }
@@ -530,7 +645,7 @@ function registerProjectIpc() {
     const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
     const root = typeof body.root === 'string' ? path.resolve(body.root) : ''
     if (!root) return { ok: false as const, error: 'Missing folder root' }
-    if (projectRoot && !isPathInside(projectRoot, root) && path.resolve(root) !== projectRoot) {
+    if (!projectRoot || !(await isRealPathInsideDir(projectRoot, root))) {
       return { ok: false as const, error: 'Folder is outside the opened project' }
     }
     const showSidecar = Boolean(body.showSidecar)
@@ -550,7 +665,7 @@ function registerProjectIpc() {
     const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
     const target = typeof body.path === 'string' ? path.resolve(body.path) : ''
     if (!target) return { ok: false as const, error: 'Missing path' }
-    if (!projectRoot || !isPathInside(projectRoot, target)) {
+    if (!projectRoot || !(await isRealPathInsideDir(projectRoot, target))) {
       return { ok: false as const, error: 'Path is outside the opened project' }
     }
     try {
@@ -566,7 +681,7 @@ function registerProjectIpc() {
     const target = typeof body.path === 'string' ? path.resolve(body.path) : ''
     const contents = typeof body.contents === 'string' ? body.contents : null
     if (!target || contents === null) return { ok: false as const, error: 'Missing path or contents' }
-    if (!projectRoot || !isPathInside(projectRoot, target)) {
+    if (!projectRoot || !(await isRealPathInsideDir(projectRoot, target))) {
       return { ok: false as const, error: 'Path is outside the opened project' }
     }
     try {
@@ -585,7 +700,12 @@ function registerProjectIpc() {
       raw === null || raw === undefined || raw === ''
         ? null
         : path.resolve(String(raw))
-    if (cwd) projectRoot = cwd
+    if (cwd === null) {
+      projectRoot = null
+    } else if (!projectRoot || !(await isRealPathInsideDir(projectRoot, cwd))) {
+      // Never let renderer IPC expand `projectRoot` outside native-dialog folders.
+      return { ok: false as const, error: 'Path is outside the opened project' }
+    }
     if (!kernelSession) return { ok: false as const, error: 'Kernel host not ready' }
     try {
       await kernelSession.setProjectCwd(cwd)
@@ -669,7 +789,9 @@ async function createWindow(url: string) {
   })
 
   mainWindow.webContents.setWindowOpenHandler(({ url: target }) => {
-    void shell.openExternal(target)
+    if (isSafeExternalUrl(target)) {
+      void shell.openExternal(target)
+    }
     return { action: 'deny' }
   })
 
@@ -699,12 +821,14 @@ async function createWindow(url: string) {
 let hostUrl: string | null = null
 
 app.whenReady().then(async () => {
+  registerDesktopStoreIpc()
   registerWindowIpc()
   registerProjectIpc()
   try {
     const host = await startHost()
     closeHost = host.close
     kernelSession = host.session
+    kernelAuthToken = host.authToken
     hostUrl = host.url
     await createWindow(host.url)
   } catch (err) {

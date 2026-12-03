@@ -1,11 +1,18 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { randomBytes } from 'node:crypto'
 import { createInterface } from 'node:readline'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdir, rm } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { findRscript } from './findRscript.ts'
+import {
+  MAX_KERNEL_BODY_BYTES,
+  PayloadTooLargeError,
+  validateKernelRequest,
+} from './kernelHttpGuard.ts'
 import {
   isProcessKernelLanguage,
   type KernelHostStatus,
@@ -66,6 +73,8 @@ export type KernelPaths = {
   worker: string
   /** Writable directory for R packages (`jsonlite`, etc.). */
   libDir: string
+  /** Optional fallback bridge dir when no project folder cwd is active. */
+  bridgeFallbackDir?: string
 }
 
 export type CreateKernelSessionOptions = {
@@ -76,6 +85,13 @@ export type CreateKernelSessionOptions = {
   pythonWorkerPath?: string
   /** Packaged Julia worker path (outside asar). */
   juliaWorkerPath?: string
+  /**
+   * Per-session auth token required in `X-Cello-Token` on `/api/kernel/*`.
+   * Set by Electron and Vite hosts; omit/null for direct unit-test sessions.
+   */
+  authToken?: string | null
+  /** Fallback directory for `.cello/bridge` when no folder project is open. */
+  bridgeFallbackDir?: string
 }
 
 function defaultRoot(): string {
@@ -90,7 +106,12 @@ export function resolveKernelPaths(options: CreateKernelSessionOptions = {}): Ke
   const libDir = options.libDir
     ? path.resolve(options.libDir)
     : path.join(root, 'kernel', 'r', '.lib')
-  return { root, worker, libDir }
+  return {
+    root,
+    worker,
+    libDir,
+    ...(options.bridgeFallbackDir ? { bridgeFallbackDir: options.bridgeFallbackDir } : {}),
+  }
 }
 
 function createId(): string {
@@ -304,6 +325,9 @@ class RKernelProcess {
           ...process.env,
           R_LIBS_USER: this.paths.libDir,
           R_LIBS: this.paths.libDir,
+          ...(this.paths.bridgeFallbackDir
+            ? { CELLO_BRIDGE_FALLBACK_DIR: this.paths.bridgeFallbackDir }
+            : {}),
         },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
@@ -486,10 +510,19 @@ class RKernelProcess {
   }
 }
 
-async function readJson(req: IncomingMessage): Promise<unknown> {
+async function readJson(
+  req: IncomingMessage,
+  maxBytes = MAX_KERNEL_BODY_BYTES,
+): Promise<unknown> {
   const chunks: Buffer[] = []
+  let totalBytes = 0
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk))
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk)
+    totalBytes += buf.length
+    if (totalBytes > maxBytes) {
+      throw new PayloadTooLargeError(maxBytes)
+    }
+    chunks.push(buf)
   }
   if (chunks.length === 0) return {}
   const raw = Buffer.concat(chunks).toString('utf8')
@@ -513,6 +546,8 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
  * client-side.
  */
 export type KernelSession = {
+  /** Per-session token required in `X-Cello-Token` when configured, else null. */
+  readonly authToken: string | null
   ensureStarted: () => Promise<void>
   stop: () => void
   status: () => KernelHostStatus
@@ -557,15 +592,28 @@ function normalizeSourceFor(language: ProcessKernelLanguage, code: string): stri
 }
 
 export function createKernelSession(options: CreateKernelSessionOptions = {}): KernelSession {
-  const rKernel = new RKernelProcess(resolveKernelPaths(options))
+  const authToken =
+    typeof options.authToken === 'string' && options.authToken.trim()
+      ? options.authToken.trim()
+      : null
+  const ownsFallbackDir = !options.bridgeFallbackDir
+  const bridgeFallbackDir =
+    options.bridgeFallbackDir ??
+    path.join(os.tmpdir(), `cello-bridge-${randomBytes(6).toString('hex')}`)
+
+  const rKernel = new RKernelProcess(
+    resolveKernelPaths({ ...options, bridgeFallbackDir }),
+  )
   const pythonOptions: CreatePythonKernelOptions = {
     root: options.root,
     workerPath: options.pythonWorkerPath,
+    bridgeFallbackDir,
   }
   const pyKernel = new PythonKernelProcess(resolvePythonKernelPaths(pythonOptions))
   const juliaOptions: CreateJuliaKernelOptions = {
     root: options.root,
     workerPath: options.juliaWorkerPath,
+    bridgeFallbackDir,
   }
   const jlKernel = new JuliaKernelProcess(resolveJuliaKernelPaths(juliaOptions))
   let activeLanguage: ProcessKernelLanguage = 'r'
@@ -617,11 +665,17 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
   }
 
   return {
+    authToken,
     ensureStarted: () => activeKernel().ensureStarted(),
     stop: () => {
       rKernel.stop()
       pyKernel.stop()
       jlKernel.stop()
+      if (ownsFallbackDir) {
+        void rm(bridgeFallbackDir, { recursive: true, force: true }).catch(() => {
+          /* ignore temp cleanup errors */
+        })
+      }
     },
     status,
     setLanguage,
@@ -636,6 +690,12 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
     async handleApi(req, res) {
       const url = req.url?.split('?')[0] ?? ''
       if (!url.startsWith('/api/kernel')) return false
+
+      const guard = validateKernelRequest(req, authToken)
+      if (!guard.ok) {
+        sendJson(res, guard.status, { error: guard.error })
+        return true
+      }
 
       try {
         if (req.method === 'GET' && url === '/api/kernel/status') {
@@ -815,6 +875,14 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
 
         sendJson(res, 404, { error: 'not found' })
       } catch (err) {
+        if (err instanceof PayloadTooLargeError) {
+          sendJson(res, 413, { error: err.message })
+          return true
+        }
+        if (err instanceof SyntaxError) {
+          sendJson(res, 400, { error: `Invalid JSON: ${err.message}` })
+          return true
+        }
         const message = err instanceof Error ? err.message : String(err)
         sendJson(res, 503, { error: message, ...status() })
       }
@@ -824,10 +892,25 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
 }
 
 export function rKernelPlugin(): Plugin {
-  const session = createKernelSession()
+  const authToken = randomBytes(32).toString('hex')
+  const session = createKernelSession({ authToken })
 
   return {
     name: 'cello-kernel',
+    transformIndexHtml(html, ctx) {
+      // Inject per-session token only on live Vite dev server (never into `dist/`).
+      if (!ctx.server) return html
+      return {
+        html,
+        tags: [
+          {
+            tag: 'meta',
+            attrs: { name: 'cello-kernel-token', content: authToken },
+            injectTo: 'head',
+          },
+        ],
+      }
+    },
     configureServer(server) {
       // Probe the default R kernel in the background; Python starts on demand.
       void session.ensureStarted().catch(() => {

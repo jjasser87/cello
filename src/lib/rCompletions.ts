@@ -225,9 +225,18 @@ export async function completeOnRKernel(
   const pos = Math.max(0, Math.min(cursor, normalized.length))
 
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    const token =
+      (typeof window !== 'undefined' ? window.celloDesktop?.kernelToken : null) ??
+      (typeof document !== 'undefined'
+        ? document.querySelector('meta[name="cello-kernel-token"]')?.getAttribute('content')
+        : null)
+    if (typeof token === 'string' && token.trim()) {
+      headers['X-Cello-Token'] = token.trim()
+    }
     const res = await fetch('/api/kernel/complete', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ code: normalized, cursor: pos }),
     })
     const raw = await res.text()

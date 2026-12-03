@@ -6,10 +6,28 @@
 
 const { contextBridge, ipcRenderer } = require('electron')
 
+const kernelToken = ipcRenderer.sendSync('cello:kernel-token-sync')
+
 contextBridge.exposeInMainWorld('celloDesktop', {
   isDesktop: true,
   /** Node process.platform — used for macOS traffic-light layout CSS. */
   platform: process.platform,
+  /** Per-session token sent in `X-Cello-Token` to the loopback kernel API. */
+  kernelToken: typeof kernelToken === 'string' && kernelToken ? kernelToken : null,
+  /** Persistent desktop settings stored in Electron userData (survives port:0 restarts). */
+  loadSettingsSync() {
+    return ipcRenderer.sendSync('cello:load-settings-sync')
+  },
+  saveSettingsSync(settings) {
+    return ipcRenderer.sendSync('cello:save-settings-sync', settings)
+  },
+  /** Persistent desktop workspace autosave stored in Electron userData. */
+  loadStorageSync(key) {
+    return ipcRenderer.sendSync('cello:load-storage-sync', { key })
+  },
+  saveStorageSync(key, value) {
+    return ipcRenderer.sendSync('cello:save-storage-sync', { key, value })
+  },
   /**
    * Fit the OS window to the cell + helper cluster.
    * `options.mode`: 'grow' (helper open — never shrink) or 'exact' (collapse /

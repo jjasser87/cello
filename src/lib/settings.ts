@@ -81,19 +81,53 @@ function normalizeTheme(value: unknown): AppTheme {
   return isAppTheme(value) ? value : DEFAULTS.theme
 }
 
+function readDesktopSettings(): Partial<AppSettings> | null {
+  if (typeof window === 'undefined') return null
+  const api = window.celloDesktop
+  if (!api?.isDesktop || typeof api.loadSettingsSync !== 'function') return null
+  try {
+    const raw = api.loadSettingsSync()
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) {
+      return raw as Partial<AppSettings>
+    }
+    return null
+  } catch {
+    return null
+  }
+}
+
+function writeDesktopSettings(settings: AppSettings): void {
+  if (typeof window === 'undefined') return
+  const api = window.celloDesktop
+  if (!api?.isDesktop || typeof api.saveSettingsSync !== 'function') return
+  try {
+    api.saveSettingsSync({ ...settings })
+  } catch {
+    /* ignore IPC errors; localStorage fallback still runs */
+  }
+}
+
+function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
+  return {
+    rscriptPath: normalizeExecutablePath(parsed.rscriptPath),
+    pythonPath: normalizeExecutablePath(parsed.pythonPath),
+    juliaPath: normalizeExecutablePath(parsed.juliaPath),
+    helperDock: normalizeHelperDock(parsed.helperDock),
+    rLintEnabled: normalizeRLintEnabled(parsed.rLintEnabled),
+    theme: normalizeTheme(parsed.theme),
+  }
+}
+
 export function loadSettings(): AppSettings {
+  const fromDesktop = readDesktopSettings()
+  if (fromDesktop) {
+    return normalizeParsedSettings(fromDesktop)
+  }
   try {
     const raw = localStorage.getItem(KEY)
     if (!raw) return { ...DEFAULTS }
     const parsed = JSON.parse(raw) as Partial<AppSettings>
-    return {
-      rscriptPath: normalizeExecutablePath(parsed.rscriptPath),
-      pythonPath: normalizeExecutablePath(parsed.pythonPath),
-      juliaPath: normalizeExecutablePath(parsed.juliaPath),
-      helperDock: normalizeHelperDock(parsed.helperDock),
-      rLintEnabled: normalizeRLintEnabled(parsed.rLintEnabled),
-      theme: normalizeTheme(parsed.theme),
-    }
+    return normalizeParsedSettings(parsed)
   } catch {
     return { ...DEFAULTS }
   }
@@ -124,6 +158,7 @@ export function saveSettings(partial: Partial<AppSettings>): AppSettings {
         : normalizeRLintEnabled(partial.rLintEnabled),
     theme: partial.theme === undefined ? current.theme : normalizeTheme(partial.theme),
   }
+  writeDesktopSettings(next)
   try {
     localStorage.setItem(KEY, JSON.stringify(next))
   } catch {
