@@ -14,69 +14,69 @@
   "cells": [
     {
       "id": "grp_r",
-      "name": "R — synthetic GLM",
+      "name": "R — cohort & GLM baseline",
       "code": "",
       "kind": "group",
       "collapsed": false,
-      "explanation": "## Purpose\n\nGenerate a small patient cohort and fit a base-R logistic GLM, then export the modeling frame for Python.\n",
+      "explanation": "## Purpose\n\nGenerate a synthetic clinical cohort with nonlinear risk, fit an interpretable additive GLM baseline on 5 CV folds, plot calibration, and export `patients` for Python.\n",
       "comments": []
     },
     {
       "id": "cell_r_simulate",
-      "name": "Simulate patients",
-      "code": "set.seed(61)\nn <- 200\nage <- rnorm(n, 55, 12)\nbmi <- rnorm(n, 27, 4)\nsmoke <- rbinom(n, 1, 0.3)\nlp <- -3.2 + 0.04 * age + 0.08 * bmi + 0.9 * smoke\nevent <- rbinom(n, 1, plogis(lp))\n\npatients <- data.frame(\n  id = seq_len(n),\n  age = round(age, 1),\n  bmi = round(bmi, 1),\n  smoke = smoke,\n  event = event\n)\n\ncello.table(patients, \"patients\")\nconsole$log(\"Simulated\", nrow(patients), \"patients\")\n",
+      "name": "Simulate cohort",
+      "code": "set.seed(61)\nn <- 240\nage <- round(rnorm(n, 55, 12), 1)\nbmi <- round(rnorm(n, 27, 4.5), 1)\nsmoke <- rbinom(n, 1, 0.4)\n\n# Nonlinear clinical risk: J-shaped BMI + age-by-smoking synergy\nz_age <- (age - 55) / 12\nz_bmi <- (bmi - 27) / 4.5\nlp_lin <- -1.6 + 0.5 * z_age + 0.3 * z_bmi + 0.5 * smoke\nlp <- lp_lin + 1.8 * z_bmi^2 + 2.2 * z_age * smoke\nevent <- rbinom(n, 1, plogis(lp))\nfold <- sample(rep(1:5, length.out = n))\n\npatients <- data.frame(\n  id = seq_len(n),\n  age = age,\n  bmi = bmi,\n  smoke = smoke,\n  fold = fold,\n  event = event\n)\n\ncello.table(patients, \"patients\")\nconsole$log(\n  \"Simulated\", nrow(patients), \"patients; event rate:\",\n  round(mean(patients$event), 3)\n)\n",
       "kind": "code",
       "parentId": "grp_r",
       "language": "r",
-      "explanation": "## Purpose\n\nBuild a reproducible logistic DGP (age, BMI, smoking → binary event).\n\n## Outputs\n\n`patients` data.frame shown in the Data panel (no CSV on disk).\n",
+      "explanation": "## Purpose\n\nBuild a reproducible cohort (n = 240) whose true event risk includes a J-shaped BMI curve and an age-by-smoking interaction, plus shared 5-fold CV assignments.\n\n## Outputs\n\n`patients` data.frame (`id`, `age`, `bmi`, `smoke`, `fold`, `event`) shown in the Data panel.\n",
       "comments": []
     },
     {
       "id": "cell_r_glm",
-      "name": "Fit GLM + export",
-      "code": "fit <- glm(\n  event ~ age + bmi + smoke,\n  data = patients,\n  family = binomial()\n)\nprint(coef(summary(fit)))\n\npatients$r_prob <- as.numeric(fitted(fit))\ncello.export(patients, \"patients\")\nconsole$log(\"Exported .cello/bridge/patients.json\")\n",
+      "name": "Additive GLM baseline + export",
+      "code": "# Interpretable main-effects GLM (full summary + 5-fold CV)\nfit <- glm(\n  event ~ age + bmi + smoke,\n  data = patients,\n  family = binomial()\n)\nodds <- round(exp(coef(fit)), 3)\nprint(cbind(coef(summary(fit))[, c(1, 4)], odds_ratio = odds))\n\nr_prob <- numeric(nrow(patients))\nfor (k in sort(unique(patients$fold))) {\n  tr <- patients$fold != k\n  cv_fit <- glm(\n    event ~ age + bmi + smoke,\n    data = patients[tr, ],\n    family = binomial()\n  )\n  r_prob[!tr] <- as.numeric(\n    predict(cv_fit, newdata = patients[!tr, ], type = \"response\")\n  )\n}\n\npatients$r_prob <- round(r_prob, 6)\nbrier_r <- mean((patients$event - r_prob)^2)\nconsole$log(\"R additive GLM 5-fold Brier:\", round(brier_r, 4))\n\n# Calibration check by predicted-risk quintile (native R plot)\nbins <- cut(\n  r_prob,\n  breaks = quantile(r_prob, seq(0, 1, 0.2)),\n  include.lowest = TRUE\n)\npred_m <- tapply(r_prob, bins, mean)\nobs_m <- tapply(patients$event, bins, mean)\nplot(\n  pred_m, obs_m,\n  xlim = c(0, 1), ylim = c(0, 1), pch = 19, col = \"#c48a3a\",\n  xlab = \"Predicted risk (R GLM)\", ylab = \"Observed event rate\",\n  main = \"R GLM 5-fold calibration\"\n)\nabline(0, 1, lty = 2, col = \"#888888\")\n\ncello.export(patients, \"patients\")\n",
       "kind": "code",
       "parentId": "grp_r",
       "language": "r",
-      "explanation": "## Purpose\n\nFit `glm(..., family = binomial())`, attach R fitted probabilities, and\n`cello.export` the rectangle for Python.\n\n## Bridge\n\nWrites `.cello/bridge/patients.json` (cello-bridge v1).\n",
+      "explanation": "## Purpose\n\nFit a standard main-effects logistic GLM (odds ratios + p-values), generate 5-fold out-of-fold probabilities (`r_prob`), inspect calibration in a native base-R plot, and export for Python.\n\n## Bridge\n\nWrites `.cello/bridge/patients.json` with shared `fold` and baseline `r_prob`.\n",
       "comments": []
     },
     {
       "id": "grp_py",
-      "name": "Python — sklearn scores",
+      "name": "Python — nonlinear sklearn CV",
       "code": "",
       "kind": "group",
       "collapsed": false,
-      "explanation": "## Purpose\n\nLoad the R bridge table and score with scikit-learn; export probabilities for Julia.\n",
+      "explanation": "## Purpose\n\nLoad R's `patients` bridge table, train a nonlinear gradient-boosted tree model on the exact same 5 CV folds, compare against `r_prob`, and export paired scores for Julia.\n",
       "comments": []
     },
     {
       "id": "cell_py_score",
-      "name": "sklearn logistic scores",
-      "code": "from sklearn.linear_model import LogisticRegression\nfrom sklearn.metrics import roc_auc_score\n\npatients = cello.load(\"patients\")\nif not hasattr(patients, \"columns\"):\n    import pandas as pd\n\n    patients = pd.DataFrame(patients)\n\nX = patients[[\"age\", \"bmi\", \"smoke\"]]\ny = patients[\"event\"].astype(int)\nmodel = LogisticRegression(max_iter=500)\nmodel.fit(X, y)\nproba = model.predict_proba(X)[:, 1]\nauc = float(roc_auc_score(y, proba))\nprint(f\"sklearn in-sample AUC: {auc:.3f}\")\nprint(\"coefs:\", dict(zip(X.columns, model.coef_[0].round(4))))\n\nscores = patients.copy()\nscores[\"score\"] = proba\ncello.export(scores, \"scores\")\nprint(\"Exported .cello/bridge/scores.json\")\n",
+      "name": "Gradient boosting CV",
+      "code": "import pandas as pd\nfrom sklearn.ensemble import GradientBoostingClassifier\nfrom sklearn.metrics import brier_score_loss, roc_auc_score\n\npatients = cello.load(\"patients\")\nif not hasattr(patients, \"columns\"):\n    patients = pd.DataFrame(patients)\n\nfeatures = [\"age\", \"bmi\", \"smoke\"]\nX = patients[features]\ny = patients[\"event\"].astype(int)\nfolds = patients[\"fold\"].astype(int)\nr_prob = patients[\"r_prob\"].astype(float)\n\n# Fit a nonlinear tree ensemble on the exact same 5 CV folds from R\npy_prob = pd.Series(0.0, index=patients.index, dtype=float)\nimportances = pd.Series(0.0, index=features, dtype=float)\nunique_folds = sorted(folds.unique())\n\nfor k in unique_folds:\n    tr = folds != k\n    va = ~tr\n    clf = GradientBoostingClassifier(\n        n_estimators=60,\n        max_depth=3,\n        learning_rate=0.06,\n        min_samples_leaf=8,\n        random_state=61 + int(k),\n    )\n    clf.fit(X[tr], y[tr])\n    py_prob.loc[va] = clf.predict_proba(X[va])[:, 1]\n    importances += clf.feature_importances_ / len(unique_folds)\n\nauc_r = roc_auc_score(y, r_prob)\nauc_py = roc_auc_score(y, py_prob)\nbrier_r = brier_score_loss(y, r_prob)\nbrier_py = brier_score_loss(y, py_prob)\n\nprint(f\"5-fold ROC AUC — R GLM: {auc_r:.3f} | Python GBDT: {auc_py:.3f}\")\nprint(f\"5-fold Brier   — R GLM: {brier_r:.4f} | Python GBDT: {brier_py:.4f}\")\nprint(\"Feature importance:\", importances.round(3).to_dict())\n\nscores = patients.copy()\nscores[\"py_prob\"] = py_prob.round(6)\ncello.export(scores, \"scores\")\n",
       "kind": "code",
       "parentId": "grp_py",
       "language": "python",
-      "explanation": "## Purpose\n\n`cello.load(\"patients\")` → pandas (when installed) → `LogisticRegression` →\nexport `scores` with a `score` column.\n\n## Requires\n\nPython packages: `pandas`, `scikit-learn`.\n",
+      "explanation": "## Purpose\n\nUse `sklearn.ensemble.GradientBoostingClassifier` on R's exact 5-fold split to capture the nonlinear BMI and `age * smoke` effects missed by the additive GLM.\n\n## Bridge\n\nReads `.cello/bridge/patients.json` and writes `.cello/bridge/scores.json` carrying both `r_prob` and `py_prob`.\n\n## Requires\n\nPython packages: `pandas`, `scikit-learn`.\n",
       "comments": []
     },
     {
       "id": "grp_jl",
-      "name": "Julia — bootstrap",
+      "name": "Julia — paired bootstrap lift",
       "code": "",
       "kind": "group",
       "collapsed": false,
-      "explanation": "## Purpose\n\nBootstrap the mean sklearn score with Julia stdlib only; export a summary table.\n",
+      "explanation": "## Purpose\n\nRun a compiled 5,000-resample paired bootstrap of Delta Brier and Delta AUC (Python GBDT vs R GLM) using Julia stdlib only, export summary metrics, and plot the lift distribution.\n",
       "comments": []
     },
     {
       "id": "cell_jl_boot",
-      "name": "Bootstrap mean score",
-      "code": "using Random, Statistics\n\nscores = cello.load(\"scores\")\ny = Float64[Float64(row[\"event\"]) for row in scores]\np = Float64[Float64(row[\"score\"]) for row in scores]\nn = length(p)\n\nRandom.seed!(61)\nB = 800\nboot = Vector{Float64}(undef, B)\nfor b in 1:B\n    idx = rand(1:n, n)\n    boot[b] = mean(@view p[idx])\nend\n\nlo, hi = quantile(boot, (0.025, 0.975))\nsummary = [\n    Dict(\"metric\" => \"n\", \"value\" => Float64(n)),\n    Dict(\"metric\" => \"mean_score\", \"value\" => mean(p)),\n    Dict(\"metric\" => \"boot_lo\", \"value\" => lo),\n    Dict(\"metric\" => \"boot_hi\", \"value\" => hi),\n    Dict(\"metric\" => \"event_rate\", \"value\" => mean(y)),\n]\ncello.export(summary, \"bootstrap_summary\")\ncello.table(summary, \"bootstrap_summary\")\nprintln(\"mean score=$(round(mean(p); digits=4)) 95% CI [$(round(lo; digits=4)), $(round(hi; digits=4))]\")\n",
+      "name": "Paired bootstrap lift",
+      "code": "using Random, Statistics\n\nscores = cello.load(\"scores\")\ny = Float64[Float64(row[\"event\"]) for row in scores]\np_r = Float64[Float64(row[\"r_prob\"]) for row in scores]\np_py = Float64[Float64(row[\"py_prob\"]) for row in scores]\n\nfunction paired_bootstrap(y::Vector{Float64}, p_r::Vector{Float64},\n                          p_py::Vector{Float64}, B::Int, seed::Int)\n    rng = MersenneTwister(seed)\n    n = length(y)\n    # Positive delta_brier means Python GBDT improves on R GLM\n    diff_sq = @. (y - p_r)^2 - (y - p_py)^2\n    d_brier = Vector{Float64}(undef, B)\n    d_auc = Vector{Float64}(undef, B)\n    pos = Int[]\n    neg = Int[]\n    sizehint!(pos, n)\n    sizehint!(neg, n)\n    @inbounds for b in 1:B\n        empty!(pos)\n        empty!(neg)\n        s_diff = 0.0\n        for _ in 1:n\n            i = rand(rng, 1:n)\n            s_diff += diff_sq[i]\n            if y[i] == 1.0\n                push!(pos, i)\n            else\n                push!(neg, i)\n            end\n        end\n        d_brier[b] = s_diff / n\n        np = length(pos) * length(neg)\n        if np == 0\n            d_auc[b] = 0.0\n        else\n            wr = 0.0\n            wp = 0.0\n            for a in pos\n                ra = p_r[a]\n                pa = p_py[a]\n                for c in neg\n                    rc = p_r[c]\n                    pc = p_py[c]\n                    wr += ra > rc ? 1.0 : (ra == rc ? 0.5 : 0.0)\n                    wp += pa > pc ? 1.0 : (pa == pc ? 0.5 : 0.0)\n                end\n            end\n            d_auc[b] = (wp - wr) / np\n        end\n    end\n    return d_brier, d_auc\nend\n\nB = 5000\nd_brier, d_auc = paired_bootstrap(y, p_r, p_py, B, 61)\n\nbrier_r = mean(@. (y - p_r)^2)\nbrier_py = mean(@. (y - p_py)^2)\ndb_obs = brier_r - brier_py\ndb_lo, db_hi = quantile(d_brier, (0.025, 0.975))\nda_mean = mean(d_auc)\nda_lo, da_hi = quantile(d_auc, (0.025, 0.975))\np_better = mean(d_brier .> 0.0)\n\nsummary = [\n    Dict(\"metric\" => \"n\", \"value\" => Float64(length(y))),\n    Dict(\"metric\" => \"brier_r_glm\", \"value\" => round(brier_r; digits=4)),\n    Dict(\"metric\" => \"brier_py_gbdt\", \"value\" => round(brier_py; digits=4)),\n    Dict(\"metric\" => \"delta_brier\", \"value\" => round(db_obs; digits=4)),\n    Dict(\"metric\" => \"delta_brier_lo\", \"value\" => round(db_lo; digits=4)),\n    Dict(\"metric\" => \"delta_brier_hi\", \"value\" => round(db_hi; digits=4)),\n    Dict(\"metric\" => \"delta_auc_mean\", \"value\" => round(da_mean; digits=4)),\n    Dict(\"metric\" => \"delta_auc_lo\", \"value\" => round(da_lo; digits=4)),\n    Dict(\"metric\" => \"delta_auc_hi\", \"value\" => round(da_hi; digits=4)),\n    Dict(\"metric\" => \"prob_py_beats_r\", \"value\" => round(p_better; digits=4)),\n]\ncello.export(summary, \"bootstrap_summary\")\n\n# Binned histogram of paired bootstrap Delta Brier (positive = Python wins)\nnbins = 8\nlo_x, hi_x = extrema(d_brier)\nspan = max(hi_x - lo_x, 1e-6)\ncounts = zeros(Int, nbins)\nfor v in d_brier\n    k = clamp(floor(Int, (v - lo_x) / span * nbins) + 1, 1, nbins)\n    counts[k] += 1\nend\nmids = [lo_x + (k - 0.5) * span / nbins for k in 1:nbins]\nlabels = [string(round(m; digits=3)) for m in mids]\ncello.plot(Dict(\n    \"title\" => \"Paired bootstrap Delta Brier (R - Python, B=$(B))\",\n    \"kind\" => \"bar\",\n    \"labels\" => labels,\n    \"values\" => counts,\n))\n\nprintln(\"Delta Brier = $(round(db_obs; digits=4)) \" *\n    \"95% CI [$(round(db_lo; digits=4)), $(round(db_hi; digits=4))]\")\nprintln(\"Delta AUC   = $(round(da_mean; digits=4)) \" *\n    \"95% CI [$(round(da_lo; digits=4)), $(round(da_hi; digits=4))] \" *\n    \"| P(Py > R) = $(round(p_better; digits=3))\")\n",
       "kind": "code",
       "parentId": "grp_jl",
       "language": "julia",
-      "explanation": "## Purpose\n\nLoad `scores`, bootstrap the mean predicted probability (B=800), and\n`cello.export` + `cello.table` a compact summary.\n\n## Requires\n\nJulia on PATH (stdlib `Random` / `Statistics` only).\n",
+      "explanation": "## Purpose\n\nQuantify whether Python's nonlinear GBDT truly outperforms R's additive GLM via 5,000 paired bootstrap resamples of Delta Brier (`Brier_R - Brier_Py`) and Delta AUC (`AUC_Py - AUC_R`).\n\n## Outputs\n\nExports `.cello/bridge/bootstrap_summary.json` (shown in Data) and renders a `cello.plot` bar histogram of the bootstrap Delta Brier distribution.\n\n## Requires\n\nJulia on PATH (stdlib `Random` / `Statistics` only).\n",
       "comments": []
     }
   ]
