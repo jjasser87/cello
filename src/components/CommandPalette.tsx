@@ -38,6 +38,7 @@ export interface CommandItem {
 }
 
 const PANEL_COMMANDS: { id: PanelId; label: string }[] = [
+  { id: 'find', label: 'Find' },
   { id: 'console', label: 'Console' },
   { id: 'plot', label: 'Plot' },
   { id: 'data', label: 'Data' },
@@ -53,7 +54,7 @@ function buildCommands(language: KernelLanguage): CommandItem[] {
   const panels: CommandItem[] = PANEL_COMMANDS.map((panel) => ({
     id: `panel:${panel.id}`,
     label: `Go to ${panel.label}`,
-    hint: 'Ribbon',
+    hint: panel.id === 'find' ? '⌘/Ctrl+F' : 'Ribbon',
     group: 'Panels',
   }))
   const next = nextKernelLanguage(language)

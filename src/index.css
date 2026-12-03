@@ -1603,10 +1603,127 @@ html.is-desktop .workspace {
 .env-panel,
 .ai-panel,
 .explain-panel,
-.file-tree {
+.file-tree,
+.find-panel {
   display: flex;
   flex-direction: column;
   gap: 0.55rem;
+}
+
+.find-search {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.35rem 0.55rem;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  background: var(--bg-code);
+}
+
+.find-search input {
+  flex: 1 1 auto;
+  min-width: 0;
+  border: none;
+  background: transparent;
+  color: var(--ink);
+  font-family: var(--font-ui);
+  font-size: 0.9rem;
+  outline: none;
+}
+
+.find-search input::placeholder {
+  color: var(--muted);
+}
+
+.find-kbd {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 0.62rem;
+  color: var(--muted);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  padding: 0.1rem 0.3rem;
+  background: var(--bg-panel);
+}
+
+.find-meta {
+  margin: 0;
+}
+
+.find-results {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.find-hit {
+  width: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  gap: 0.28rem;
+  text-align: left;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 0.5rem 0.6rem;
+  background: transparent;
+  color: var(--ink);
+  cursor: pointer;
+}
+
+.find-hit:hover {
+  border-color: var(--line-strong);
+  background: rgba(196, 138, 58, 0.06);
+}
+
+.find-hit.is-active {
+  border-color: var(--wood-mid);
+  background: rgba(196, 138, 58, 0.12);
+}
+
+.find-hit-head {
+  display: flex;
+  align-items: baseline;
+  gap: 0.4rem;
+  min-width: 0;
+}
+
+.find-hit-index {
+  flex: 0 0 auto;
+  font-size: 0.72rem;
+  color: var(--wood-text);
+}
+
+.find-hit-name {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.85rem;
+}
+
+.find-hit-field {
+  flex: 0 0 auto;
+  font-size: 0.68rem;
+}
+
+.find-hit-preview {
+  font-size: 0.75rem;
+  line-height: 1.35;
+  color: var(--ink-soft);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.find-hit-preview mark {
+  color: var(--ink);
+  background: rgba(196, 138, 58, 0.35);
+  border-radius: 2px;
+  padding: 0 0.1em;
 }
 
 .explain-toolbar {

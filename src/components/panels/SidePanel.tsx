@@ -23,25 +23,34 @@ import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import type { DataTable, EnvBinding, EnvDetail, PanelId, PlotSpec } from '../../types'
 import { ExplainPanel } from './ExplainPanel'
 import { FilesPanel } from './FilesPanel'
+import { FindPanel, type CodeRevealRequest } from './FindPanel'
 import { PanelHistorySelect } from './PanelHistorySelect'
 
+/**
+ * Ribbon order (2026-12-03):
+ * Cells (primary nav) → Console / Data / Plot / Env (run + inspect loop) →
+ * Find (cross-cell search; Cmd/Ctrl+F — mid ribbon, not lead) →
+ * Flow / Explain / Files (structure & project) → Agent (assistive).
+ */
 const RIBBON_ITEMS: { id: PanelId; label: string; short: string }[] = [
   { id: 'cells', label: 'Cells', short: 'Ce' },
-  { id: 'explain', label: 'Explain', short: 'Ex' },
-  { id: 'plot', label: 'Plot', short: 'Pl' },
-  { id: 'files', label: 'Files', short: 'Fi' },
-  { id: 'env', label: 'Env', short: 'En' },
-  { id: 'data', label: 'Data', short: 'Da' },
-  { id: 'structure', label: 'Flow', short: 'Fl' },
   { id: 'console', label: 'Console', short: 'Co' },
+  { id: 'data', label: 'Data', short: 'Da' },
+  { id: 'plot', label: 'Plot', short: 'Pl' },
+  { id: 'env', label: 'Env', short: 'En' },
+  { id: 'find', label: 'Find', short: 'Fd' },
+  { id: 'structure', label: 'Flow', short: 'Fl' },
+  { id: 'explain', label: 'Explain', short: 'Ex' },
+  { id: 'files', label: 'Files', short: 'Fi' },
   { id: 'ai', label: 'Agent', short: 'Ag' },
 ]
 
 interface SidePanelProps {
   api: WorkspaceApi
+  onRevealCode?: (request: CodeRevealRequest) => void
 }
 
-export function SidePanel({ api }: SidePanelProps) {
+export function SidePanel({ api, onRevealCode }: SidePanelProps) {
   const { state, toggleSidePanel, collapseSidePanel } = api
   const open = state.sidePanelOpen
   const bodyRef = useRef<HTMLDivElement>(null)
@@ -83,6 +92,9 @@ export function SidePanel({ api }: SidePanelProps) {
                 {state.activePanel === 'data' && <DataPanel api={api} />}
                 {state.activePanel === 'structure' && <StructurePanel api={api} />}
                 {state.activePanel === 'console' && <ConsolePanel api={api} />}
+                {state.activePanel === 'find' && (
+                  <FindPanel api={api} onRevealCode={onRevealCode} />
+                )}
                 {state.activePanel === 'ai' && <AiPanel api={api} />}
               </div>
               <div className="side-panel-fade" aria-hidden="true" />
@@ -127,6 +139,7 @@ function PanelHeader({ panel, onCollapse }: { panel: PanelId; onCollapse: () => 
     data: { title: 'Data', blurb: 'Output for the selected cell — history at the bottom.' },
     structure: { title: 'Script flow', blurb: 'Mermaid graph of how cells connect — Edit to customize.' },
     console: { title: 'Console', blurb: 'Output for the selected cell — history at the bottom.' },
+    find: { title: 'Find', blurb: 'Search names, code, and explanations across cells.' },
     ai: { title: 'Agent', blurb: 'Suggests — never silent rewrites.' },
   }
   const copy = titles[panel]

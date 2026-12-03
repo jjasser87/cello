@@ -6,6 +6,7 @@ import {
   type NewProjectDialogResult,
 } from './components/NewProjectDialog'
 import { SidePanel } from './components/panels/SidePanel'
+import type { CodeRevealRequest } from './components/panels/FindPanel'
 import { useDesktopWindowFit } from './hooks/useDesktopWindowFit'
 import { useWorkspace } from './hooks/useWorkspace'
 import { exportProjectJson } from './lib/storage'
@@ -44,6 +45,7 @@ export default function App() {
   )
   const [paletteOpen, setPaletteOpen] = useState(false)
   const [newProjectOpen, setNewProjectOpen] = useState(false)
+  const [codeReveal, setCodeReveal] = useState<CodeRevealRequest | null>(null)
   const openProjectInputRef = useRef<HTMLInputElement>(null)
 
   // Electron: grow/shrink the OS window with helper open/close; skip when
@@ -266,6 +268,13 @@ export default function App() {
         return
       }
 
+      // ⌘/Ctrl+F — open Find helper (not browser page search).
+      if (mod && !event.shiftKey && (event.key === 'f' || event.key === 'F')) {
+        event.preventDefault()
+        api.setPanel('find')
+        return
+      }
+
       // Alt+↑ / Alt+↓ — jump cells (also handled inside the textarea).
       if (event.altKey && !mod && !paletteOpen) {
         if (event.key === 'ArrowUp') {
@@ -295,7 +304,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKey)
     return () => window.removeEventListener('keydown', onKey)
-  }, [runCell, goPrevCell, goNextCell, paletteOpen, saveProject])
+  }, [api, runCell, goPrevCell, goNextCell, paletteOpen, saveProject])
 
   const exportScript = () => {
     const blob = new Blob([api.exportScript()], { type: 'text/plain' })
@@ -366,6 +375,7 @@ export default function App() {
               activeIsGroup ? groupStatus(state.cells, activeCell.id) : undefined
             }
             onSelectChild={(cellId) => api.selectCell(cellId)}
+            revealRequest={codeReveal}
             onChange={api.updateActiveCode}
             onRename={(name) => api.renameCell(activeCell.id, name)}
             onRun={() => void api.runCell(activeCell.id)}
@@ -498,7 +508,12 @@ export default function App() {
                 </button>
               </div>
             }
-            sidePanel={<SidePanel api={api} />}
+            sidePanel={
+              <SidePanel
+                api={api}
+                onRevealCode={(request) => setCodeReveal(request)}
+              />
+            }
           />
         </div>
       </div>
