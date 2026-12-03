@@ -34,6 +34,17 @@ type PreviewState =
   | { status: 'ready'; svg: string; usedFallback: boolean; error?: string }
   | { status: 'error'; error: string }
 
+/** Preview zoom range for Mermaid Flow (+/− toolbar). Max raised past the old 250% ceiling. */
+export const FLOW_ZOOM_MIN = 0.5
+export const FLOW_ZOOM_MAX = 5
+export const FLOW_ZOOM_STEP = 0.15
+export const FLOW_ZOOM_DEFAULT = 1
+
+function clampFlowZoom(next: number): number {
+  const rounded = Math.round(next * 100) / 100
+  return Math.min(FLOW_ZOOM_MAX, Math.max(FLOW_ZOOM_MIN, rounded))
+}
+
 export function FlowGraphView({
   cells,
   language,
@@ -46,7 +57,7 @@ export function FlowGraphView({
   const [mode, setMode] = useState<FlowMode>(DEFAULT_FLOW_MODE)
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle' })
   const [expanded, setExpanded] = useState(false)
-  const [zoom, setZoom] = useState(1)
+  const [zoom, setZoom] = useState(FLOW_ZOOM_DEFAULT)
   const renderId = useId().replace(/:/g, '')
   const hostRef = useRef<HTMLDivElement>(null)
   const expandHostRef = useRef<HTMLDivElement>(null)
@@ -160,9 +171,9 @@ export function FlowGraphView({
     setMode('preview')
   }
 
-  const zoomOut = () => setZoom((z) => Math.max(0.5, Math.round((z - 0.15) * 100) / 100))
-  const zoomIn = () => setZoom((z) => Math.min(2.5, Math.round((z + 0.15) * 100) / 100))
-  const zoomReset = () => setZoom(1)
+  const zoomOut = () => setZoom((z) => clampFlowZoom(z - FLOW_ZOOM_STEP))
+  const zoomIn = () => setZoom((z) => clampFlowZoom(z + FLOW_ZOOM_STEP))
+  const zoomReset = () => setZoom(FLOW_ZOOM_DEFAULT)
 
   return (
     <div className="flow-graph">
