@@ -5,6 +5,17 @@
   initial-value: 0px;
 }
 
+/*
+ * Scaled mono size for the 80ch editor. useEditorFontScale sets this in px so
+ * 80 columns (+ pad + border) match the available cell width. Fallback keeps
+ * the pre-scale comfort size when JS has not measured yet.
+ */
+@property --editor-font-size {
+  syntax: '<length>';
+  inherits: true;
+  initial-value: 0.92rem;
+}
+
 :root,
 [data-theme='dark'] {
   /* Charcoal shell + cello wood accents (amber / chestnut / honey) */
@@ -248,7 +259,8 @@ html.is-desktop-darwin .window-chrome-drag {
 
 /*
  * Desktop shell fills the OS window (no content-hug). Editor writing surface
- * stays 80ch; helpers/ribbon stretch with the taller lane.
+ * stays 80ch with font scaling to fit width; helpers/ribbon stretch with the
+ * taller lane (side helpers collapse if they would go below --panel-width).
  * Keep 100vh/100dvh (not bare height:100%) so Electron maximize cannot
  * collapse the percentage chain to content height.
  */
@@ -307,7 +319,7 @@ html.is-desktop .workspace {
 
 /*
  * Open helpers: stretch the cluster to the window so the panel/ribbon soak
- * leftover width. The editor writing surface stays strictly 80ch.
+ * leftover width. The editor stays strictly 80ch (font scales to the cell).
  */
 .workspace.panel-open .workspace-cluster,
 .workspace.panel-open .cell-editor,
@@ -417,10 +429,11 @@ html.is-desktop .workspace {
   /*
    * Size with the same mono metrics as .code-area so the frame + ribbon
    * sit flush with the 80-column writing surface.
-   * Never stretch horizontally when helpers fill leftover window width.
+   * Font size comes from --editor-font-size (scaled so 80ch fits the cell).
+   * Never stretch past 80 columns when the window grows.
    */
   font-family: var(--font-mono);
-  font-size: 0.92rem;
+  font-size: var(--editor-font-size, 0.92rem);
   width: var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)));
   min-width: var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)));
   max-width: var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)));
@@ -524,9 +537,13 @@ html.is-desktop .workspace {
   padding-top: 0;
   width: max-content;
   max-width: none;
-  /* Mono metrics: --cell-frame-width resolves 80ch against the writing surface. */
+  /*
+   * Mono metrics: --cell-frame-width resolves 80ch against the writing surface.
+   * --editor-font-size is set by useEditorFontScale so 80 columns fit the
+   * available cell width (helpers collapse rather than go below --panel-width).
+   */
   font-family: var(--font-mono);
-  font-size: 0.92rem;
+  font-size: var(--editor-font-size, 0.92rem);
   --cell-frame-width: calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2));
 }
 

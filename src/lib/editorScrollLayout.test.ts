@@ -51,6 +51,10 @@ describe('EDITOR_SCROLL_LAYOUT', () => {
       EDITOR_SCROLL_LAYOUT.editorFrameMaxWidth,
       'var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)))',
     )
+    assert.equal(
+      EDITOR_SCROLL_LAYOUT.editorFontSize,
+      'var(--editor-font-size, 0.92rem)',
+    )
   })
 })
 
@@ -131,6 +135,14 @@ describe('editor scroll CSS contract', () => {
     declares(main, 'max-width', EDITOR_SCROLL_LAYOUT.editorFrameMaxWidth)
     assertsPanelShellFillsLeftover()
   })
+
+  it('scales editor font via --editor-font-size while keeping 80ch', () => {
+    assert.match(css, /@property --editor-font-size/)
+    const main = ruleBlock('.main-window')
+    declares(main, 'font-size', EDITOR_SCROLL_LAYOUT.editorFontSize)
+    const editor = ruleBlock('.cell-editor')
+    declares(editor, 'font-size', EDITOR_SCROLL_LAYOUT.editorFontSize)
+  })
 })
 
 function assertsPanelShellFillsLeftover() {
@@ -165,6 +177,16 @@ describe('CellEditor auto-grow guard', () => {
     assert.match(cellEditor, /code-surface is-stage/)
     assert.match(cellEditor, /stage-surface/)
     assert.match(cellEditor, /stageMoreBelow/)
+  })
+})
+
+const appPath = join(dirname(fileURLToPath(import.meta.url)), '../App.tsx')
+const appSource = readFileSync(appPath, 'utf8')
+
+describe('editor font scale wiring', () => {
+  it('hooks useEditorFontScale from App with helper collapse', () => {
+    assert.match(appSource, /useEditorFontScale/)
+    assert.match(appSource, /collapseSidePanel/)
   })
 })
 
