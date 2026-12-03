@@ -156,9 +156,38 @@ async function parseResponse(res: Response): Promise<ApiRunResult & KernelStatus
   return body
 }
 
+/** Read the per-session kernel token injected by Electron preload or Vite dev HTML. */
+export function getKernelAuthToken(): string | null {
+  if (typeof window !== 'undefined') {
+    const desktopToken = window.celloDesktop?.kernelToken
+    if (typeof desktopToken === 'string' && desktopToken.trim()) {
+      return desktopToken.trim()
+    }
+  }
+  if (typeof document !== 'undefined') {
+    const meta = document
+      .querySelector('meta[name="cello-kernel-token"]')
+      ?.getAttribute('content')
+    if (typeof meta === 'string' && meta.trim()) {
+      return meta.trim()
+    }
+  }
+  return null
+}
+
+export function kernelRequestHeaders(json = false): Record<string, string> {
+  const headers: Record<string, string> = {}
+  if (json) headers['Content-Type'] = 'application/json'
+  const token = getKernelAuthToken()
+  if (token) headers['X-Cello-Token'] = token
+  return headers
+}
+
 export async function fetchKernelStatus(): Promise<KernelStatus> {
   try {
-    const res = await fetch('/api/kernel/status')
+    const res = await fetch('/api/kernel/status', {
+      headers: kernelRequestHeaders(false),
+    })
     return await parseResponse(res)
   } catch (err) {
     return {
@@ -190,7 +219,7 @@ export type KernelConfigInput = {
 export async function configureKernel(input: KernelConfigInput): Promise<KernelStatus> {
   const res = await fetch('/api/kernel/config', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: kernelRequestHeaders(true),
     body: JSON.stringify(input),
   })
   return parseResponse(res)
@@ -214,7 +243,7 @@ export async function evalOnKernel(
 ): Promise<RunArtifacts> {
   const res = await fetch('/api/kernel/eval', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: kernelRequestHeaders(true),
     body: JSON.stringify({
       code: normalizeSource(code),
       cellId,
@@ -233,7 +262,7 @@ export async function evalOnRKernel(code: string, cellId: string): Promise<RunAr
 export async function resetKernel(): Promise<RunArtifacts> {
   const res = await fetch('/api/kernel/reset', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: kernelRequestHeaders(true),
     body: JSON.stringify({}),
   })
   const body = await parseResponse(res)
@@ -250,7 +279,7 @@ export async function runAllOnKernel(
 ): Promise<{ results: RunArtifacts[]; stopped: boolean }> {
   const res = await fetch('/api/kernel/run-all', {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: kernelRequestHeaders(true),
     body: JSON.stringify({
       cells: cells.map((cell) => ({
         id: cell.id,

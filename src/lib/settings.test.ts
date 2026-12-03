@@ -156,4 +156,44 @@ describe('app settings', () => {
     localStorage.setItem('cello.settings.v0', JSON.stringify({ theme: 'solarized' }))
     assert.equal(loadSettings().theme, 'dark')
   })
+
+  it('persists settings via Electron desktop store across origin/localStorage resets', async () => {
+    const { loadSettings, saveSettings } = await import('./settings.ts')
+    let desktopStore: Record<string, unknown> | null = null
+    Object.defineProperty(globalThis, 'window', {
+      value: {
+        celloDesktop: {
+          isDesktop: true,
+          loadSettingsSync: () => desktopStore,
+          saveSettingsSync: (next: Record<string, unknown>) => {
+            desktopStore = { ...next }
+            return { ok: true }
+          },
+        },
+      },
+      configurable: true,
+    })
+
+    try {
+      saveSettings({
+        rscriptPath: 'C:\\Program Files\\R\\R-4.4.2\\bin\\Rscript.exe',
+        theme: 'bright',
+        helperDock: 'left',
+      })
+      // Simulate Electron restarting on a fresh random loopback port (empty localStorage).
+      localStorage.clear()
+
+      assert.deepEqual(loadSettings(), {
+        rscriptPath: 'C:\\Program Files\\R\\R-4.4.2\\bin\\Rscript.exe',
+        pythonPath: null,
+        juliaPath: null,
+        helperDock: 'left',
+        rLintEnabled: false,
+        theme: 'bright',
+      })
+    } finally {
+      // @ts-expect-error cleanup stub
+      delete globalThis.window
+    }
+  })
 })

@@ -268,6 +268,7 @@ const STATE = Dict{String,Any}(
     "plot" => nothing,
     "table" => nothing,
     "last_visible" => nothing,
+    "has_project_cwd" => false,
 )
 
 const USER_MOD = Ref{Module}(Module(:CelloUser))
@@ -354,7 +355,7 @@ function scalarize(value)
     end
 end
 
-function normalize_rows(input_value)
+function normalize_rows(input_value; max_rows::Union{Int,Nothing}=CELLO_MAX_TABLE_ROWS)
     if input_value === nothing
         return Dict("columns" => String[], "rows" => Any[])
     end
@@ -376,7 +377,7 @@ function normalize_rows(input_value)
                     end
                 end
             end
-            take = min(length(input_value), CELLO_MAX_TABLE_ROWS)
+            take = max_rows === nothing ? length(input_value) : min(length(input_value), max_rows)
             rows = Any[]
             for item in input_value[1:take]
                 row = Dict{String,Any}()
@@ -388,7 +389,7 @@ function normalize_rows(input_value)
             return Dict("columns" => columns, "rows" => rows)
         elseif first isa NamedTuple
             columns = String[string(k) for k in keys(first)]
-            take = min(length(input_value), CELLO_MAX_TABLE_ROWS)
+            take = max_rows === nothing ? length(input_value) : min(length(input_value), max_rows)
             rows = Any[]
             for item in input_value[1:take]
                 row = Dict{String,Any}()
@@ -402,7 +403,8 @@ function normalize_rows(input_value)
     end
 
     if input_value isa AbstractVector || input_value isa Tuple
-        vals = collect(input_value)[1:min(end, CELLO_MAX_TABLE_ROWS)]
+        all_vals = collect(input_value)
+        vals = max_rows === nothing ? all_vals : all_vals[1:min(end, max_rows)]
         return Dict(
             "columns" => String["value"],
             "rows" => [Dict{String,Any}("value" => scalarize(v)) for v in vals],
@@ -412,7 +414,7 @@ function normalize_rows(input_value)
     if input_value isa AbstractDict
         columns = String["key", "value"]
         keys_list = collect(keys(input_value))
-        take = min(length(keys_list), CELLO_MAX_TABLE_ROWS)
+        take = max_rows === nothing ? length(keys_list) : min(length(keys_list), max_rows)
         rows = Any[]
         for key in keys_list[1:take]
             push!(rows, Dict{String,Any}("key" => string(key), "value" => scalarize(input_value[key])))
@@ -554,8 +556,16 @@ function sanitize_bridge_name(name)::String
     return String(first(safe, min(length(safe), 64)))
 end
 
+function bridge_dir_path()::String
+    if get(STATE, "has_project_cwd", false) != true
+        fallback = strip(get(ENV, "CELLO_BRIDGE_FALLBACK_DIR", ""))
+        !isempty(fallback) && return fallback
+    end
+    return BRIDGE_DIR
+end
+
 function bridge_file_path(name)::String
-    return joinpath(BRIDGE_DIR, "$(sanitize_bridge_name(name)).json")
+    return joinpath(bridge_dir_path(), "$(sanitize_bridge_name(name)).json")
 end
 
 function rows_to_native(columns, rows)
@@ -580,16 +590,18 @@ function _cello_export(rows, name::AbstractString="data")
     catch
     end
     table = set_table_artifact!(rows, safe_name)
+    # Full-fidelity bridge export — never silently truncate at the Data preview cap.
+    full = normalize_rows(rows; max_rows=nothing)
     doc = Dict{String,Any}(
         "format" => BRIDGE_FORMAT,
         "version" => BRIDGE_VERSION,
         "name" => safe_name,
-        "columns" => table["columns"],
-        "rows" => table["rows"],
+        "columns" => full["columns"],
+        "rows" => full["rows"],
         "exportedAt" => round(Int, time() * 1000),
         "sourceLanguage" => "julia",
     )
-    mkpath(BRIDGE_DIR)
+    mkpath(bridge_dir_path())
     path = bridge_file_path(safe_name)
     write(path, json_encode(doc))
     append_log!("cello.export -> $(replace(path, '\\' => '/'))")
@@ -977,9 +989,12 @@ function handle_cwd(req::AbstractDict)
     if target isa AbstractString && !isempty(strip(target))
         try
             cd(strip(target))
+            STATE["has_project_cwd"] = true
         catch e
             err = sprint(showerror, e)
         end
+    else
+        STATE["has_project_cwd"] = false
     end
     return Dict{String,Any}(
         "type" => "result",

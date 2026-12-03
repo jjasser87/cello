@@ -28,11 +28,14 @@ export type JuliaKernelPaths = {
   root: string
   /** Absolute path to `worker.jl` (must be a real filesystem path — not inside asar). */
   worker: string
+  /** Optional fallback bridge dir when no project folder cwd is active. */
+  bridgeFallbackDir?: string
 }
 
 export type CreateJuliaKernelOptions = {
   root?: string
   workerPath?: string
+  bridgeFallbackDir?: string
 }
 
 function defaultRoot(): string {
@@ -46,7 +49,11 @@ export function resolveJuliaKernelPaths(
   const worker = options.workerPath
     ? path.resolve(options.workerPath)
     : path.join(root, 'kernel', 'julia', 'worker.jl')
-  return { root, worker }
+  return {
+    root,
+    worker,
+    ...(options.bridgeFallbackDir ? { bridgeFallbackDir: options.bridgeFallbackDir } : {}),
+  }
 }
 
 function createId(): string {
@@ -209,6 +216,9 @@ export class JuliaKernelProcess implements ProcessKernel {
           env: {
             ...process.env,
             JULIA_LOAD_PATH: '@:@stdlib',
+            ...(this.paths.bridgeFallbackDir
+              ? { CELLO_BRIDGE_FALLBACK_DIR: this.paths.bridgeFallbackDir }
+              : {}),
           },
           stdio: ['pipe', 'pipe', 'pipe'],
           windowsHide: true,

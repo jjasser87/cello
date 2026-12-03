@@ -387,4 +387,88 @@ describe('polyglot bridge handoff', () => {
       }
     })
   })
+
+  it('exports >250 rows without silent truncation and normalizes Inf/-Inf/NaN', async (t) => {
+    const python = await findPython()
+    if (!python) {
+      t.skip('Python not available')
+      return
+    }
+
+    await withTempCwd(async (cwd) => {
+      const kernel = new PythonKernelProcess(resolvePythonKernelPaths())
+      try {
+        await kernel.setProjectCwd(cwd)
+        const exported = await kernel.eval(
+          [
+            'rows = [{"id": i, "val": float("inf") if i == 0 else (float("-inf") if i == 1 else (float("nan") if i == 2 else float(i)))} for i in range(320)]',
+            'cello.export(rows, "big_frame")',
+          ].join('\n'),
+          'cell_big_export',
+        )
+        assert.equal(exported.error, undefined, exported.error)
+        // Data-panel preview stays capped at 250 rows for UI responsiveness.
+        assert.equal(exported.table?.rows.length, 250)
+
+        // Bridge JSON must retain all 320 rows with non-finite floats as null.
+        const bridgePath = path.join(cwd, ...bridgeRelativePath('big_frame').split('/'))
+        const raw = JSON.parse(await readFile(bridgePath, 'utf8')) as unknown
+        const doc = parseBridgeTableDocument(raw)
+        assert.equal(doc.rows.length, 320)
+        assert.equal(doc.rows[0]?.val, null)
+        assert.equal(doc.rows[1]?.val, null)
+        assert.equal(doc.rows[2]?.val, null)
+        assert.equal(doc.rows[319]?.id, 319)
+        assert.equal(doc.rows[319]?.val, 319)
+
+        // Reloading restores all 320 rows in Python.
+        await kernel.reset()
+        const loaded = await kernel.eval(
+          'big = cello.load("big_frame")\nprint(len(big))',
+          'cell_big_load',
+        )
+        assert.equal(loaded.error, undefined, loaded.error)
+        assert.ok(loaded.logs.some((line) => line.trim() === '320'))
+      } finally {
+        await releaseProjectCwd(kernel)
+        kernel.stop()
+      }
+    })
+  })
+
+  it('uses bridgeFallbackDir when no project folder cwd is active', async (t) => {
+    const python = await findPython()
+    if (!python) {
+      t.skip('Python not available')
+      return
+    }
+
+    await withTempCwd(async (fallbackDir) => {
+      const kernel = new PythonKernelProcess(
+        resolvePythonKernelPaths({ root: ROOT, bridgeFallbackDir: fallbackDir }),
+      )
+      try {
+        const exported = await kernel.eval(
+          'cello.export([{"x": 1}, {"x": 2}], "in_memory_tbl")',
+          'cell_mem_export',
+        )
+        assert.equal(exported.error, undefined, exported.error)
+
+        const fallbackFile = path.join(fallbackDir, 'in_memory_tbl.json')
+        const doc = parseBridgeTableDocument(
+          JSON.parse(await readFile(fallbackFile, 'utf8')) as unknown,
+        )
+        assert.equal(doc.rows.length, 2)
+
+        const loaded = await kernel.eval(
+          'tbl = cello.load("in_memory_tbl")\nprint(len(tbl))',
+          'cell_mem_load',
+        )
+        assert.equal(loaded.error, undefined, loaded.error)
+        assert.ok(loaded.logs.some((line) => line.trim() === '2'))
+      } finally {
+        kernel.stop()
+      }
+    })
+  })
 })

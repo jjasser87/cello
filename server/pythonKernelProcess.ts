@@ -26,11 +26,14 @@ export type PythonKernelPaths = {
   root: string
   /** Absolute path to `worker.py` (must be a real filesystem path — not inside asar). */
   worker: string
+  /** Optional fallback bridge dir when no project folder cwd is active. */
+  bridgeFallbackDir?: string
 }
 
 export type CreatePythonKernelOptions = {
   root?: string
   workerPath?: string
+  bridgeFallbackDir?: string
 }
 
 function defaultRoot(): string {
@@ -44,7 +47,11 @@ export function resolvePythonKernelPaths(
   const worker = options.workerPath
     ? path.resolve(options.workerPath)
     : path.join(root, 'kernel', 'python', 'worker.py')
-  return { root, worker }
+  return {
+    root,
+    worker,
+    ...(options.bridgeFallbackDir ? { bridgeFallbackDir: options.bridgeFallbackDir } : {}),
+  }
 }
 
 function createId(): string {
@@ -199,6 +206,9 @@ export class PythonKernelProcess implements ProcessKernel {
           ...process.env,
           PYTHONUNBUFFERED: '1',
           PYTHONDONTWRITEBYTECODE: '1',
+          ...(this.paths.bridgeFallbackDir
+            ? { CELLO_BRIDGE_FALLBACK_DIR: this.paths.bridgeFallbackDir }
+            : {}),
         },
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,

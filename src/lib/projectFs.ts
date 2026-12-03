@@ -297,9 +297,18 @@ export async function setKernelProjectCwd(
   }
   // Web / Vite host: POST to kernel API.
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' }
+    const token =
+      (typeof window !== 'undefined' ? window.celloDesktop?.kernelToken : null) ??
+      (typeof document !== 'undefined'
+        ? document.querySelector('meta[name="cello-kernel-token"]')?.getAttribute('content')
+        : null)
+    if (typeof token === 'string' && token.trim()) {
+      headers['X-Cello-Token'] = token.trim()
+    }
     const res = await fetch('/api/kernel/cwd', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ cwd }),
     })
     if (!res.ok) {
