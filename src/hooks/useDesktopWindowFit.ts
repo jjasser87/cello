@@ -17,6 +17,11 @@ export type DesktopFitLayoutKey = {
  * close so the helper chrome is not cramped inside leftover space. Maximized /
  * fullscreen windows are left alone (UI fills; editor stays 80ch). Manual
  * resize between helper toggles still fills. Web (`npm run dev`) is unchanged.
+ *
+ * Fit is driven only by layout keys (+ a couple of post-animation remasures).
+ * Do not ResizeObserver the cluster/lane: `useEditorFontScale` changes
+ * `--editor-font-size` (and thus cell/cluster width), which would chase
+ * setContentSize → workspace resize → font scale → infinite loop.
  */
 export function useDesktopWindowFit(layout: DesktopFitLayoutKey): void {
   const { sidePanelOpen, activePanel, helperDock, cellId } = layout
@@ -58,25 +63,19 @@ export function useDesktopWindowFit(layout: DesktopFitLayoutKey): void {
 
     schedule()
     // Panel open/close animates (~240ms); remeasure after the transition.
+    // A second pass catches late font-scale application without observing
+    // the cluster continuously.
     const afterAnim = window.setTimeout(schedule, 280)
-
-    const cluster = document.querySelector('.workspace-cluster')
-    const observer =
-      typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => schedule()) : null
-    if (cluster && observer) observer.observe(cluster)
-
-    const lane = document.querySelector('.workspace-lane')
-    if (lane && observer) observer.observe(lane)
+    const afterSettle = window.setTimeout(schedule, 480)
 
     // Do not remasure on window.resize — maximize / manual resize only changes
-    // empty space around the cluster; helper toggles drive fit via layout keys
-    // + ResizeObserver on the cluster/lane.
+    // empty space around the cluster; helper toggles drive fit via layout keys.
 
     return () => {
       disposed = true
       if (raf) cancelAnimationFrame(raf)
       window.clearTimeout(afterAnim)
-      observer?.disconnect()
+      window.clearTimeout(afterSettle)
     }
   }, [sidePanelOpen, activePanel, helperDock, cellId])
 }

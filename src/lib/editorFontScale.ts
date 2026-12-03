@@ -41,6 +41,11 @@ export type EditorAvailableWidthInput = {
   panelOpen: boolean
   /** Minimum editor frame width (80ch at min font + chrome). */
   minEditorFramePx: number
+  /**
+   * When true, apply collapse hysteresis so a width just above the min
+   * frame does not immediately clear shouldCollapseHelpers.
+   */
+  collapseSticky?: boolean
 }
 
 export type EditorAvailableWidthResult = {
@@ -52,6 +57,38 @@ export type EditorAvailableWidthResult = {
    * ribbon-only.
    */
   shouldCollapseHelpers: boolean
+}
+
+/**
+ * Extra room required before an auto-collapsed side helper is considered
+ * "uncramped" again. Prevents threshold flicker while layout / desktop-fit
+ * settle. Re-expand stays user-driven (ribbon click) — this band only stops
+ * collapse from toggling every measurement.
+ */
+export const HELPER_COLLAPSE_HYSTERESIS_PX = 32
+
+/**
+ * Decide whether open side helpers should collapse, with hysteresis so a
+ * single borderline width cannot flip collapse on every remeasure.
+ *
+ * - Collapse when `roomForEditor < minEditorFramePx`
+ * - After a collapse (or while already collapsed by latch), stay collapsed
+ *   until room clears the min frame by `HELPER_COLLAPSE_HYSTERESIS_PX`
+ *   *and* the caller explicitly re-opens — this helper only gates the
+ *   should-collapse signal for a still-open panel.
+ */
+export function shouldCollapseOpenSideHelpers(args: {
+  roomForEditorPx: number
+  minEditorFramePx: number
+  /** Prior measurement already wanted collapse (hysteresis sticky). */
+  collapseSticky?: boolean
+}): boolean {
+  const min = Math.max(0, args.minEditorFramePx)
+  const room = args.roomForEditorPx
+  if (args.collapseSticky) {
+    return room < min + HELPER_COLLAPSE_HYSTERESIS_PX
+  }
+  return room < min
 }
 
 let probeCanvas: HTMLCanvasElement | null = null
@@ -148,7 +185,13 @@ export function measureEditorAvailableWidth(
 
   const panelFloor = Math.max(0, input.panelWidth)
   const roomForEditor = total - ribbon - panelFloor
-  if (roomForEditor < input.minEditorFramePx) {
+  if (
+    shouldCollapseOpenSideHelpers({
+      roomForEditorPx: roomForEditor,
+      minEditorFramePx: input.minEditorFramePx,
+      collapseSticky: input.collapseSticky,
+    })
+  ) {
     // Helpers would be below their floor (or editor below readable min).
     return {
       frameWidthPx: Math.max(input.minEditorFramePx, total - ribbon),
