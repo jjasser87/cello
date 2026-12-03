@@ -1,9 +1,15 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  buildJuliaActivateSharedEnv,
+  buildJuliaInstallScript,
+  buildJuliaListScript,
+  buildRJsonEscapeHelper,
+  buildRListScript,
   getLibrarySnapshot,
   installLibraryPackage,
   isValidPackageSpec,
+  runRscriptFile,
 } from './packageLibrary.ts'
 
 describe('isValidPackageSpec', () => {
@@ -32,6 +38,66 @@ describe('isValidPackageSpec', () => {
   })
 })
 
+describe('R library script escaping', () => {
+  it('does not emit fragile gsub("\\\\" / gsub("\\" esc forms', () => {
+    const helper = buildRJsonEscapeHelper()
+    const script = buildRListScript('https://cloud.r-project.org')
+    assert.match(helper, /encodeString/)
+    assert.match(helper, /rawToChar\(as\.raw\(34L\)\)/)
+    assert.equal(/gsub\("\\/.test(helper), false)
+    assert.equal(/gsub\("\\/.test(script), false)
+    // No Rscript -e backslash-quote landmines in the JSON emitter either.
+    assert.equal(/\\n"\s*,\s*esc\(/.test(script), false)
+  })
+
+  it('lists packages via live Rscript using the encodeString helper', async (t) => {
+    const { findRscript } = await import('./findRscript.ts')
+    const rscript = await findRscript()
+    if (!rscript) {
+      t.skip('Rscript not available')
+      return
+    }
+
+    const { mkdtemp } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const libDir = await mkdtemp(`${tmpdir()}/cello-r-lib-live-`)
+
+    const snap = await getLibrarySnapshot({
+      language: 'r',
+      rLibDir: libDir,
+      override: rscript,
+    })
+    assert.equal(snap.available, true, snap.message ?? '')
+    assert.ok(snap.packages.some((p) => p.name === 'base'))
+    assert.ok(snap.context.paths.length > 0)
+  })
+
+  it('runRscriptFile writes a .R path instead of -e', async () => {
+    let captured: string[] = []
+    await runRscriptFile('/usr/bin/Rscript', 'cat("ok\\n")\n', {
+      runCommand: async (_cmd, args) => {
+        captured = args
+        return { code: 0, stdout: 'ok\n', stderr: '' }
+      },
+    })
+    assert.deepEqual(captured[0], '--vanilla')
+    assert.match(captured[1] ?? '', /\.R$/)
+    assert.equal(captured.includes('-e'), false)
+  })
+})
+
+describe('Julia library shared-env activation', () => {
+  it('activates Base.load_path_expand("@") before Pkg.dependencies/add', () => {
+    const activate = buildJuliaActivateSharedEnv()
+    assert.match(activate, /Base\.load_path_expand\("@"\)/)
+    assert.match(activate, /Pkg\.activate\(/)
+    assert.match(buildJuliaListScript(), /Pkg\.dependencies\(\)/)
+    assert.match(buildJuliaListScript(), /Base\.load_path_expand\("@"\)/)
+    assert.match(buildJuliaInstallScript('Example'), /Pkg\.add\("Example"\)/)
+    assert.match(buildJuliaInstallScript('Example'), /Pkg\.activate\(/)
+  })
+})
+
 describe('getLibrarySnapshot', () => {
   it('lists Python packages via the live interpreter', async () => {
     const snap = await getLibrarySnapshot({ language: 'python' })
@@ -55,19 +121,24 @@ describe('getLibrarySnapshot', () => {
       language: 'r',
       rLibDir: `${dir}/lib`,
       override: fake,
-      runCommand: async () => ({
-        code: 0,
-        stdout: JSON.stringify({
-          packages: [
-            { name: 'jsonlite', version: '1.8.0', path: `${dir}/lib` },
-            { name: 'base', version: '4.3.0', path: '/usr/lib/R/library' },
-          ],
-          libPaths: [`${dir}/lib`, '/usr/lib/R/library'],
-          repos: ['https://cloud.r-project.org'],
-          version: '4.3.0',
-        }),
-        stderr: '',
-      }),
+      runCommand: async (_cmd, args) => {
+        // New path: temp .R file, never -e.
+        assert.equal(args.includes('-e'), false)
+        assert.ok(args.some((a) => a.endsWith('.R')))
+        return {
+          code: 0,
+          stdout: JSON.stringify({
+            packages: [
+              { name: 'jsonlite', version: '1.8.0', path: `${dir}/lib` },
+              { name: 'base', version: '4.3.0', path: '/usr/lib/R/library' },
+            ],
+            libPaths: [`${dir}/lib`, '/usr/lib/R/library'],
+            repos: ['https://cloud.r-project.org'],
+            version: '4.3.0',
+          }),
+          stderr: '',
+        }
+      },
     })
     assert.equal(snap.available, true)
     assert.equal(snap.packages[0]?.name, 'base')
