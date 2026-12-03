@@ -4,6 +4,7 @@ import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
 import { findJulia } from './findJulia.ts'
 import {
+  buildJuliaWorkerEnv,
   JuliaKernelProcess,
   normalizeJuliaSource,
   resolveJuliaKernelPaths,
@@ -24,6 +25,34 @@ describe('resolveJuliaKernelPaths', () => {
     const paths = resolveJuliaKernelPaths({ root, workerPath: worker })
     assert.equal(paths.root, root)
     assert.equal(paths.worker, worker)
+  })
+})
+
+describe('buildJuliaWorkerEnv', () => {
+  it('pins @stdlib with a Unix load-path delimiter and drops inherited project', () => {
+    const env = buildJuliaWorkerEnv(
+      {
+        PATH: '/usr/bin',
+        JULIA_PROJECT: '/tmp/broken-project',
+        JULIA_LOAD_PATH: '@',
+        KEEP_ME: 'yes',
+      },
+      { platform: 'linux' },
+    )
+    assert.equal(env.JULIA_LOAD_PATH, '@:@stdlib')
+    assert.equal(env.JULIA_PROJECT, undefined)
+    assert.equal(env.KEEP_ME, 'yes')
+    assert.equal(env.PATH, '/usr/bin')
+  })
+
+  it('uses ; on Windows so @stdlib is a real LOAD_PATH entry', () => {
+    const env = buildJuliaWorkerEnv(
+      { JULIA_PROJECT: 'C:\\proj', JULIA_LOAD_PATH: '@' },
+      { platform: 'win32', bridgeFallbackDir: 'C:\\bridge' },
+    )
+    assert.equal(env.JULIA_LOAD_PATH, '@;@stdlib')
+    assert.equal(env.JULIA_PROJECT, undefined)
+    assert.equal(env.CELLO_BRIDGE_FALLBACK_DIR, 'C:\\bridge')
   })
 })
 
@@ -70,6 +99,36 @@ describe('JuliaKernelProcess', () => {
       assert.match(boom.error ?? '', /nope/)
     } finally {
       kernel.stop()
+    }
+  })
+
+  it('resolves stdlibs (Random) even when parent JULIA_PROJECT / LOAD_PATH are hostile', async (t) => {
+    if (!(await findJulia())) {
+      t.skip('Julia not available')
+      return
+    }
+
+    const prevProject = process.env.JULIA_PROJECT
+    const prevLoad = process.env.JULIA_LOAD_PATH
+    process.env.JULIA_PROJECT = path.join(ROOT, 'demos', 'polyglot-pipeline')
+    // Parent LOAD_PATH without @stdlib — the failure mode for `using Random`.
+    process.env.JULIA_LOAD_PATH = '@'
+
+    const kernel = new JuliaKernelProcess(resolveJuliaKernelPaths())
+    try {
+      await kernel.setProjectCwd(path.join(ROOT, 'demos', 'polyglot-pipeline'))
+      const result = await kernel.eval(
+        'using Random\nrng = MersenneTwister(61)\nrand(rng)',
+        'stdlib_1',
+      )
+      assert.equal(result.error, undefined, result.error ?? undefined)
+      assert.ok(result.logs.some((line) => /0\.\d+/.test(line)))
+    } finally {
+      kernel.stop()
+      if (prevProject === undefined) delete process.env.JULIA_PROJECT
+      else process.env.JULIA_PROJECT = prevProject
+      if (prevLoad === undefined) delete process.env.JULIA_LOAD_PATH
+      else process.env.JULIA_LOAD_PATH = prevLoad
     }
   })
 })

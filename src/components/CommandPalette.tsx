@@ -360,6 +360,93 @@ export function CommandPalette({
   )
 }
 
+function pathResolvedNote(
+  override: string | null,
+  resolved: string | null,
+  autoHint: string,
+): string {
+  if (resolved) {
+    return override ? `Using override · ${resolved}` : `Auto-detected · ${resolved}`
+  }
+  if (override) return `Override set · waiting for kernel · ${override}`
+  return autoHint
+}
+
+function LanguagePathField({
+  id,
+  label,
+  draft,
+  onDraftChange,
+  override,
+  resolved,
+  busy,
+  envHint,
+  autoHint,
+  onApply,
+  onClear,
+}: {
+  id: string
+  label: string
+  draft: string
+  onDraftChange: (value: string) => void
+  override: string | null
+  resolved: string | null
+  busy: boolean
+  envHint: string
+  autoHint: string
+  onApply: (next: string | null) => void | Promise<void>
+  onClear: () => void | Promise<void>
+}) {
+  return (
+    <div className="palette-pref-stack">
+      <span className="palette-pref-label" id={id}>
+        {label}
+      </span>
+      <input
+        className="palette-pref-input"
+        type="text"
+        value={draft}
+        onChange={(event) => onDraftChange(event.target.value)}
+        placeholder="Auto-discover from PATH"
+        spellCheck={false}
+        autoComplete="off"
+        aria-labelledby={id}
+        disabled={busy}
+        onKeyDown={(event) => {
+          if (event.key === 'Enter') {
+            event.preventDefault()
+            void onApply(draft.trim() || null)
+          }
+        }}
+      />
+      <div className="palette-pref-row">
+        <button
+          type="button"
+          className="palette-pref-action"
+          disabled={busy}
+          onClick={() => void onApply(draft.trim() || null)}
+        >
+          Apply
+        </button>
+        <button
+          type="button"
+          className="palette-pref-action"
+          disabled={busy || (!override && !draft.trim())}
+          onClick={() => void onClear()}
+        >
+          Clear
+        </button>
+      </div>
+      <p className="palette-settings-status muted small">
+        {pathResolvedNote(override, resolved, autoHint)}
+      </p>
+      <p className="palette-settings-note muted small">
+        Leave empty to find on PATH (or set <code>{envHint}</code>).
+      </p>
+    </div>
+  )
+}
+
 function SettingsPanel({
   language,
   rscriptPath,
@@ -444,10 +531,10 @@ function SettingsPanel({
       ? 'In-browser JavaScript (no process kernel)'
       : kernelAvailable
         ? language === 'python'
-          ? `Using ${pythonResolved ?? 'python3'}`
+          ? `Active · Python · ${pythonResolved ?? 'python3'}`
           : language === 'julia'
-            ? `Using ${juliaResolved ?? 'julia'}`
-            : `Using ${rscriptResolved ?? 'Rscript'}`
+            ? `Active · Julia · ${juliaResolved ?? 'julia'}`
+            : `Active · R · ${rscriptResolved ?? 'Rscript'}`
         : kernelMessage ?? `${languageLabel(language)} kernel unavailable`
 
   return (
@@ -466,241 +553,168 @@ function SettingsPanel({
       </div>
       <p className="palette-brand-line muted small">Cello · One cell. Full focus.</p>
       <div className="palette-settings-body">
-        <label className="palette-pref">
-          <span className="palette-pref-label">New project</span>
-          <button type="button" className="palette-pref-action" onClick={onNewProject}>
-            Create or use folder…
-          </button>
-        </label>
-        <p className="palette-settings-note muted small">
-          Create a new project folder, or use an existing folder (opens it when it already has{' '}
-          <code>cello.json</code>, otherwise initializes one).
-        </p>
-
-        <label className="palette-pref">
-          <span className="palette-pref-label" id="settings-theme-label">
-            Theme
-          </span>
-          <select
-            className="palette-pref-select"
-            value={theme}
-            aria-labelledby="settings-theme-label"
-            onChange={(event) => onSetTheme(event.target.value as AppTheme)}
-          >
-            {THEME_OPTIONS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="palette-settings-note muted small">
-          Dark keeps the charcoal cello-wood shell. Bright is a warm light counterpart for
-          the editor, panels, and Settings.
-        </p>
-
-        <label className="palette-pref">
-          <span className="palette-pref-label">Kernel language</span>
-          <button type="button" className="palette-pref-action" onClick={onToggleLanguage}>
-            {languageLabel(language)} · switch
-          </button>
-        </label>
-        <p className="palette-settings-note muted small">
-          Project primary cycles R → Python → Julia → JavaScript (reloads starter cells). Per-cell
-          language lives on the editor Lang menu; hand off tables with{' '}
-          <code>cello.export</code> / <code>cello.load</code> under <code>.cello/bridge/</code>.
-        </p>
-
-        <label className="palette-pref">
-          <span className="palette-pref-label" id="settings-helper-dock-label">
-            Helper dock
-          </span>
-          <select
-            className="palette-pref-select"
-            value={helperDock}
-            aria-labelledby="settings-helper-dock-label"
-            onChange={(event) => onSetHelperDock(event.target.value as HelperDock)}
-          >
-            {HELPER_DOCK_OPTIONS.map((option) => (
-              <option key={option.id} value={option.id}>
-                {option.label}
-              </option>
-            ))}
-          </select>
-        </label>
-        <p className="palette-settings-note muted small">
-          Ribbon panels (Plot, Console, Data, …) sit on this side of the editor. Default is
-          right. Above/below docks keep the matching cell menu on the right.
-        </p>
-
-        <label className="palette-pref">
-          <span className="palette-pref-label" id="settings-r-lint-label">
-            R structural lint
-          </span>
-          <button
-            type="button"
-            className="palette-pref-action"
-            role="switch"
-            aria-checked={rLintEnabled}
-            aria-labelledby="settings-r-lint-label"
-            onClick={() => onSetRLintEnabled(!rLintEnabled)}
-          >
-            {rLintEnabled ? 'On' : 'Off'} · toggle
-          </button>
-        </label>
-        <p className="palette-settings-note muted small">
-          Optional wavy underlines for unmatched delimiters and indentation. Off by default.
-          When on, diagnostics wait for a short idle pause so mid-edit code is not punished;
-          hover a highlight to read the problem. Matching parentheses still highlight at the
-          caret.
-        </p>
-
-        <div className="palette-pref-stack">
-          <span className="palette-pref-label" id="settings-rscript-label">
-            R path (Rscript)
-          </span>
-          <input
-            className="palette-pref-input"
-            type="text"
-            value={draft}
-            onChange={(event) => setDraft(event.target.value)}
-            placeholder="Auto-discover from PATH"
-            spellCheck={false}
-            autoComplete="off"
-            aria-labelledby="settings-rscript-label"
-            disabled={busy}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                void apply(draft.trim() || null)
-              }
-            }}
-          />
-          <div className="palette-pref-row">
-            <button
-              type="button"
-              className="palette-pref-action"
-              disabled={busy}
-              onClick={() => void apply(draft.trim() || null)}
+        <section className="palette-settings-section" aria-labelledby="settings-section-appearance">
+          <h3 id="settings-section-appearance" className="palette-settings-section-title">
+            Appearance
+          </h3>
+          <label className="palette-pref">
+            <span className="palette-pref-label" id="settings-theme-label">
+              Theme
+            </span>
+            <select
+              className="palette-pref-select"
+              value={theme}
+              aria-labelledby="settings-theme-label"
+              onChange={(event) => onSetTheme(event.target.value as AppTheme)}
             >
-              Apply
-            </button>
-            <button
-              type="button"
-              className="palette-pref-action"
-              disabled={busy || (!rscriptPath && !draft.trim())}
-              onClick={() => {
-                setDraft('')
-                void apply(null)
-              }}
-            >
-              Clear
-            </button>
-          </div>
+              {THEME_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
           <p className="palette-settings-note muted small">
-            Leave empty to find Rscript on PATH (or set <code>CELLO_RSCRIPT</code>).
+            Dark is the charcoal cello-wood shell. Bright is the warm light counterpart.
           </p>
-        </div>
+        </section>
 
-        <div className="palette-pref-stack">
-          <span className="palette-pref-label" id="settings-python-label">
-            Python path
-          </span>
-          <input
-            className="palette-pref-input"
-            type="text"
-            value={pythonDraft}
-            onChange={(event) => setPythonDraft(event.target.value)}
-            placeholder="Auto-discover from PATH"
-            spellCheck={false}
-            autoComplete="off"
-            aria-labelledby="settings-python-label"
-            disabled={busy}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                void applyPython(pythonDraft.trim() || null)
-              }
-            }}
-          />
-          <div className="palette-pref-row">
-            <button
-              type="button"
-              className="palette-pref-action"
-              disabled={busy}
-              onClick={() => void applyPython(pythonDraft.trim() || null)}
+        <section className="palette-settings-section" aria-labelledby="settings-section-layout">
+          <h3 id="settings-section-layout" className="palette-settings-section-title">
+            Layout
+          </h3>
+          <label className="palette-pref">
+            <span className="palette-pref-label" id="settings-helper-dock-label">
+              Helper dock
+            </span>
+            <select
+              className="palette-pref-select"
+              value={helperDock}
+              aria-labelledby="settings-helper-dock-label"
+              onChange={(event) => onSetHelperDock(event.target.value as HelperDock)}
             >
-              Apply
+              {HELPER_DOCK_OPTIONS.map((option) => (
+                <option key={option.id} value={option.id}>
+                  {option.label}
+                </option>
+              ))}
+            </select>
+          </label>
+          <p className="palette-settings-note muted small">
+            Ribbon panels (Plot, Console, Data, …) sit on this side of the editor. Default is
+            right.
+          </p>
+        </section>
+
+        <section className="palette-settings-section" aria-labelledby="settings-section-project">
+          <h3 id="settings-section-project" className="palette-settings-section-title">
+            Project &amp; kernel
+          </h3>
+          <label className="palette-pref">
+            <span className="palette-pref-label">New project</span>
+            <button type="button" className="palette-pref-action" onClick={onNewProject}>
+              Create or use folder…
             </button>
-            <button
-              type="button"
-              className="palette-pref-action"
-              disabled={busy || (!pythonPath && !pythonDraft.trim())}
-              onClick={() => {
-                setPythonDraft('')
-                void applyPython(null)
-              }}
-            >
-              Clear
+          </label>
+          <label className="palette-pref">
+            <span className="palette-pref-label">Project language</span>
+            <button type="button" className="palette-pref-action" onClick={onToggleLanguage}>
+              {languageLabel(language)} · switch
             </button>
-          </div>
-          <p className={`palette-settings-status muted small ${kernelAvailable || language === 'javascript' ? '' : 'is-warn'}`}>
+          </label>
+          <p
+            className={`palette-settings-status muted small ${kernelAvailable || language === 'javascript' ? '' : 'is-warn'}`}
+          >
             {statusText}
           </p>
-        </div>
+          <p className="palette-settings-note muted small">
+            Primary cycles R → Python → Julia → JavaScript. Per-cell language is on the editor
+            Lang menu; tables hand off via <code>cello.export</code> / <code>cello.load</code>.
+          </p>
+        </section>
 
-        <div className="palette-pref-stack">
-          <span className="palette-pref-label" id="settings-julia-label">
-            Julia path
-          </span>
-          <input
-            className="palette-pref-input"
-            type="text"
-            value={juliaDraft}
-            onChange={(event) => setJuliaDraft(event.target.value)}
-            placeholder="Auto-discover from PATH"
-            spellCheck={false}
-            autoComplete="off"
-            aria-labelledby="settings-julia-label"
-            disabled={busy}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter') {
-                event.preventDefault()
-                void applyJulia(juliaDraft.trim() || null)
-              }
+        <section className="palette-settings-section" aria-labelledby="settings-section-languages">
+          <h3 id="settings-section-languages" className="palette-settings-section-title">
+            Language paths
+          </h3>
+          <p className="palette-settings-note muted small">
+            Set the executable Cello should run for each process kernel. Empty = auto-detect
+            (PATH / <code>CELLO_*</code>). Resolved path updates after Apply.
+          </p>
+          <LanguagePathField
+            id="settings-rscript-label"
+            label="R (Rscript)"
+            draft={draft}
+            onDraftChange={setDraft}
+            override={rscriptPath}
+            resolved={rscriptResolved}
+            busy={busy}
+            envHint="CELLO_RSCRIPT"
+            autoHint="Auto-discover Rscript from PATH when the R kernel starts."
+            onApply={apply}
+            onClear={async () => {
+              setDraft('')
+              await apply(null)
             }}
           />
-          <div className="palette-pref-row">
-            <button
-              type="button"
-              className="palette-pref-action"
-              disabled={busy}
-              onClick={() => void applyJulia(juliaDraft.trim() || null)}
-            >
-              Apply
-            </button>
-            <button
-              type="button"
-              className="palette-pref-action"
-              disabled={busy || (!juliaPath && !juliaDraft.trim())}
-              onClick={() => {
-                setJuliaDraft('')
-                void applyJulia(null)
-              }}
-            >
-              Clear
-            </button>
-          </div>
-          <p className="palette-settings-note muted small">
-            Leave empty to find <code>julia</code> on PATH (or set <code>CELLO_JULIA</code>).
-          </p>
-        </div>
+          <LanguagePathField
+            id="settings-python-label"
+            label="Python"
+            draft={pythonDraft}
+            onDraftChange={setPythonDraft}
+            override={pythonPath}
+            resolved={pythonResolved}
+            busy={busy}
+            envHint="CELLO_PYTHON"
+            autoHint="Auto-discover python3 from PATH when the Python kernel starts."
+            onApply={applyPython}
+            onClear={async () => {
+              setPythonDraft('')
+              await applyPython(null)
+            }}
+          />
+          <LanguagePathField
+            id="settings-julia-label"
+            label="Julia"
+            draft={juliaDraft}
+            onDraftChange={setJuliaDraft}
+            override={juliaPath}
+            resolved={juliaResolved}
+            busy={busy}
+            envHint="CELLO_JULIA"
+            autoHint="Auto-discover julia from PATH when the Julia kernel starts."
+            onApply={applyJulia}
+            onClear={async () => {
+              setJuliaDraft('')
+              await applyJulia(null)
+            }}
+          />
+        </section>
 
-        <p className="palette-settings-note muted small">
-          Desktop packaging reuses these overrides. Leave Python empty to find{' '}
-          <code>python3</code> on PATH (or set <code>CELLO_PYTHON</code>); same for Julia and{' '}
-          <code>CELLO_JULIA</code>.
-        </p>
+        <section className="palette-settings-section" aria-labelledby="settings-section-editor">
+          <h3 id="settings-section-editor" className="palette-settings-section-title">
+            Editor
+          </h3>
+          <label className="palette-pref">
+            <span className="palette-pref-label" id="settings-r-lint-label">
+              R structural lint
+            </span>
+            <button
+              type="button"
+              className="palette-pref-action"
+              role="switch"
+              aria-checked={rLintEnabled}
+              aria-labelledby="settings-r-lint-label"
+              onClick={() => onSetRLintEnabled(!rLintEnabled)}
+            >
+              {rLintEnabled ? 'On' : 'Off'} · toggle
+            </button>
+          </label>
+          <p className="palette-settings-note muted small">
+            Optional wavy underlines for unmatched delimiters and indentation. Off by default;
+            hover a highlight to read the problem.
+          </p>
+        </section>
       </div>
     </div>
   )
