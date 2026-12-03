@@ -341,22 +341,78 @@ export function expandAncestors(cells: Cell[], cellId: string): Cell[] {
 }
 
 /**
+ * Selection order for ←/→ / Alt+↑↓ — document pipeline order.
+ *
+ * - Expanded stage with subcells: walk those subcells (skip the stage shell)
+ *   so “next” enters the stage instead of jumping to the following stage.
+ * - Collapsed (or empty) stage: one stop on the stage itself.
+ * - Ungrouped code cells: included as usual.
+ *
+ * Cells-panel visibility still uses `visibleCells` (includes stage shells).
+ */
+export function pipelineNavCells(cells: Cell[]): Cell[] {
+  const collapsed = new Set(
+    cells.filter((cell) => isGroupCell(cell) && cell.collapsed).map((cell) => cell.id),
+  )
+  const out: Cell[] = []
+  for (const cell of cells) {
+    if (isGroupCell(cell)) {
+      if (cell.collapsed || childrenOf(cells, cell.id).length === 0) {
+        out.push(cell)
+      }
+      continue
+    }
+    const parent = cellParentId(cell)
+    if (parent != null && collapsed.has(parent)) continue
+    out.push(cell)
+  }
+  return out
+}
+
+/**
  * Prev/next nav sequence with the active cell forced visible.
  * Collapsed parents of `activeCellId` are expanded first — otherwise
- * `visibleCells` omits the selection and callers that coerce `findIndex === -1`
- * to `0` jump to the wrong cell (or look stuck).
+ * `pipelineNavCells` omits hidden children and callers that coerce
+ * `findIndex === -1` to `0` jump to the wrong cell (or look stuck).
+ *
+ * When the active cell is an expanded stage shell (not in the pipeline
+ * sequence), `index` is `-1`; use `neighborInPipeline` for prev/next.
  */
 export function cellNavSequence(
   cells: Cell[],
   activeCellId: string,
 ): { cells: Cell[]; nav: Cell[]; index: number } {
   const revealed = expandAncestors(cells, activeCellId)
-  const nav = visibleCells(revealed)
+  const nav = pipelineNavCells(revealed)
   return {
     cells: revealed,
     nav,
     index: nav.findIndex((cell) => cell.id === activeCellId),
   }
+}
+
+/** Previous or next cell id in pipeline selection order, or null at an end. */
+export function neighborInPipeline(
+  cells: Cell[],
+  activeCellId: string,
+  direction: -1 | 1,
+): string | null {
+  const { cells: revealed, nav, index } = cellNavSequence(cells, activeCellId)
+  if (index >= 0) {
+    const next = index + direction
+    if (next < 0 || next >= nav.length) return null
+    return nav[next]?.id ?? null
+  }
+  // Expanded stage overview: next → first subcell; prev → cell before the stage.
+  const active = revealed.find((cell) => cell.id === activeCellId)
+  if (!active || !isGroupCell(active) || active.collapsed) return null
+  const kids = childrenOf(revealed, active.id)
+  if (kids.length === 0) return null
+  const firstIdx = nav.findIndex((cell) => cell.id === kids[0].id)
+  if (firstIdx < 0) return null
+  if (direction === 1) return kids[0].id
+  if (firstIdx <= 0) return null
+  return nav[firstIdx - 1]?.id ?? null
 }
 
 /** Wrap lean persisted fields onto a live Cell-shaped object. */

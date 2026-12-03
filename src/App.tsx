@@ -18,6 +18,7 @@ import {
   groupStatus,
   groupSummary,
   isGroupCell,
+  neighborInPipeline,
 } from './lib/cellGroups'
 import { languageLabel, nextKernelLanguage, resolveCellLanguage } from './lib/script'
 import type { KernelLanguage, PanelId } from './types'
@@ -32,8 +33,18 @@ export default function App() {
     [state.cells, activeCell.id],
   )
   const navCells = navState.nav
-  const index = Math.max(0, navState.index)
+  // Expanded stage shell is not in the pipeline list — show the first subcell's slot.
+  const index = useMemo(() => {
+    if (navState.index >= 0) return navState.index
+    if (!isGroupCell(activeCell) || activeCell.collapsed) return 0
+    const kids = childrenOf(navState.cells, activeCell.id)
+    if (kids.length === 0) return 0
+    const firstIdx = navCells.findIndex((cell) => cell.id === kids[0].id)
+    return Math.max(0, firstIdx)
+  }, [navState.index, navState.cells, navCells, activeCell])
   const total = navCells.length
+  const canGoPrev = neighborInPipeline(state.cells, activeCell.id, -1) != null
+  const canGoNext = neighborInPipeline(state.cells, activeCell.id, 1) != null
   const indexLabel = cellIndexLabel(state.cells, activeCell.id)
   const activeIsGroup = isGroupCell(activeCell)
   const activeGroupChildren = useMemo(
@@ -72,15 +83,13 @@ export default function App() {
   }, [api, navState.cells, state.cells])
 
   const goPrevCell = useCallback(() => {
-    const { nav, index: idx } = cellNavSequence(state.cells, activeCell.id)
-    if (idx <= 0) return
-    api.selectCell(nav[idx - 1].id)
+    const id = neighborInPipeline(state.cells, activeCell.id, -1)
+    if (id) api.selectCell(id)
   }, [api, state.cells, activeCell.id])
 
   const goNextCell = useCallback(() => {
-    const { nav, index: idx } = cellNavSequence(state.cells, activeCell.id)
-    if (idx < 0 || idx >= nav.length - 1) return
-    api.selectCell(nav[idx + 1].id)
+    const id = neighborInPipeline(state.cells, activeCell.id, 1)
+    if (id) api.selectCell(id)
   }, [api, state.cells, activeCell.id])
 
   const saveProject = useCallback(() => {
@@ -397,6 +406,8 @@ export default function App() {
             onRun={() => void api.runCell(activeCell.id)}
             onPrevCell={goPrevCell}
             onNextCell={goNextCell}
+            canGoPrev={canGoPrev}
+            canGoNext={canGoNext}
             toolbar={
               <div className="cell-toolbar" role="toolbar" aria-label="Cell actions">
                 <label
@@ -439,18 +450,20 @@ export default function App() {
                 <button
                   type="button"
                   className="tool-icon"
-                  onClick={() => api.moveCell(activeCell.id, -1)}
-                  title="Move cell up"
-                  aria-label="Move cell up"
+                  onClick={goPrevCell}
+                  disabled={!canGoPrev}
+                  title="Previous cell"
+                  aria-label="Previous cell"
                 >
                   ↑
                 </button>
                 <button
                   type="button"
                   className="tool-icon"
-                  onClick={() => api.moveCell(activeCell.id, 1)}
-                  title="Move cell down"
-                  aria-label="Move cell down"
+                  onClick={goNextCell}
+                  disabled={!canGoNext}
+                  title="Next cell"
+                  aria-label="Next cell"
                 >
                   ↓
                 </button>
