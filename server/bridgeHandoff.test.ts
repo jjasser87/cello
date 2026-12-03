@@ -15,6 +15,7 @@ import {
   bridgeRelativePath,
   parseBridgeTableDocument,
 } from './bridgeTable.ts'
+import { ensureJsonlite } from './ensureJsonlite.ts'
 import { findJulia } from './findJulia.ts'
 import { findPython } from './findPython.ts'
 import { findRscript } from './findRscript.ts'
@@ -39,32 +40,6 @@ async function pathExists(target: string): Promise<boolean> {
   } catch {
     return false
   }
-}
-
-async function ensureJsonlite(rscript: string): Promise<void> {
-  await mkdir(R_LIB, { recursive: true })
-  if (await pathExists(path.join(R_LIB, 'jsonlite'))) return
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      rscript,
-      [
-        '-e',
-        `install.packages("jsonlite", repos="https://cloud.r-project.org", lib=${JSON.stringify(R_LIB)})`,
-      ],
-      {
-        env: { ...process.env, R_LIBS_USER: R_LIB },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    )
-    let err = ''
-    child.stderr.on('data', (chunk: Buffer) => {
-      err += chunk.toString('utf8')
-    })
-    child.on('close', (code) => {
-      if (code === 0) resolve()
-      else reject(new Error(err.trim() || `jsonlite install failed (${code})`))
-    })
-  })
 }
 
 class RWorkerClient {
@@ -272,7 +247,7 @@ describe('polyglot bridge handoff', () => {
       return
     }
 
-    await ensureJsonlite(rscript)
+    await ensureJsonlite(rscript, R_LIB)
     await withTempCwd(async (cwd) => {
       const r = new RWorkerClient(rscript)
       const py = new PythonKernelProcess(resolvePythonKernelPaths({ root: ROOT }))

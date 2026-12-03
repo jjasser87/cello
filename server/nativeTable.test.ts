@@ -1,51 +1,16 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import { createInterface } from 'node:readline'
-import { access, mkdir } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { describe, it } from 'node:test'
+import { ensureJsonlite } from './ensureJsonlite.ts'
 import { findRscript } from './findRscript.ts'
 import { normalizeResult } from './normalizeKernelResult.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const WORKER = path.join(ROOT, 'kernel', 'r', 'worker.R')
 const LIB_DIR = path.join(ROOT, 'kernel', 'r', '.lib')
-
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await access(target)
-    return true
-  } catch {
-    return false
-  }
-}
-
-async function ensureJsonlite(rscript: string): Promise<void> {
-  await mkdir(LIB_DIR, { recursive: true })
-  if (await pathExists(path.join(LIB_DIR, 'jsonlite'))) return
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      rscript,
-      [
-        '-e',
-        `install.packages("jsonlite", repos="https://cloud.r-project.org", lib=${JSON.stringify(LIB_DIR)})`,
-      ],
-      {
-        env: { ...process.env, R_LIBS_USER: LIB_DIR },
-        stdio: ['ignore', 'pipe', 'pipe'],
-      },
-    )
-    let err = ''
-    child.stderr.on('data', (chunk: Buffer) => {
-      err += chunk.toString('utf8')
-    })
-    child.on('close', (code) => {
-      if (code === 0) resolve()
-      else reject(new Error(err.trim() || `jsonlite install failed (${code})`))
-    })
-  })
-}
 
 class WorkerClient {
   private child
@@ -121,7 +86,7 @@ describe('native R table capture', () => {
       t.skip('Rscript not available')
       return
     }
-    await ensureJsonlite(rscript)
+    await ensureJsonlite(rscript, LIB_DIR)
     const client = new WorkerClient(rscript)
     t.after(() => client.stop())
 
@@ -149,7 +114,7 @@ sales <- data.frame(
       t.skip('Rscript not available')
       return
     }
-    await ensureJsonlite(rscript)
+    await ensureJsonlite(rscript, LIB_DIR)
     const client = new WorkerClient(rscript)
     t.after(() => client.stop())
 
@@ -171,7 +136,7 @@ b <- matrix(1:4, nrow = 2, dimnames = list(NULL, c("c1", "c2")))
       t.skip('Rscript not available')
       return
     }
-    await ensureJsonlite(rscript)
+    await ensureJsonlite(rscript, LIB_DIR)
     const client = new WorkerClient(rscript)
     t.after(() => client.stop())
 
@@ -190,7 +155,7 @@ b <- matrix(1:4, nrow = 2, dimnames = list(NULL, c("c1", "c2")))
       t.skip('Rscript not available')
       return
     }
-    await ensureJsonlite(rscript)
+    await ensureJsonlite(rscript, LIB_DIR)
     const client = new WorkerClient(rscript)
     t.after(() => client.stop())
 
