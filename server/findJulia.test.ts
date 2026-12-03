@@ -3,7 +3,11 @@ import { readFileSync } from 'node:fs'
 import path from 'node:path'
 import { describe, it } from 'node:test'
 import { fileURLToPath } from 'node:url'
-import { findJulia } from './findJulia.ts'
+import {
+  findJulia,
+  juliaAppBundleCandidates,
+  juliaFallbackDirs,
+} from './findJulia.ts'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -70,5 +74,66 @@ describe('findJulia', () => {
       pathExists: async (target) => target === '/opt/julia/bin/julia',
     })
     assert.equal(found, '/opt/julia/bin/julia')
+  })
+
+  it('falls back to ~/.juliaup/bin when PATH is sparse (GUI / macOS)', async () => {
+    const found = await findJulia({
+      platform: 'darwin',
+      env: { PATH: '/usr/bin', HOME: '/Users/cello' },
+      pathExists: async (target) =>
+        target === '/Users/cello/.juliaup/bin/julia',
+      listDir: async () => [],
+    })
+    assert.equal(found, '/Users/cello/.juliaup/bin/julia')
+  })
+
+  it('resolves macOS Julia.app bundle when juliaup is absent', async () => {
+    const found = await findJulia({
+      platform: 'darwin',
+      env: { PATH: '/usr/bin', HOME: '/Users/cello' },
+      pathExists: async (target) =>
+        target ===
+        '/Applications/Julia-1.11.app/Contents/Resources/julia/bin/julia',
+      listDir: async (dir) =>
+        dir === '/Applications' ? ['Julia-1.10.app', 'Julia-1.11.app'] : [],
+    })
+    assert.equal(
+      found,
+      '/Applications/Julia-1.11.app/Contents/Resources/julia/bin/julia',
+    )
+  })
+})
+
+describe('juliaFallbackDirs', () => {
+  it('includes juliaup for POSIX home installs', () => {
+    const dirs = juliaFallbackDirs('darwin', { HOME: '/Users/cello' })
+    assert.ok(dirs.includes('/Users/cello/.juliaup/bin'))
+    assert.ok(dirs.includes('/opt/homebrew/bin'))
+  })
+
+  it('is empty on Windows (PATH / override only)', () => {
+    assert.deepEqual(juliaFallbackDirs('win32', { HOME: 'C:\\Users\\cello' }), [])
+  })
+})
+
+describe('juliaAppBundleCandidates', () => {
+  it('prefers newer Julia-*.app names', async () => {
+    const candidates = await juliaAppBundleCandidates({
+      env: { HOME: '/Users/cello' },
+      listDir: async (dir) => {
+        if (dir === '/Applications') return ['Julia-1.10.app', 'Julia-1.11.app']
+        if (dir === '/Users/cello/Applications') return ['Julia.app']
+        return []
+      },
+    })
+    assert.equal(
+      candidates[0],
+      '/Applications/Julia-1.11.app/Contents/Resources/julia/bin/julia',
+    )
+    assert.ok(
+      candidates.includes(
+        '/Users/cello/Applications/Julia.app/Contents/Resources/julia/bin/julia',
+      ),
+    )
   })
 })

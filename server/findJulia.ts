@@ -1,4 +1,4 @@
-import { access, constants } from 'node:fs/promises'
+import { access, constants, readdir } from 'node:fs/promises'
 import path from 'node:path'
 
 export type FindJuliaOptions = {
@@ -21,6 +21,10 @@ export type FindJuliaOptions = {
    * bit on POSIX and existence on Windows.
    */
   pathExists?: (target: string) => Promise<boolean>
+  /**
+   * Injected directory listing for macOS Applications / juliaup scans (tests).
+   */
+  listDir?: (dir: string) => Promise<string[]>
 }
 
 const POSIX_FALLBACK_DIRS = ['/usr/bin', '/usr/local/bin', '/opt/homebrew/bin']
@@ -45,6 +49,14 @@ async function defaultPathExists(target: string, platform: NodeJS.Platform): Pro
   }
 }
 
+async function defaultListDir(dir: string): Promise<string[]> {
+  try {
+    return await readdir(dir)
+  } catch {
+    return []
+  }
+}
+
 function pathEntries(env: NodeJS.ProcessEnv, platform: NodeJS.Platform): string[] {
   const raw = env.PATH ?? env.Path ?? ''
   const splitOn = pathApi(platform).delimiter
@@ -59,15 +71,70 @@ function pathApi(platform: NodeJS.Platform) {
 }
 
 /**
+ * Extra dirs to probe when PATH is sparse (Electron GUI apps on macOS/Linux
+ * often omit juliaup / Homebrew).
+ */
+export function juliaFallbackDirs(
+  platform: NodeJS.Platform,
+  env: NodeJS.ProcessEnv = {},
+): string[] {
+  if (platform === 'win32') return []
+  const paths = pathApi(platform)
+  const home = env.HOME ?? env.USERPROFILE ?? ''
+  const dirs = [...POSIX_FALLBACK_DIRS]
+  if (home) {
+    dirs.push(paths.join(home, '.juliaup', 'bin'))
+    // Some juliaup layouts also expose shims under ~/.local/bin.
+    dirs.push(paths.join(home, '.local', 'bin'))
+  }
+  return dirs
+}
+
+/**
+ * Locate Julia.app bundle binaries under Applications (macOS).
+ * Prefer newest-looking Julia-*.app names (lexical reverse works for 1.x).
+ */
+export async function juliaAppBundleCandidates(
+  options: {
+    env?: NodeJS.ProcessEnv
+    listDir?: (dir: string) => Promise<string[]>
+  } = {},
+): Promise<string[]> {
+  const env = options.env ?? process.env
+  const listDir = options.listDir ?? defaultListDir
+  const paths = path.posix
+  const home = env.HOME ?? env.USERPROFILE ?? ''
+  const roots = ['/Applications']
+  if (home) roots.push(paths.join(home, 'Applications'))
+
+  const candidates: string[] = []
+  for (const root of roots) {
+    const entries = await listDir(root)
+    const apps = entries
+      .filter((name) => /^Julia[- ].*\.app$/i.test(name) || /^Julia\.app$/i.test(name))
+      .sort()
+      .reverse()
+    for (const app of apps) {
+      candidates.push(
+        paths.join(root, app, 'Contents', 'Resources', 'julia', 'bin', 'julia'),
+      )
+    }
+  }
+  return candidates
+}
+
+/**
  * Locate a Julia binary without spawning a shell.
  * Order: explicit `override` → `CELLO_JULIA` (unless honorEnv=false) → PATH
- * (and a few well-known locations). Never invokes bash/cmd/sh.
+ * → well-known locations (juliaup, Homebrew, macOS .app bundles).
+ * Never invokes bash/cmd/sh.
  */
 export async function findJulia(options: FindJuliaOptions = {}): Promise<string | null> {
   const env = options.env ?? process.env
   const platform = options.platform ?? process.platform
   const pathExists =
     options.pathExists ?? ((target: string) => defaultPathExists(target, platform))
+  const listDir = options.listDir ?? defaultListDir
   const names = juliaBasenames(platform)
   const paths = pathApi(platform)
 
@@ -79,20 +146,19 @@ export async function findJulia(options: FindJuliaOptions = {}): Promise<string 
   }
 
   const dirs = pathEntries(env, platform)
-  if (platform !== 'win32') {
-    const home = env.HOME ?? env.USERPROFILE ?? ''
-    const fallbacks = [
-      ...POSIX_FALLBACK_DIRS,
-      ...(home ? [paths.join(home, '.juliaup', 'bin')] : []),
-    ]
-    for (const fallback of fallbacks) {
-      if (fallback && !dirs.includes(fallback)) dirs.push(fallback)
-    }
+  for (const fallback of juliaFallbackDirs(platform, env)) {
+    if (fallback && !dirs.includes(fallback)) dirs.push(fallback)
   }
 
   for (const dir of dirs) {
     for (const name of names) {
       const candidate = paths.join(dir, name)
+      if (await pathExists(candidate)) return candidate
+    }
+  }
+
+  if (platform === 'darwin') {
+    for (const candidate of await juliaAppBundleCandidates({ env, listDir })) {
       if (await pathExists(candidate)) return candidate
     }
   }

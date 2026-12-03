@@ -1,7 +1,7 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
 import { randomBytes } from 'node:crypto'
 import { createInterface } from 'node:readline'
-import { access, mkdir, rm } from 'node:fs/promises'
+import { rm } from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -46,7 +46,8 @@ import {
   installLibraryPackage,
   isValidPackageSpec,
 } from './packageLibrary.ts'
-import { buildRWorkerEnv, DEFAULT_CRAN_REPOS } from './rLibsEnv.ts'
+import { ensureJsonlite } from './ensureJsonlite.ts'
+import { buildRWorkerEnv } from './rLibsEnv.ts'
 
 export type KernelLanguage = 'r' | 'python' | 'julia' | 'javascript'
 export type {
@@ -125,15 +126,6 @@ function createId(): string {
   return `req_${Math.random().toString(36).slice(2, 10)}`
 }
 
-async function pathExists(target: string): Promise<boolean> {
-  try {
-    await access(target)
-    return true
-  } catch {
-    return false
-  }
-}
-
 async function resolveRscript(override: string | null): Promise<string | null> {
   // Node PATH walk — no bash/cmd/sh. Soft-null when R is absent (Windows-safe).
   // Explicit override / CELLO_RSCRIPT skip PATH fallback on miss.
@@ -159,35 +151,6 @@ export function describeWorkerExit(code: number | null | undefined, stderr: stri
     )
   }
   return `R worker exited (${code})`
-}
-
-async function ensureJsonlite(rscript: string, libDir: string): Promise<void> {
-  await mkdir(libDir, { recursive: true })
-  const marker = path.join(libDir, 'jsonlite')
-  if (await pathExists(marker)) return
-
-  await new Promise<void>((resolve, reject) => {
-    const child = spawn(
-      rscript,
-      [
-        '-e',
-        `install.packages("jsonlite", repos=${JSON.stringify(DEFAULT_CRAN_REPOS)}, lib=${JSON.stringify(libDir)})`,
-      ],
-      {
-        env: buildRWorkerEnv(process.env, { libDir }),
-        stdio: ['ignore', 'pipe', 'pipe'],
-        windowsHide: true,
-      },
-    )
-    let err = ''
-    child.stderr.on('data', (chunk: Buffer) => {
-      err += chunk.toString('utf8')
-    })
-    child.on('close', (code) => {
-      if (code === 0) resolve()
-      else reject(new Error(`Failed to install jsonlite: ${err.trim() || `exit ${code}`}`))
-    })
-  })
 }
 
 class RKernelProcess {

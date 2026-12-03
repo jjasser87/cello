@@ -18,14 +18,27 @@ interface Pending {
   timer: NodeJS.Timeout
 }
 
-const REQUEST_TIMEOUT_MS = 60_000
+/**
+ * Eval/reset/cwd request budget. Longer than R/Python: even after boot
+ * warmup, first use of packages / Methods can still JIT for a while, and
+ * `--compile=min` (needed for fast ready) shifts more work into requests.
+ */
+export const JULIA_REQUEST_TIMEOUT_MS = 180_000
 const COMPLETE_TIMEOUT_MS = 5_000
 /**
- * Julia first boot can compile the worker script. Windows CI runners are
- * especially slow; keep a longer ready window than R/Python and prefer
- * `--compile=min` so "ready" is not blocked on compiling the whole file.
+ * Julia first boot can compile the worker script. Windows CI and macOS
+ * juliaup cold starts are especially slow; keep a longer ready window than
+ * R/Python and prefer `--compile=min` so "ready" is not blocked on compiling
+ * the whole file. The worker warms the eval/cwd path before emitting ready so
+ * that deferred compile does not become a user-facing request timeout.
  */
-const BOOT_TIMEOUT_MS = process.platform === 'win32' ? 180_000 : 90_000
+export function juliaBootTimeoutMs(
+  platform: NodeJS.Platform = process.platform,
+): number {
+  // Linux CI/dev is usually warm; win32 + darwin (juliaup / .app) need more.
+  return platform === 'linux' ? 90_000 : 180_000
+}
+const BOOT_TIMEOUT_MS = juliaBootTimeoutMs()
 const BOOT_ATTEMPTS = 2
 
 export type JuliaKernelPaths = {
@@ -195,13 +208,15 @@ export class JuliaKernelProcess implements ProcessKernel {
     if (!this.child || !this.booted) return
     const jlPath = this.projectCwd ? this.projectCwd.replace(/\\/g, '/') : null
     try {
+      // Same budget as eval — post-ready cwd is often the first real request
+      // and still pays residual JIT under `--compile=min`.
       const msg = await this.send(
         {
           op: 'cwd',
           id: createId(),
           path: jlPath,
         },
-        10_000,
+        JULIA_REQUEST_TIMEOUT_MS,
       )
       if (typeof msg.error === 'string' && msg.error) {
         this.lastError = msg.error
@@ -392,18 +407,23 @@ export class JuliaKernelProcess implements ProcessKernel {
 
   private send(
     payload: Record<string, unknown>,
-    timeoutMs = REQUEST_TIMEOUT_MS,
+    timeoutMs = JULIA_REQUEST_TIMEOUT_MS,
   ): Promise<Record<string, unknown>> {
     if (!this.child) {
       return Promise.reject(new Error('Julia kernel is not running'))
     }
     const id = String(payload.id ?? createId())
     payload.id = id
+    const op = typeof payload.op === 'string' ? payload.op : 'request'
 
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pending.delete(id)
-        reject(new Error('Julia kernel request timed out'))
+        reject(
+          new Error(
+            `Julia kernel ${op} timed out after ${Math.round(timeoutMs / 1000)}s`,
+          ),
+        )
       }, timeoutMs)
       this.pending.set(id, { resolve, reject, timer })
       const line = Buffer.from(`${JSON.stringify(payload)}\n`, 'utf8')
