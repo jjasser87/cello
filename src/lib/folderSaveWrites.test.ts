@@ -89,6 +89,7 @@ describe('folder Save writes (existing project, no analysis.R yet)', () => {
         saveOutputs: false,
         hideSidecar: true,
         flowMermaid: null,
+        historyCodeDiff: null,
         sidePanelOpen: true,
         helperDock: 'right' as const,
         rLintEnabled: false,

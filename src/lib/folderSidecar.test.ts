@@ -87,6 +87,7 @@ function baseState(over: Partial<WorkspaceState> = {}): WorkspaceState {
     saveOutputs: false,
     hideSidecar: true,
     flowMermaid: null,
+    historyCodeDiff: null,
     ...over,
   }
 }

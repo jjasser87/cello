@@ -82,6 +82,16 @@ export interface HistoryEntry {
   consoleId?: string
 }
 
+/**
+ * Ephemeral editor mark after a History dropdown restore/preview that changes
+ * cell source — diff is vs the editor content at the moment of the pick.
+ */
+export interface HistoryCodeDiff {
+  cellId: string
+  before: string
+  after: string
+}
+
 export type {
   PlotFacet,
   PlotGroup,
@@ -269,4 +279,10 @@ export interface WorkspaceState {
    * `null` = auto-regenerate from cells; string = user-edited source until Reset.
    */
   flowMermaid: string | null
+  /**
+   * Ephemeral: after browsing/reverting a helper History entry that restores
+   * cell source, mark what changed vs the editor content before the pick.
+   * Not persisted to project / sidecar.
+   */
+  historyCodeDiff: HistoryCodeDiff | null
 }

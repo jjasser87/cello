@@ -14,7 +14,14 @@ import {
   type RDiagnostic,
 } from '../lib/rLint'
 import type { CodeRevealRequest } from './panels/FindPanel'
-import type { Cell, CellStatus, EnvBinding, KernelLanguage } from '../types'
+import { decorateHistoryDiff } from '../lib/historyDiff'
+import type {
+  Cell,
+  CellStatus,
+  EnvBinding,
+  HistoryCodeDiff,
+  KernelLanguage,
+} from '../types'
 import { isGroupCell } from '../lib/cellGroups'
 
 interface GroupChildSummary {
@@ -47,6 +54,9 @@ interface CellEditorProps {
   onSelectChild?: (cellId: string) => void
   /** Find helper: select a code range in the active cell. */
   revealRequest?: CodeRevealRequest | null
+  /** History dropdown restore/preview — editor decorations vs prior source. */
+  historyCodeDiff?: HistoryCodeDiff | null
+  onClearHistoryDiff?: () => void
   onChange: (code: string) => void
   onRename: (name: string) => void
   onRun: () => void
@@ -95,6 +105,8 @@ export function CellEditor({
   groupStatus,
   onSelectChild,
   revealRequest = null,
+  historyCodeDiff = null,
+  onClearHistoryDiff,
   onChange,
   onRename,
   onRun,
@@ -108,6 +120,7 @@ export function CellEditor({
   const stageRef = useRef<HTMLDivElement>(null)
   const highlightRef = useRef<HTMLPreElement>(null)
   const lintGutterRef = useRef<HTMLDivElement>(null)
+  const diffLayerRef = useRef<HTMLDivElement>(null)
   const frameRef = useRef<HTMLElement>(null)
   const debounceRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const lintIdleRef = useRef<ReturnType<typeof setTimeout> | null>(null)
@@ -142,6 +155,7 @@ export function CellEditor({
     const el = ref.current
     const hi = highlightRef.current
     const gutter = lintGutterRef.current
+    const diff = diffLayerRef.current
     if (el) {
       el.scrollTop = 0
       el.scrollLeft = 0
@@ -151,6 +165,10 @@ export function CellEditor({
       hi.scrollLeft = 0
     }
     if (gutter) gutter.scrollTop = 0
+    if (diff) {
+      diff.scrollTop = 0
+      diff.scrollLeft = 0
+    }
   }, [cell.id, revealRequest])
 
   useEffect(() => {
@@ -176,11 +194,13 @@ export function CellEditor({
     el.scrollTop = nextScroll
     const hi = highlightRef.current
     const gutter = lintGutterRef.current
+    const diff = diffLayerRef.current
     if (hi) hi.scrollTop = nextScroll
     if (gutter) gutter.scrollTop = nextScroll
+    if (diff) diff.scrollTop = nextScroll
   }, [revealRequest, cell.id])
 
-  /** Keep the highlight / lint gutter lined up when the textarea scrolls. */
+  /** Keep the highlight / lint gutter / diff layer lined up when the textarea scrolls. */
   const syncHighlightScroll = () => {
     const el = ref.current
     const hi = highlightRef.current
@@ -189,6 +209,11 @@ export function CellEditor({
     hi.scrollLeft = el.scrollLeft
     const gutter = lintGutterRef.current
     if (gutter) gutter.scrollTop = el.scrollTop
+    const diff = diffLayerRef.current
+    if (diff) {
+      diff.scrollTop = el.scrollTop
+      diff.scrollLeft = el.scrollLeft
+    }
   }
 
   useEffect(() => {
@@ -415,12 +440,51 @@ export function CellEditor({
     [diagnostics, cell.code],
   )
 
-  // When lint markers mount/update, align gutter scroll with the live textarea.
+  const activeHistoryDiff =
+    historyCodeDiff && historyCodeDiff.cellId === cell.id && historyCodeDiff.after === cell.code
+      ? historyCodeDiff
+      : null
+
+  const historyDiffDecor = useMemo(
+    () =>
+      activeHistoryDiff
+        ? decorateHistoryDiff(activeHistoryDiff.before, activeHistoryDiff.after)
+        : null,
+    [activeHistoryDiff],
+  )
+
+  // When lint markers / diff layer mount/update, align scroll with the live textarea.
   useEffect(() => {
     const el = ref.current
     const gutter = lintGutterRef.current
     if (el && gutter) gutter.scrollTop = el.scrollTop
-  }, [lintMarkers.length, cell.code])
+    const diff = diffLayerRef.current
+    if (el && diff) {
+      diff.scrollTop = el.scrollTop
+      diff.scrollLeft = el.scrollLeft
+    }
+  }, [lintMarkers.length, cell.code, historyDiffDecor])
+
+  // After a history restore, bring the first changed/added/removal line into view.
+  useEffect(() => {
+    if (!historyDiffDecor || !activeHistoryDiff) return
+    const el = ref.current
+    if (!el) return
+    let focusLine = historyDiffDecor.lineKinds.findIndex((kind) => kind !== 'same')
+    if (focusLine < 0) {
+      focusLine = historyDiffDecor.removals[0]?.beforeLine ?? -1
+    }
+    if (focusLine < 0) return
+    const targetTop = LINT_PAD_TOP_PX + focusLine * LINT_LINE_HEIGHT_PX
+    const nextScroll = Math.max(0, targetTop - el.clientHeight * 0.35)
+    el.scrollTop = nextScroll
+    const hi = highlightRef.current
+    const gutter = lintGutterRef.current
+    const diff = diffLayerRef.current
+    if (hi) hi.scrollTop = nextScroll
+    if (gutter) gutter.scrollTop = nextScroll
+    if (diff) diff.scrollTop = nextScroll
+  }, [activeHistoryDiff, historyDiffDecor])
 
   /** Map pointer position over the transparent textarea to a source offset. */
   const offsetFromPointer = (el: HTMLTextAreaElement, clientX: number, clientY: number) => {
@@ -547,6 +611,48 @@ export function CellEditor({
                       className={`code-lint-marker code-lint-marker-${marker.severity}`}
                       style={{ top: marker.topPx }}
                       title={marker.title}
+                    />
+                  ))}
+                </div>
+              </div>
+            ) : null}
+            {historyDiffDecor ? (
+              <div
+                ref={diffLayerRef}
+                className="code-diff-layer"
+                aria-hidden="true"
+              >
+                <div
+                  className="code-diff-layer-inner"
+                  style={{ height: lintMarkersContentHeight(cell.code) }}
+                >
+                  {historyDiffDecor.lineKinds.map((kind, line) =>
+                    kind === 'same' ? null : (
+                      <div
+                        key={`diff-line-${line}`}
+                        className={`code-diff-line code-diff-line-${kind}`}
+                        style={{
+                          top: LINT_PAD_TOP_PX + line * LINT_LINE_HEIGHT_PX,
+                          height: LINT_LINE_HEIGHT_PX,
+                        }}
+                      />
+                    ),
+                  )}
+                  {historyDiffDecor.removals.map((removal, index) => (
+                    <div
+                      key={`diff-rm-${index}-${removal.beforeLine}`}
+                      className="code-diff-removal"
+                      style={{
+                        top:
+                          LINT_PAD_TOP_PX +
+                          removal.beforeLine * LINT_LINE_HEIGHT_PX -
+                          1,
+                      }}
+                      title={
+                        removal.texts.length === 1
+                          ? `Removed: ${removal.texts[0] || '(empty line)'}`
+                          : `Removed ${removal.texts.length} lines:\n${removal.texts.join('\n')}`
+                      }
                     />
                   ))}
                 </div>
@@ -691,6 +797,20 @@ export function CellEditor({
             {/* Edge shades cue overflow — no scrollbar chrome (match helper panels). */}
             <div className="code-surface-fade code-surface-fade-y" aria-hidden="true" />
             <div className="code-surface-fade code-surface-fade-x" aria-hidden="true" />
+            {activeHistoryDiff ? (
+              <div className="history-diff-banner" role="status">
+                <span className="history-diff-banner-text">
+                  History restore — highlighted vs prior editor
+                </span>
+                <button
+                  type="button"
+                  className="history-diff-dismiss"
+                  onClick={() => onClearHistoryDiff?.()}
+                >
+                  Dismiss
+                </button>
+              </div>
+            ) : null}
           </div>
           )}
           {visibleLintHover ? (

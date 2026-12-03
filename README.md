@@ -19,7 +19,7 @@ Cello is a minimalist, cell-based development environment. The main window stays
 - Native R graphics capture: base `plot()` / printed `ggplot()` appear in Plot (PNG via the R worker); Python captures matplotlib figures when matplotlib is installed; Julia ships structured `cello.plot` (Plots.jl PNG deferred)
 - Native table capture: R `data.frame` / tibble / `matrix`, Python list-of-dicts (and pandas DataFrame when installed), Julia `Vector{Dict}` / `NamedTuple` rows, plus `cello.table`
 - Plot + data panels auto-expand when a cell produces them
-- **Code history** is prior cell source / runs (sidecar); **Plot / Console / Data** each keep their own prior outputs and expose them as a compact **History** drop-down at the bottom of that panel — browse restores the producing code; **Revert** restores that point and deletes newer entries
+- **History** stays in panel drop-downs only (no separate History helper): **Cells** browses prior cell source; **Plot / Console / Data** keep their own prior outputs. Browse restores the producing code and highlights added/removed/changed lines in the editor vs the prior editor content; **Revert** also deletes newer entries
 - Command palette / settings entry via ⌘/Ctrl+Shift+P (panels, Explain cell, run, language, prefs stub)
 - Compact cell nav under the editor: prev/next + Alt+↑/↓ (palette Navigate commands too)
 - **Files** ribbon panel — real disk tree when a folder project is open; New / Save / **Open folder** / Open `.cello` from the command palette
