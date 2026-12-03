@@ -35,6 +35,11 @@ export type CelloDesktopApi = {
   minimize: () => Promise<unknown>
   maximizeToggle: () => Promise<unknown>
   close: () => Promise<unknown>
+  /**
+   * Re-pin Windows/Linux title-bar overlay to charcoal (light icons).
+   * No-op on macOS / native-frame; used so Bright theme cannot lighten captions.
+   */
+  assertTitleBarOverlay?: () => Promise<unknown>
   openFolder?: () => Promise<
     | {
         ok: true
