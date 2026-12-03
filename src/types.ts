@@ -8,6 +8,7 @@ export type PanelId =
   | 'structure'
   | 'ai'
   | 'console'
+  | 'find'
 
 export type KernelLanguage = 'r' | 'python' | 'julia' | 'javascript'
 

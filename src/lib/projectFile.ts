@@ -68,6 +68,7 @@ const PANEL_IDS: PanelId[] = [
   'structure',
   'ai',
   'console',
+  'find',
 ]
 
 export function defaultProjectName(): string {

@@ -13,6 +13,7 @@ import {
   matchDelimiterAt,
   type RDiagnostic,
 } from '../lib/rLint'
+import type { CodeRevealRequest } from './panels/FindPanel'
 import type { Cell, CellStatus, EnvBinding, KernelLanguage } from '../types'
 import { isGroupCell } from '../lib/cellGroups'
 
@@ -44,6 +45,8 @@ interface CellEditorProps {
   groupChildren?: GroupChildSummary[]
   groupStatus?: CellStatus
   onSelectChild?: (cellId: string) => void
+  /** Find helper: select a code range in the active cell. */
+  revealRequest?: CodeRevealRequest | null
   onChange: (code: string) => void
   onRename: (name: string) => void
   onRun: () => void
@@ -91,6 +94,7 @@ export function CellEditor({
   groupChildren = [],
   groupStatus,
   onSelectChild,
+  revealRequest = null,
   onChange,
   onRename,
   onRun,
@@ -131,6 +135,8 @@ export function CellEditor({
 
   useEffect(() => {
     // Keep the writing surface focused after jumping cells via nav / shortcuts.
+    // Find reveal applies its own selection + scroll for the matching cell.
+    if (revealRequest && revealRequest.cellId === cell.id) return
     ref.current?.focus({ preventScroll: true })
     // Reset dual-layer scroll so a tall previous cell does not leave the highlight offset.
     const el = ref.current
@@ -145,7 +151,34 @@ export function CellEditor({
       hi.scrollLeft = 0
     }
     if (gutter) gutter.scrollTop = 0
-  }, [cell.id])
+  }, [cell.id, revealRequest])
+
+  useEffect(() => {
+    if (!revealRequest || revealRequest.cellId !== cell.id) return
+    const el = ref.current
+    if (!el) return
+    const start = Math.max(0, Math.min(revealRequest.start, el.value.length))
+    const end = Math.max(start, Math.min(revealRequest.end, el.value.length))
+    el.focus({ preventScroll: true })
+    el.setSelectionRange(start, end)
+    setCaretOffset(start)
+
+    // Scroll the match into view inside the fixed 80ch frame (no layout grow).
+    const style = window.getComputedStyle(el)
+    const lineHeight = Number.parseFloat(style.lineHeight) || 20
+    const padTop = Number.parseFloat(style.paddingTop) || 0
+    let lineIndex = 0
+    for (let i = 0; i < start; i += 1) {
+      if (el.value.charCodeAt(i) === 10) lineIndex += 1
+    }
+    const targetTop = padTop + lineIndex * lineHeight
+    const nextScroll = Math.max(0, targetTop - el.clientHeight * 0.35)
+    el.scrollTop = nextScroll
+    const hi = highlightRef.current
+    const gutter = lintGutterRef.current
+    if (hi) hi.scrollTop = nextScroll
+    if (gutter) gutter.scrollTop = nextScroll
+  }, [revealRequest, cell.id])
 
   /** Keep the highlight / lint gutter lined up when the textarea scrolls. */
   const syncHighlightScroll = () => {
@@ -767,6 +800,8 @@ export function CellEditor({
           <kbd>↓</kbd>
           <span className="cell-nav-dot">·</span>
           <kbd>⌘↵</kbd>
+          <span className="cell-nav-dot">·</span>
+          <kbd>⌘F</kbd>
           {language === 'r' ? (
             <>
               <span className="cell-nav-dot">·</span>

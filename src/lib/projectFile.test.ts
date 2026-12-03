@@ -214,6 +214,24 @@ describe('cello-project v1', () => {
     assert.equal(parsed.project.activePanel, 'console')
   })
 
+  it('accepts Find as an active helper panel', () => {
+    const doc = {
+      format: PROJECT_FORMAT,
+      version: 1,
+      meta: { name: 'demo', createdAt: 1, updatedAt: 1 },
+      language: 'r',
+      scriptPath: 'analysis.R',
+      activeCellId: 'cell_1',
+      activePanel: 'find',
+      cells: [{ id: 'cell_1', name: 'A', code: '1 + 1' }],
+      files: [{ id: 'f1', name: 'analysis.R', kind: 'file' }],
+    }
+    const parsed = parseProject(doc)
+    assert.equal(parsed.ok, true)
+    if (!parsed.ok) return
+    assert.equal(parsed.project.activePanel, 'find')
+  })
+
   it('rejects unknown format / empty cells', () => {
     assert.equal(parseProject({ format: 'other', version: 1 }).ok, false)
     assert.equal(
