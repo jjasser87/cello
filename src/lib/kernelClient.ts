@@ -55,18 +55,27 @@ function toArtifacts(raw: ApiRunResult, cellId: string): RunArtifacts {
         ? raw.plot.imageData
         : undefined
 
-    if (raw.plot.kind === 'image' && imageData) {
-      plot = {
-        id: createId('plot'),
-        cellId,
-        title,
-        kind: 'image',
-        labels: [],
-        values: [],
-        imageData,
-        createdAt: Date.now(),
+    if (raw.plot.kind === 'image') {
+      // Match server normalizeResult: image without a data URL is not a plot.
+      // Do not fall through to an empty bar chart (looks like a blank Plot panel).
+      if (imageData) {
+        plot = {
+          id: createId('plot'),
+          cellId,
+          title,
+          kind: 'image',
+          labels: [],
+          values: [],
+          imageData,
+          createdAt: Date.now(),
+        }
       }
-    } else if (Array.isArray(raw.plot.labels) && Array.isArray(raw.plot.values)) {
+    } else if (
+      Array.isArray(raw.plot.labels) &&
+      Array.isArray(raw.plot.values) &&
+      raw.plot.labels.length > 0 &&
+      raw.plot.labels.length === raw.plot.values.length
+    ) {
       plot = {
         id: createId('plot'),
         cellId,

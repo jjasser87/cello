@@ -251,13 +251,19 @@ function historyOptionLabel(index: number, total: number, stamp: number, detail?
 }
 
 function PlotVisual({ plot, large = false }: { plot: PlotSpec; large?: boolean }) {
-  if (plot.kind === 'image' && plot.imageData) {
+  if (plot.kind === 'image') {
+    if (plot.imageData) {
+      return (
+        <img
+          key={plot.id}
+          className={`plot-image${large ? ' is-expanded' : ''}`}
+          src={plot.imageData}
+          alt={plot.title}
+        />
+      )
+    }
     return (
-      <img
-        className={`plot-image${large ? ' is-expanded' : ''}`}
-        src={plot.imageData}
-        alt={plot.title}
-      />
+      <EmptyState text="This plot image is missing its PNG payload. Re-run the cell to capture it again." />
     )
   }
   if (plot.kind === 'line') {

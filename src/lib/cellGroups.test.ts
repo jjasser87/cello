@@ -3,6 +3,7 @@ import { describe, it } from 'node:test'
 import type { Cell } from '../types.ts'
 import {
   artifactScopeIds,
+  preferredOutputPanel,
   cellIndexLabel,
   childrenOf,
   codeCellsInOrder,
@@ -117,5 +118,36 @@ describe('cell groups', () => {
     assert.deepEqual(artifactScopeIds(cells, 'g1'), ['a', 'b'])
     assert.deepEqual(artifactScopeIds(cells, 'a'), ['a'])
     assert.deepEqual(artifactScopeIds(cells, 'top'), ['top'])
+  })
+
+  it('prefers Plot when a cell has both plot and table artifacts', () => {
+    // Demo 5.1: cello.load fills Data while base plot() fills Plot.
+    assert.equal(
+      preferredOutputPanel({
+        currentPanel: 'data',
+        hasPlot: true,
+        hasTable: true,
+        hasConsole: true,
+      }),
+      'plot',
+    )
+    assert.equal(
+      preferredOutputPanel({
+        currentPanel: 'console',
+        hasPlot: false,
+        hasTable: true,
+        hasConsole: true,
+      }),
+      'data',
+    )
+    assert.equal(
+      preferredOutputPanel({
+        currentPanel: 'flow',
+        hasPlot: true,
+        hasTable: true,
+        hasConsole: false,
+      }),
+      'flow',
+    )
   })
 })

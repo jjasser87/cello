@@ -297,6 +297,30 @@ export function artifactScopeIds(cells: Cell[], activeCellId: string): string[] 
   return [activeCellId]
 }
 
+/** Helper panels that show per-cell run artifacts. */
+const OUTPUT_PANELS = new Set(['plot', 'data', 'console'])
+
+/**
+ * When browsing cells while an output helper is open, prefer the panel that
+ * matches what the selection actually produced.
+ *
+ * Plot cells that also `cello.load` a table (demo 5.1) would otherwise keep
+ * showing Data after Run all — the calibration plot looked "missing" until the
+ * user manually clicked Plot. Prefer plot > data > console when artifacts exist.
+ */
+export function preferredOutputPanel(args: {
+  currentPanel: string
+  hasPlot: boolean
+  hasTable: boolean
+  hasConsole: boolean
+}): string {
+  if (!OUTPUT_PANELS.has(args.currentPanel)) return args.currentPanel
+  if (args.hasPlot) return 'plot'
+  if (args.hasTable) return 'data'
+  if (args.hasConsole) return 'console'
+  return args.currentPanel
+}
+
 /**
  * Expand the parent stage when `cellId` is a hidden subcell so nav / Cells list
  * can show the active child.
