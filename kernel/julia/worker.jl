@@ -1209,6 +1209,26 @@ end
 # Soft-scope + include_string into USER_MOD only exposes new globals to
 # names()/isdefined once we return to top-level — Env snapshot needs that.
 reset_user_ns!()
+
+# Host spawns with `--compile=min` so "ready" is not blocked on compiling the
+# whole worker. Without a warmup, that deferred JIT cost lands on the first
+# real `cwd`/`eval` and can trip the host request timeout ("Julia kernel
+# request timed out") even though boot already succeeded.
+try
+    let warmup = Dict{String,Any}(
+            "id" => "__cello_warmup__",
+            "code" => "1",
+            "cellId" => "__cello_warmup__",
+        )
+        local result = run_eval(warmup)
+        result["env"] = snapshot_env()
+        json_encode(result)
+    end
+    handle_cwd(Dict{String,Any}("id" => "__cello_warmup_cwd__", "path" => nothing))
+    reset_user_ns!()
+catch
+end
+
 emit(Dict("type" => "ready", "language" => "julia", "version" => string(VERSION)))
 
 while !eof(stdin)

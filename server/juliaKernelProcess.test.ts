@@ -5,7 +5,9 @@ import { fileURLToPath } from 'node:url'
 import { findJulia } from './findJulia.ts'
 import {
   buildJuliaWorkerEnv,
+  JULIA_REQUEST_TIMEOUT_MS,
   JuliaKernelProcess,
+  juliaBootTimeoutMs,
   juliaWorkerArgs,
   normalizeJuliaSource,
   resolveJuliaKernelPaths,
@@ -35,6 +37,35 @@ describe('juliaWorkerArgs', () => {
     assert.ok(args.includes('--compile=min'))
     assert.ok(args.includes('--project='))
     assert.equal(args[args.length - 1], '/tmp/worker.jl')
+  })
+})
+
+describe('julia timeouts', () => {
+  it('keeps eval request budget above the old 60s false-timeout window', () => {
+    assert.ok(JULIA_REQUEST_TIMEOUT_MS >= 180_000)
+  })
+
+  it('gives win32 and darwin a longer boot window than linux', () => {
+    assert.equal(juliaBootTimeoutMs('linux'), 90_000)
+    assert.equal(juliaBootTimeoutMs('win32'), 180_000)
+    assert.equal(juliaBootTimeoutMs('darwin'), 180_000)
+  })
+})
+
+describe('worker warmup contract', () => {
+  it('warms eval/cwd before emitting ready so compile=min cost stays in boot', async () => {
+    const { readFile } = await import('node:fs/promises')
+    const worker = await readFile(
+      path.join(ROOT, 'kernel', 'julia', 'worker.jl'),
+      'utf8',
+    )
+    const readyIdx = worker.indexOf(
+      'emit(Dict("type" => "ready", "language" => "julia"',
+    )
+    assert.ok(readyIdx > 0)
+    const beforeReady = worker.slice(0, readyIdx)
+    assert.match(beforeReady, /run_eval\(warmup\)/)
+    assert.match(beforeReady, /handle_cwd\(/)
   })
 })
 
