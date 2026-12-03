@@ -10,7 +10,8 @@
  * - Julia: Pkg in the default shared env (`@`), same LOAD_PATH as the worker.
  */
 import { spawn } from 'node:child_process'
-import { access, mkdir } from 'node:fs/promises'
+import { access, mkdtemp, mkdir, rm, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 import path from 'node:path'
 import { findJulia } from './findJulia.ts'
 import { findPython } from './findPython.ts'
@@ -216,45 +217,66 @@ async function ensureRLibDir(libDir: string): Promise<void> {
   }
 }
 
-/** Base-R JSON list (no jsonlite required). */
-function buildRListScript(defaultRepos: string): string {
+/**
+ * Escape a string for embedding as a JSON string body (no surrounding quotes).
+ *
+ * Uses base-R `encodeString` so the script never contains fragile
+ * `gsub("\\", "\\\\", …)` / `gsub("\"", …)` forms. Those break when the
+ * expression is passed through `Rscript -e` on Windows (cmd/.bat argv
+ * quoting eats a layer of backslashes), producing:
+ *   Error: unexpected '\\' in: "esc <- function(x) { x <- gsub("\", "\"
+ */
+export function buildRJsonEscapeHelper(): string {
   return `
+# ASCII 34 = double quote. Avoid backslash-quote literals in this file so the
+# same script is safe via temp file or Rscript -e on Windows and Unix.
+.cello_dq <- rawToChar(as.raw(34L))
+esc <- function(x) {
+  s <- encodeString(as.character(x)[1], quote = .cello_dq, justify = "none")
+  substr(s, 2L, nchar(s) - 1L)
+}
+q <- function(x) paste0(.cello_dq, esc(x), .cello_dq)
+`
+}
+
+/** Base-R JSON list (no jsonlite required). Safe on Windows + Unix. */
+export function buildRListScript(defaultRepos: string): string {
+  const reposLiteral = JSON.stringify(defaultRepos)
+  return `
+${buildRJsonEscapeHelper()}
 paths <- .libPaths()
 ip <- tryCatch(installed.packages(lib.loc = paths), error = function(e) matrix(character(), 0, 3))
-esc <- function(x) {
-  x <- gsub("\\\\", "\\\\\\\\", as.character(x), fixed = TRUE)
-  x <- gsub("\\"", "\\\\\\"", x, fixed = TRUE)
-  x <- gsub("\\r", "\\\\r", x, fixed = TRUE)
-  x <- gsub("\\n", "\\\\n", x, fixed = TRUE)
-  x
-}
 parts <- character(0)
 if (NROW(ip) > 0) {
   for (i in seq_len(nrow(ip))) {
-    parts <- c(parts, sprintf(
-      "{\\"name\\":\\"%s\\",\\"version\\":\\"%s\\",\\"path\\":\\"%s\\"}",
-      esc(ip[i, "Package"]), esc(ip[i, "Version"]), esc(ip[i, "LibPath"])
+    parts <- c(parts, paste0(
+      "{",
+      q("name"), ":", q(ip[i, "Package"]), ",",
+      q("version"), ":", q(ip[i, "Version"]), ",",
+      q("path"), ":", q(ip[i, "LibPath"]),
+      "}"
     ))
   }
 }
-path_parts <- sprintf("\\"%s\\"", vapply(as.character(paths), esc, character(1)))
+path_parts <- vapply(as.character(paths), q, character(1))
 repos <- getOption("repos")
-repos_chr <- if (is.null(repos)) ${JSON.stringify(defaultRepos)} else {
+repos_chr <- if (is.null(repos)) ${reposLiteral} else {
   hits <- as.character(repos)
   hits <- hits[nzchar(hits) & hits != "@CRAN@"]
-  if (length(hits) == 0) ${JSON.stringify(defaultRepos)} else hits[[1]]
+  if (length(hits) == 0) ${reposLiteral} else hits[[1]]
 }
-cat(sprintf(
-  "{\\"packages\\":[%s],\\"libPaths\\":[%s],\\"repos\\":[\\"%s\\"],\\"version\\":\\"%s\\"}\\n",
-  paste(parts, collapse = ","),
-  paste(path_parts, collapse = ","),
-  esc(repos_chr),
-  esc(paste(R.version$major, R.version$minor, sep = "."))
+cat(paste0(
+  "{",
+  q("packages"), ":[", paste(parts, collapse = ","), "],",
+  q("libPaths"), ":[", paste(path_parts, collapse = ","), "],",
+  q("repos"), ":[", q(repos_chr), "],",
+  q("version"), ":", q(paste(R.version$major, R.version$minor, sep = ".")),
+  "}\\n"
 ))
 `
 }
 
-function buildRInstallScript(pkg: string, libDir: string, repos: string): string {
+export function buildRInstallScript(pkg: string, libDir: string, repos: string): string {
   return `
 lib <- ${JSON.stringify(libDir)}
 dir.create(lib, recursive = TRUE, showWarnings = FALSE)
@@ -267,6 +289,35 @@ install.packages(
 ok <- requireNamespace(${JSON.stringify(pkg)}, quietly = TRUE, lib.loc = lib)
 cat(sprintf('{"ok":%s,"lib":%s}\\n', if (isTRUE(ok)) "true" else "false", deparse(lib)))
 `
+}
+
+/**
+ * Run an R script via a temp file instead of `Rscript -e`.
+ * Avoids Windows CreateProcess / .bat cmd quoting destroying `\\` sequences.
+ */
+export async function runRscriptFile(
+  executable: string,
+  script: string,
+  options: {
+    cwd?: string
+    env?: NodeJS.ProcessEnv
+    timeoutMs?: number
+    runCommand?: typeof runCommand
+  } = {},
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
+  const run = options.runCommand ?? runCommand
+  const dir = await mkdtemp(path.join(os.tmpdir(), 'cello-r-lib-'))
+  const scriptPath = path.join(dir, 'script.R')
+  try {
+    await writeFile(scriptPath, `${script.trim()}\n`, 'utf8')
+    return await run(executable, ['--vanilla', scriptPath], {
+      cwd: options.cwd,
+      env: options.env,
+      timeoutMs: options.timeoutMs,
+    })
+  } finally {
+    await rm(dir, { recursive: true, force: true }).catch(() => {})
+  }
 }
 
 const PY_LIST_SCRIPT = `
@@ -310,40 +361,72 @@ print(json.dumps({
 }))
 `
 
-/** Stdlib-only Julia JSON emitter for Pkg.status-style listing. */
-const JL_LIST_SCRIPT = `
+/**
+ * Activate the default shared environment (`@` / user depot `environments/vM.m`)
+ * before any Pkg call. Library spawns with `--project=` (same as the kernel) so a
+ * Project.toml next to cwd is not auto-activated; without an explicit activate,
+ * Julia 1.10+ leaves EnvCache env::Nothing and `Pkg.dependencies()` / `Pkg.add`
+ * fail with: ERROR: no active project.
+ */
+export function buildJuliaActivateSharedEnv(): string {
+  return `
 using Pkg
+# Expand LOAD_PATH "@" to the default shared env; create it if missing.
+let shared = Base.load_path_expand("@")
+    if shared === nothing
+        error("Cello Library: default Julia environment (@) is unavailable")
+    end
+    envdir = endswith(shared, ".toml") ? dirname(shared) : shared
+    mkpath(envdir)
+    Pkg.activate(envdir; io = devnull)
+end
+`
+}
+
+/** Stdlib-only Julia JSON emitter for Pkg.status-style listing. */
+export function buildJuliaListScript(): string {
+  return `
+${buildJuliaActivateSharedEnv()}
 function jesc(s)
-    t = replace(String(s), "\\\\" => "\\\\\\\\")
-    t = replace(t, "\\"" => "\\\\\\"")
-    t = replace(t, "\\n" => "\\\\n")
-    t = replace(t, "\\r" => "\\\\r")
+    t = replace(String(s), Char(0x5c) => String([Char(0x5c), Char(0x5c)]))
+    t = replace(t, Char(0x22) => String([Char(0x5c), Char(0x22)]))
+    t = replace(t, '\\n' => String([Char(0x5c), 'n']))
+    t = replace(t, '\\r' => String([Char(0x5c), 'r']))
     return t
 end
-jstr(s) = "\\"" * jesc(string(s)) * "\\""
+jstr(s) = string(Char(0x22)) * jesc(string(s)) * string(Char(0x22))
 deps = Pkg.dependencies()
 parts = String[]
 for (_, info) in deps
     name = info.name
     ver = info.version === nothing ? "?" : string(info.version)
     src = info.source === nothing ? "" : string(info.source)
-    piece = "{\\"name\\":" * jstr(name) * ",\\"version\\":" * jstr(ver)
+    piece = "{" * jstr("name") * ":" * jstr(name) * "," * jstr("version") * ":" * jstr(ver)
     if !isempty(src)
-        piece *= ",\\"path\\":" * jstr(src)
+        piece *= "," * jstr("path") * ":" * jstr(src)
     end
     piece *= "}"
     push!(parts, piece)
 end
-ctx = Pkg.Types.Context()
-proj = ctx.env.project_file === nothing ? "" : string(ctx.env.project_file)
-print("{\\"packages\\":[")
+proj = something(Base.active_project(), "")
+print("{" * jstr("packages") * ":[")
 print(join(parts, ","))
-print("],\\"project\\":", jstr(proj))
-print(",\\"depotPath\\":[", join([jstr(p) for p in DEPOT_PATH], ","), "]")
-print(",\\"loadPath\\":[", join([jstr(p) for p in LOAD_PATH], ","), "]")
-print(",\\"version\\":", jstr(string(VERSION)), "}")
+print("]," * jstr("project") * ":", jstr(proj))
+print("," * jstr("depotPath") * ":[", join([jstr(p) for p in DEPOT_PATH], ","), "]")
+print("," * jstr("loadPath") * ":[", join([jstr(p) for p in LOAD_PATH], ","), "]")
+print("," * jstr("version") * ":", jstr(string(VERSION)), "}")
 println()
 `
+}
+
+export function buildJuliaInstallScript(pkg: string): string {
+  const okLine = JSON.stringify({ ok: true, name: pkg })
+  return `
+${buildJuliaActivateSharedEnv()}
+Pkg.add(${JSON.stringify(pkg)})
+println(${JSON.stringify(okLine)})
+`
+}
 
 async function listR(options: PackageLibraryOptions): Promise<LibrarySnapshot> {
   const libDir = options.rLibDir
@@ -370,15 +453,16 @@ async function listR(options: PackageLibraryOptions): Promise<LibrarySnapshot> {
     }
   }
 
-  const run = options.runCommand ?? runCommand
   const env = buildRWorkerEnv(options.env ?? process.env, { libDir })
   const script = buildRListScript(DEFAULT_CRAN_REPOS)
 
   try {
-    const result = await run(executable, ['--vanilla', '-e', script], {
+    // Temp file — never `Rscript -e` — so Windows argv quoting cannot break esc/gsub.
+    const result = await runRscriptFile(executable, script, {
       cwd: options.cwd,
       env,
       timeoutMs: LIST_TIMEOUT_MS,
+      runCommand: options.runCommand,
     })
     if (result.code !== 0) {
       return {
@@ -542,13 +626,15 @@ async function listJulia(options: PackageLibraryOptions): Promise<LibrarySnapsho
     const result = await run(
       executable,
       [
+        // Empty --project= skips cwd Project.toml (kernel policy); script then
+        // Pkg.activate(@) so dependencies()/add have an EnvCache.
         '--project=',
         '--startup-file=no',
         '--history-file=no',
         '--color=no',
         '--quiet',
         '-e',
-        JL_LIST_SCRIPT,
+        buildJuliaListScript(),
       ],
       {
         cwd: options.cwd,
@@ -651,13 +737,14 @@ export async function installLibraryPackage(
       }
       await ensureRLibDir(libDir)
       const env = buildRWorkerEnv(options.env ?? process.env, { libDir })
-      const result = await run(
+      const result = await runRscriptFile(
         executable,
-        ['--vanilla', '-e', buildRInstallScript(name, libDir, DEFAULT_CRAN_REPOS)],
+        buildRInstallScript(name, libDir, DEFAULT_CRAN_REPOS),
         {
           cwd: options.cwd,
           env,
           timeoutMs: INSTALL_TIMEOUT_MS,
+          runCommand: run,
         },
       )
       if (result.code !== 0) {
@@ -710,11 +797,6 @@ export async function installLibraryPackage(
 
     // Julia
     const env = buildJuliaWorkerEnv(options.env ?? process.env)
-    const jlInstall = `
-using Pkg
-Pkg.add(${JSON.stringify(name)})
-println("{\\"ok\\":true,\\"name\\":${JSON.stringify(name)}}")
-`
     const result = await run(
       executable,
       [
@@ -724,7 +806,7 @@ println("{\\"ok\\":true,\\"name\\":${JSON.stringify(name)}}")
         '--color=no',
         '--quiet',
         '-e',
-        jlInstall,
+        buildJuliaInstallScript(name),
       ],
       {
         cwd: options.cwd,
