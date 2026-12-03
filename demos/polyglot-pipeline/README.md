@@ -18,6 +18,14 @@ explanation. Your job is to audit it.
 | 4. Julia: paired bootstrap | 4.1–4.6 | Is the gain bigger than chance? |
 | 5. R: conclusions | 5.1–5.2 | How close does each model get to the truth? |
 
+On-disk sources mirror each language (so Files and kernels see real files):
+
+| File | Cells |
+| --- | --- |
+| `analysis.R` | Stages 1, 2, and 5 |
+| `analysis.py` | Stage 3 |
+| `analysis.jl` | Stage 4 |
+
 Each stage sits where its language is most familiar for the job: formula
 GLMs and base graphics in R, scikit-learn in Python, a plain-loop bootstrap
 (about 144 million comparisons) in Julia. Any one language could do the

@@ -2,8 +2,9 @@
  * Folder-as-project (structure B): lean `cello.json` + `.cello/` sidecar.
  *
  * Code primary lives in the manifest. On Save we also mirror cell sources into
- * a real kernel file (e.g. `analysis.R`) so the File panel / disk stay in sync.
- * Run artifacts under `.cello/runs` are opt-in. Project keeps a primary
+ * real kernel files so the File panel / disk stay in sync. Polyglot projects
+ * write one file per language that has cells (`analysis.R` / `.py` / `.jl` /
+ * `.js`). Run artifacts under `.cello/runs` are opt-in. Project keeps a primary
  * `language`; cells may optionally declare their own kernel. Tabular handoff
  * uses `.cello/bridge` via `cello.export` / `cello.load`.
  */
@@ -19,7 +20,7 @@ import {
   type PersistedCell,
 } from './projectFile.ts'
 import { ensureExplanation } from './explanation.ts'
-import { cellsToScript } from './script.ts'
+import { cellsToScript, languagesWithCodeCells } from './script.ts'
 import { normalizeCellHierarchy, withCellKindDefaults } from './cellGroups.ts'
 
 function createId(prefix: string): string {
@@ -283,8 +284,9 @@ export function resolveScriptMirrorPath(
 }
 
 /**
- * Relative path for the real on-disk source file written alongside lean `cello.json`.
- * Callers may supply contents via `cellsToScript` (same as Export).
+ * Relative path for the primary on-disk source file written alongside lean
+ * `cello.json`. Polyglot Saves also mirror sibling languages via
+ * `planFolderSaveWrites` (see `cellsToScript` per language).
  */
 export function planScriptSourcePath(state: {
   language: KernelLanguage
@@ -309,8 +311,10 @@ export type FolderSaveFile = { relativePath: string; contents: string }
 
 /**
  * Plan every text file folder Save must write: lean manifest + kernel source
- * mirror (+ caller appends sidecar). Always includes the language-default script
- * (`analysis.R` for R) so existing projects without that file get it on Save.
+ * mirrors (+ caller appends sidecar). Each language with runnable cells gets its
+ * default script (`analysis.R` / `analysis.py` / `analysis.jl` / `analysis.js`)
+ * so Files + kernels see real sources. The primary language also dual-writes a
+ * non-canonical active `scriptPath` when that path differs from the default.
  */
 export function planFolderSaveWrites(state: {
   cells: {
@@ -331,16 +335,28 @@ export function planFolderSaveWrites(state: {
   meta: ProjectMeta
 }): { scriptPath: string; files: FolderSaveFile[] } {
   const scriptPath = planScriptSourcePath(state)
-  const scriptContents = cellsToScript(state.cells, state.language)
-  const canonical = defaultScriptPath(state.language)
-  const scriptPaths = scriptPath === canonical ? [scriptPath] : [canonical, scriptPath]
+  const languages = languagesWithCodeCells(state.cells, state.language)
+  // Existing single-language folders always had a primary mirror; keep that
+  // guarantee even if every cell somehow lacked runnable source.
+  const mirrorLanguages =
+    languages.length > 0 ? languages : ([state.language] as KernelLanguage[])
+
+  const scriptFiles = new Map<string, string>()
+  for (const language of mirrorLanguages) {
+    const contents = cellsToScript(state.cells, language, state.language)
+    const canonical = defaultScriptPath(language)
+    scriptFiles.set(canonical, contents)
+    if (language === state.language && scriptPath !== canonical) {
+      scriptFiles.set(scriptPath, contents)
+    }
+  }
 
   const manifest = serializeFolderManifest({ ...state, scriptPath })
   const files: FolderSaveFile[] = [
     { relativePath: MANIFEST_NAME, contents: stringifyFolderManifest(manifest) },
-    ...scriptPaths.map((relativePath) => ({
+    ...[...scriptFiles.entries()].map(([relativePath, contents]) => ({
       relativePath,
-      contents: scriptContents,
+      contents,
     })),
   ]
   return { scriptPath, files }

@@ -26,6 +26,12 @@ function scriptCellLabel(cell: {
   return name ? `${groupName} / ${name}` : groupName
 }
 
+/**
+ * Mirror runnable cells into a kernel source file.
+ * Only cells whose effective language matches `language` are included
+ * (per-cell override, else `projectLanguage`). Polyglot projects therefore
+ * materialize one file per language (analysis.R / .py / .jl / .js).
+ */
 export function cellsToScript(
   cells: {
     id?: string
@@ -33,10 +39,20 @@ export function cellsToScript(
     code: string
     kind?: string
     parentId?: string | null
+    language?: KernelLanguage
   }[],
   language: KernelLanguage = 'javascript',
+  projectLanguage: KernelLanguage = language,
 ): string {
-  const runnable = cells.filter((cell) => cell.kind !== 'group')
+  const runnable = cells.filter(
+    (cell) =>
+      cell.kind !== 'group' &&
+      resolveCellLanguage(
+        { kind: cell.kind === 'group' ? 'group' : 'code', language: cell.language },
+        projectLanguage,
+      ) === language,
+  )
+  if (runnable.length === 0) return ''
   return runnable
     .map((cell) => {
       const header = cellMarker(language, scriptCellLabel(cell, cells))
@@ -44,6 +60,28 @@ export function cellsToScript(
     })
     .join('\n\n')
     .concat('\n')
+}
+
+/** Languages that have at least one runnable cell (stable kernel order). */
+export function languagesWithCodeCells(
+  cells: {
+    kind?: string
+    language?: KernelLanguage
+  }[],
+  projectLanguage: KernelLanguage,
+): KernelLanguage[] {
+  const order: KernelLanguage[] = ['r', 'python', 'julia', 'javascript']
+  const present = new Set<KernelLanguage>()
+  for (const cell of cells) {
+    if (cell.kind === 'group') continue
+    present.add(
+      resolveCellLanguage(
+        { kind: cell.kind === 'group' ? 'group' : 'code', language: cell.language },
+        projectLanguage,
+      ),
+    )
+  }
+  return order.filter((language) => present.has(language))
 }
 
 export function scriptToCells(script: string, existing?: Cell[]): Cell[] {
