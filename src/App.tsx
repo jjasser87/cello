@@ -8,6 +8,7 @@ import {
 import { SidePanel } from './components/panels/SidePanel'
 import type { CodeRevealRequest } from './components/panels/FindPanel'
 import { useDesktopWindowFit } from './hooks/useDesktopWindowFit'
+import { useEditorFontScale } from './hooks/useEditorFontScale'
 import { useWorkspace } from './hooks/useWorkspace'
 import { exportProjectJson } from './lib/storage'
 import { projectFileName } from './lib/projectFile'
@@ -72,6 +73,16 @@ export default function App() {
     helperDock: state.helperDock,
     cellId: activeCell.id,
   })
+
+  // Scale mono font so 80ch fills the cell width; collapse side helpers when
+  // they would drop below --panel-width rather than leave them cramped.
+  useEditorFontScale(
+    {
+      sidePanelOpen: state.sidePanelOpen,
+      helperDock: state.helperDock,
+    },
+    api.collapseSidePanel,
+  )
 
   const closePalette = useCallback(() => setPaletteOpen(false), [])
 

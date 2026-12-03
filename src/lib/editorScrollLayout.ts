@@ -1,14 +1,16 @@
 /**
  * Layout contract for the main cell editor writing surface.
  *
- * Width stays strictly 80 monospace columns. Height fills the interface
- * as the OS window resizes — content never grows the window or layout;
- * overflow scrolls inside `.code-area`. Scrollbar chrome stays hidden;
- * edge shades cue that more content can be scrolled.
+ * Width stays strictly 80 monospace columns. Font size scales with the
+ * available cell width (`--editor-font-size`) so those 80 columns fit the
+ * frame — the writing surface never grows past 80ch. Height fills the
+ * interface as the OS window resizes — content never grows the window or
+ * layout; overflow scrolls inside `.code-area`. Scrollbar chrome stays
+ * hidden; edge shades cue that more content can be scrolled.
  *
- * Open helper panels / ribbon chrome may stretch to fill leftover window
- * space (height + leftover width). The editor cell must not stretch
- * horizontally — `.main-window` / `.code-area` stay on the 80ch column.
+ * Open side helpers keep at least `--panel-width`. If the scaled editor
+ * would leave them below that floor, they collapse to ribbon-only. Open
+ * helpers may still stretch into leftover space when both fit.
  *
  * The vertical shell uses flex-basis 0 (not height:100% cascading) so
  * maximize cannot collapse back to content-hug. `.code-surface` absolute-
@@ -34,4 +36,6 @@ export const EDITOR_SCROLL_LAYOUT = {
   helpersFillCluster: '100%',
   editorFrameMaxWidth:
     'var(--cell-frame-width, calc(80ch + (var(--cell-pad-x) * 2) + (var(--cell-border) * 2)))',
+  /** Scaled so 80ch fits available width; set by useEditorFontScale. */
+  editorFontSize: 'var(--editor-font-size, 0.92rem)',
 } as const
