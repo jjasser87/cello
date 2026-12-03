@@ -41,6 +41,12 @@ import {
   resolveJuliaKernelPaths,
   type CreateJuliaKernelOptions,
 } from './juliaKernelProcess.ts'
+import {
+  getLibrarySnapshot,
+  installLibraryPackage,
+  isValidPackageSpec,
+} from './packageLibrary.ts'
+import { buildRWorkerEnv, DEFAULT_CRAN_REPOS } from './rLibsEnv.ts'
 
 export type KernelLanguage = 'r' | 'python' | 'julia' | 'javascript'
 export type {
@@ -55,6 +61,7 @@ export type {
 }
 export { normalizeCompletions, normalizeResult, isProcessKernelLanguage }
 export { resolvePythonKernelPaths, resolveJuliaKernelPaths }
+export { buildRWorkerEnv, DEFAULT_CRAN_REPOS } from './rLibsEnv.ts'
 
 interface Pending {
   resolve: (value: Record<string, unknown>) => void
@@ -164,13 +171,10 @@ async function ensureJsonlite(rscript: string, libDir: string): Promise<void> {
       rscript,
       [
         '-e',
-        `install.packages("jsonlite", repos="https://cloud.r-project.org", lib=${JSON.stringify(libDir)})`,
+        `install.packages("jsonlite", repos=${JSON.stringify(DEFAULT_CRAN_REPOS)}, lib=${JSON.stringify(libDir)})`,
       ],
       {
-        env: {
-          ...process.env,
-          R_LIBS_USER: libDir,
-        },
+        env: buildRWorkerEnv(process.env, { libDir }),
         stdio: ['ignore', 'pipe', 'pipe'],
         windowsHide: true,
       },
@@ -321,14 +325,10 @@ class RKernelProcess {
       // applied with setwd via applyProjectCwd after ready.
       const child = spawn(rscript, ['--vanilla', this.paths.worker], {
         cwd: this.paths.root,
-        env: {
-          ...process.env,
-          R_LIBS_USER: this.paths.libDir,
-          R_LIBS: this.paths.libDir,
-          ...(this.paths.bridgeFallbackDir
-            ? { CELLO_BRIDGE_FALLBACK_DIR: this.paths.bridgeFallbackDir }
-            : {}),
-        },
+        env: buildRWorkerEnv(process.env, {
+          libDir: this.paths.libDir,
+          bridgeFallbackDir: this.paths.bridgeFallbackDir,
+        }),
         stdio: ['pipe', 'pipe', 'pipe'],
         windowsHide: true,
       })
@@ -601,9 +601,8 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
     options.bridgeFallbackDir ??
     path.join(os.tmpdir(), `cello-bridge-${randomBytes(6).toString('hex')}`)
 
-  const rKernel = new RKernelProcess(
-    resolveKernelPaths({ ...options, bridgeFallbackDir }),
-  )
+  const rPaths = resolveKernelPaths({ ...options, bridgeFallbackDir })
+  const rKernel = new RKernelProcess(rPaths)
   const pythonOptions: CreatePythonKernelOptions = {
     root: options.root,
     workerPath: options.pythonWorkerPath,
@@ -870,6 +869,69 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
               ...status(),
             })
           }
+          return true
+        }
+
+        if (req.method === 'GET' && url === '/api/kernel/library') {
+          const rawUrl = req.url ?? ''
+          const query = rawUrl.includes('?') ? new URL(rawUrl, 'http://127.0.0.1').searchParams : null
+          const requested = query?.get('language')
+          const language = isProcessKernelLanguage(requested)
+            ? requested
+            : activeLanguage
+          const host = status()
+          const override =
+            language === 'python'
+              ? host.pythonOverride
+              : language === 'julia'
+                ? host.juliaOverride
+                : host.rscriptOverride
+          const snapshot = await getLibrarySnapshot({
+            language,
+            override,
+            rLibDir: rPaths.libDir,
+            cwd: rPaths.root,
+            projectCwd: sharedProjectCwd,
+          })
+          sendJson(res, 200, snapshot)
+          return true
+        }
+
+        if (req.method === 'POST' && url === '/api/kernel/library/install') {
+          const body = (await readJson(req)) as {
+            language?: string | null
+            name?: string
+            package?: string
+          }
+          const language = isProcessKernelLanguage(body.language)
+            ? body.language
+            : activeLanguage
+          const name = String(body.name ?? body.package ?? '').trim()
+          if (!isValidPackageSpec(language, name)) {
+            sendJson(res, 400, {
+              error: `Invalid ${language} package name`,
+              language,
+              ok: false,
+              message: `Invalid ${language} package name: ${name || '(empty)'}`,
+            })
+            return true
+          }
+          const host = status()
+          const override =
+            language === 'python'
+              ? host.pythonOverride
+              : language === 'julia'
+                ? host.juliaOverride
+                : host.rscriptOverride
+          const result = await installLibraryPackage({
+            language,
+            name,
+            override,
+            rLibDir: rPaths.libDir,
+            cwd: rPaths.root,
+            projectCwd: sharedProjectCwd,
+          })
+          sendJson(res, result.ok ? 200 : 500, result)
           return true
         }
 

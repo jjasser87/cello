@@ -1,5 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppTheme, HelperDock, KernelLanguage, PanelId } from '../types'
+import {
+  fetchLibrarySnapshot,
+  installLibraryPackage,
+  isLibraryLanguage,
+  libraryLanguageFromKernel,
+  type LibraryLanguage,
+  type LibraryPackage,
+  type LibrarySnapshot,
+} from '../lib/packageLibrary'
 import { languageLabel, nextKernelLanguage } from '../lib/script'
 
 const HELPER_DOCK_OPTIONS: { id: HelperDock; label: string }[] = [
@@ -29,6 +38,7 @@ export type CommandId =
   | 'open-project'
   | 'open-folder'
   | 'settings'
+  | 'library'
 
 export interface CommandItem {
   id: CommandId
@@ -132,6 +142,12 @@ function buildCommands(language: KernelLanguage): CommandItem[] {
       group: 'Project',
     },
     {
+      id: 'library',
+      label: 'Library…',
+      hint: 'R / Python / Julia packages',
+      group: 'Settings',
+    },
+    {
       id: 'settings',
       label: 'Settings…',
       hint: 'Theme · R/Python/Julia path · helper dock · lint',
@@ -189,7 +205,7 @@ export function CommandPalette({
 }: CommandPaletteProps) {
   const [query, setQuery] = useState('')
   const [activeIndex, setActiveIndex] = useState(0)
-  const [view, setView] = useState<'commands' | 'settings'>('commands')
+  const [view, setView] = useState<'commands' | 'settings' | 'library'>('commands')
   const inputRef = useRef<HTMLInputElement>(null)
   const listRef = useRef<HTMLDivElement>(null)
 
@@ -222,6 +238,10 @@ export function CommandPalette({
       setView('settings')
       return
     }
+    if (item.id === 'library') {
+      setView('library')
+      return
+    }
     onRun(item.id)
   }
 
@@ -246,19 +266,21 @@ export function CommandPalette({
         className="palette"
         role="dialog"
         aria-modal="true"
-        aria-label={view === 'settings' ? 'Settings' : 'Command palette'}
+        aria-label={
+          view === 'settings' ? 'Settings' : view === 'library' ? 'Library' : 'Command palette'
+        }
         onKeyDown={(event) => {
           if (event.key === 'Escape') {
             event.preventDefault()
             event.stopPropagation()
-            if (view === 'settings') {
+            if (view === 'settings' || view === 'library') {
               setView('commands')
               return
             }
             onClose()
             return
           }
-          if (view === 'settings') return
+          if (view === 'settings' || view === 'library') return
           if (event.key === 'ArrowDown') {
             event.preventDefault()
             setActiveIndex((prev) => (filtered.length === 0 ? 0 : (prev + 1) % filtered.length))
@@ -315,6 +337,10 @@ export function CommandPalette({
                             setView('settings')
                             return
                           }
+                          if (item.id === 'library') {
+                            setView('library')
+                            return
+                          }
                           onRun(item.id)
                         }}
                       >
@@ -330,6 +356,12 @@ export function CommandPalette({
               ↑↓ navigate · Enter run · Esc close · ⌘/Ctrl+Shift+P
             </p>
           </>
+        ) : view === 'library' ? (
+          <LibraryPanel
+            projectLanguage={language}
+            onBack={() => setView('commands')}
+            onClose={onClose}
+          />
         ) : (
           <SettingsPanel
             language={language}
@@ -356,6 +388,323 @@ export function CommandPalette({
             onSetTheme={onSetTheme}
           />
         )}
+      </div>
+    </div>
+  )
+}
+
+const LIBRARY_TABS: { id: LibraryLanguage; label: string }[] = [
+  { id: 'r', label: 'R' },
+  { id: 'python', label: 'Python' },
+  { id: 'julia', label: 'Julia' },
+]
+
+function LibraryPanel({
+  projectLanguage,
+  onBack,
+  onClose,
+}: {
+  projectLanguage: KernelLanguage
+  onBack: () => void
+  onClose: () => void
+}) {
+  const [tab, setTab] = useState<LibraryLanguage>(libraryLanguageFromKernel(projectLanguage))
+  const [snapshot, setSnapshot] = useState<LibrarySnapshot | null>(null)
+  const [filter, setFilter] = useState('')
+  const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(true)
+  const [installBusy, setInstallBusy] = useState(false)
+  const [statusMessage, setStatusMessage] = useState<string | null>(null)
+  const [statusWarn, setStatusWarn] = useState(false)
+  const filterRef = useRef<HTMLInputElement>(null)
+  const requestGen = useRef(0)
+
+  const applySnapshot = (language: LibraryLanguage, next: LibrarySnapshot) => {
+    setSnapshot(next)
+    if (!next.available) {
+      setStatusWarn(true)
+      setStatusMessage(next.message ?? `${languageLabel(language)} library unavailable`)
+    } else {
+      setStatusWarn(false)
+      setStatusMessage(null)
+    }
+  }
+
+  const load = async (language: LibraryLanguage) => {
+    const gen = ++requestGen.current
+    setBusy(true)
+    setStatusMessage(null)
+    setStatusWarn(false)
+    try {
+      const next = await fetchLibrarySnapshot(language)
+      if (gen !== requestGen.current) return
+      applySnapshot(language, next)
+    } catch (err) {
+      if (gen !== requestGen.current) return
+      setSnapshot(null)
+      setStatusWarn(true)
+      setStatusMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      if (gen === requestGen.current) setBusy(false)
+    }
+  }
+
+  useEffect(() => {
+    let cancelled = false
+    const gen = ++requestGen.current
+    void (async () => {
+      try {
+        const next = await fetchLibrarySnapshot(tab)
+        if (cancelled || gen !== requestGen.current) return
+        applySnapshot(tab, next)
+      } catch (err) {
+        if (cancelled || gen !== requestGen.current) return
+        setSnapshot(null)
+        setStatusWarn(true)
+        setStatusMessage(err instanceof Error ? err.message : String(err))
+      } finally {
+        if (!cancelled && gen === requestGen.current) setBusy(false)
+      }
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [])
+
+  const selectTab = (next: LibraryLanguage) => {
+    if (next === tab) {
+      void load(next)
+      return
+    }
+    setFilter('')
+    setDraft('')
+    setSnapshot(null)
+    setBusy(true)
+    setTab(next)
+    void load(next)
+  }
+
+  useEffect(() => {
+    const frame = requestAnimationFrame(() => filterRef.current?.focus())
+    return () => cancelAnimationFrame(frame)
+  }, [])
+
+  const packages: LibraryPackage[] = useMemo(() => {
+    const list = snapshot?.packages ?? []
+    const q = filter.trim().toLowerCase()
+    if (!q) return list
+    return list.filter((pkg) => {
+      const hay = `${pkg.name} ${pkg.version} ${pkg.path ?? ''}`.toLowerCase()
+      return hay.includes(q)
+    })
+  }, [snapshot, filter])
+
+  const install = async () => {
+    const name = draft.trim()
+    if (!name || installBusy) return
+    setInstallBusy(true)
+    setStatusMessage(null)
+    setStatusWarn(false)
+    try {
+      const result = await installLibraryPackage(tab, name)
+      if (result.ok) {
+        setDraft('')
+        setStatusWarn(false)
+        setStatusMessage(result.message)
+        if (result.packages) {
+          setSnapshot((prev) =>
+            prev
+              ? { ...prev, available: true, packages: result.packages ?? prev.packages }
+              : prev,
+          )
+        } else {
+          await load(tab)
+        }
+      } else {
+        setStatusWarn(true)
+        setStatusMessage(result.message)
+      }
+    } catch (err) {
+      setStatusWarn(true)
+      setStatusMessage(err instanceof Error ? err.message : String(err))
+    } finally {
+      setInstallBusy(false)
+    }
+  }
+
+  const backendHint =
+    tab === 'r'
+      ? 'Lists .libPaths(); installs into the Cello lib via CRAN.'
+      : tab === 'python'
+        ? 'Lists pip packages for the Settings Python; installs with pip.'
+        : 'Lists Pkg deps in the default shared env (@); installs with Pkg.add.'
+
+  return (
+    <div className="palette-settings palette-library">
+      <div className="palette-settings-header">
+        <button type="button" className="palette-back" onClick={onBack} aria-label="Back to commands">
+          ←
+        </button>
+        <h2>
+          <img className="brand-mark" src="/cello-logo.png" alt="" width={22} height={22} />
+          Library
+        </h2>
+        <button type="button" className="palette-back" onClick={onClose} aria-label="Close">
+          ×
+        </button>
+      </div>
+      <p className="palette-brand-line muted small">Packages · paths · install</p>
+      <div className="palette-settings-body">
+        <div className="library-tabs" role="tablist" aria-label="Language">
+          {LIBRARY_TABS.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="tab"
+              aria-selected={tab === entry.id}
+              className={`library-tab${tab === entry.id ? ' is-active' : ''}`}
+              onClick={() => {
+                if (!isLibraryLanguage(entry.id)) return
+                selectTab(entry.id)
+              }}
+            >
+              {entry.label}
+            </button>
+          ))}
+        </div>
+
+        <section className="palette-settings-section" aria-labelledby="library-context-title">
+          <h3 id="library-context-title" className="palette-settings-section-title">
+            Environment
+          </h3>
+          {snapshot?.context.summary.map((line) => (
+            <p key={line} className="palette-settings-status muted small">
+              {line}
+            </p>
+          ))}
+          {snapshot?.context.environment ? (
+            <p className="palette-settings-note muted small">{snapshot.context.environment}</p>
+          ) : null}
+          {snapshot?.context.paths.length ? (
+            <details className="library-paths">
+              <summary className="muted small">Search paths ({snapshot.context.paths.length})</summary>
+              <ul className="library-path-list">
+                {snapshot.context.paths.map((p) => (
+                  <li key={p} className="muted small">
+                    <code>{p}</code>
+                  </li>
+                ))}
+              </ul>
+            </details>
+          ) : null}
+          <p className="palette-settings-note muted small">{backendHint}</p>
+          <p className="palette-settings-note muted small">
+            Interpreter paths stay in Settings → Language paths (same Rscript / Python / Julia).
+          </p>
+        </section>
+
+        <section className="palette-settings-section" aria-labelledby="library-install-title">
+          <h3 id="library-install-title" className="palette-settings-section-title">
+            Install
+          </h3>
+          <div className="palette-pref-stack">
+            <input
+              className="palette-pref-input"
+              type="text"
+              value={draft}
+              onChange={(event) => setDraft(event.target.value)}
+              placeholder={
+                tab === 'r' ? 'ggplot2' : tab === 'python' ? 'pandas' : 'DataFrames'
+              }
+              spellCheck={false}
+              autoComplete="off"
+              disabled={installBusy || busy}
+              aria-label="Package to install"
+              onKeyDown={(event) => {
+                if (event.key === 'Enter') {
+                  event.preventDefault()
+                  void install()
+                }
+              }}
+            />
+            <div className="palette-pref-row">
+              <button
+                type="button"
+                className="palette-pref-action"
+                disabled={installBusy || busy || !draft.trim()}
+                onClick={() => void install()}
+              >
+                {installBusy
+                  ? 'Installing…'
+                  : tab === 'r'
+                    ? 'install.packages'
+                    : tab === 'python'
+                      ? 'pip install'
+                      : 'Pkg.add'}
+              </button>
+              <button
+                type="button"
+                className="palette-pref-action"
+                disabled={busy || installBusy}
+                onClick={() => void load(tab)}
+              >
+                Refresh
+              </button>
+            </div>
+          </div>
+          {statusMessage ? (
+            <p
+              className={`palette-settings-status muted small${statusWarn ? ' is-warn' : ''}`}
+              role="status"
+            >
+              {statusMessage}
+            </p>
+          ) : null}
+        </section>
+
+        <section className="palette-settings-section" aria-labelledby="library-packages-title">
+          <h3 id="library-packages-title" className="palette-settings-section-title">
+            Installed {busy ? '· loading…' : `· ${packages.length}`}
+          </h3>
+          <input
+            ref={filterRef}
+            className="palette-pref-input"
+            type="search"
+            value={filter}
+            onChange={(event) => setFilter(event.target.value)}
+            placeholder="Filter packages…"
+            spellCheck={false}
+            autoComplete="off"
+            aria-label="Filter packages"
+          />
+          <div className="library-package-list" role="list" aria-label="Installed packages">
+            {busy && !snapshot ? (
+              <p className="palette-empty">Loading packages…</p>
+            ) : packages.length === 0 ? (
+              <p className="palette-empty">
+                {snapshot?.available === false
+                  ? snapshot.message ?? 'Library unavailable'
+                  : filter.trim()
+                    ? 'No matching packages'
+                    : 'No packages found'}
+              </p>
+            ) : (
+              packages.map((pkg) => (
+                <div key={`${pkg.name}@${pkg.path ?? ''}`} className="library-package" role="listitem">
+                  <div className="library-package-main">
+                    <span className="library-package-name">{pkg.name}</span>
+                    <span className="library-package-version muted">{pkg.version}</span>
+                  </div>
+                  {pkg.path ? (
+                    <p className="library-package-path muted small">
+                      <code>{pkg.path}</code>
+                    </p>
+                  ) : null}
+                </div>
+              ))
+            )}
+          </div>
+        </section>
       </div>
     </div>
   )
@@ -640,7 +989,8 @@ function SettingsPanel({
           </h3>
           <p className="palette-settings-note muted small">
             Set the executable Cello should run for each process kernel. Empty = auto-detect
-            (PATH / <code>CELLO_*</code>). Resolved path updates after Apply.
+            (PATH / <code>CELLO_*</code>). Resolved path updates after Apply. Package list /
+            install for these interpreters is under <strong>Library…</strong> in the palette.
           </p>
           <LanguagePathField
             id="settings-rscript-label"
