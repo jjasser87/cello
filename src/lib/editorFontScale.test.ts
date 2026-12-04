@@ -179,7 +179,7 @@ describe('shouldCollapseOpenSideHelpers', () => {
 })
 
 describe('resize-loop guards (source)', () => {
-  it('font scale does not ResizeObserver the cluster (avoids scale↔fit feedback)', async () => {
+  it('font scale does not ResizeObserver the cluster (avoids scale feedback)', async () => {
     const { readFileSync } = await import('node:fs')
     const { join, dirname } = await import('node:path')
     const { fileURLToPath } = await import('node:url')
@@ -189,17 +189,18 @@ describe('resize-loop guards (source)', () => {
     assert.match(hook, /COLLAPSE_SETTLE_MS/)
     assert.match(hook, /observer\.observe\(workspace\)/)
     assert.doesNotMatch(hook, /observer\.observe\(cluster\)/)
+    assert.doesNotMatch(hook, /setContentSize/)
   })
 
-  it('desktop fit does not ResizeObserver cluster/lane (avoids font chase)', async () => {
+  it('App keeps font scale and does not wire desktop window auto-fit', async () => {
     const { readFileSync } = await import('node:fs')
     const { join, dirname } = await import('node:path')
     const { fileURLToPath } = await import('node:url')
     const here = dirname(fileURLToPath(import.meta.url))
-    const hook = readFileSync(join(here, '../hooks/useDesktopWindowFit.ts'), 'utf8')
-    // Comment may mention ResizeObserver; ensure we never construct one.
-    assert.doesNotMatch(hook, /new ResizeObserver/)
-    assert.doesNotMatch(hook, /\.observe\(/)
-    assert.match(hook, /setTimeout\(schedule,\s*280\)/)
+    const app = readFileSync(join(here, '../App.tsx'), 'utf8')
+    assert.match(app, /useEditorFontScale/)
+    assert.match(app, /markDesktopDocument/)
+    assert.doesNotMatch(app, /useDesktopWindowFit/)
+    assert.doesNotMatch(app, /setContentSize/)
   })
 })

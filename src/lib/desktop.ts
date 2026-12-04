@@ -4,8 +4,6 @@
 
 import type { DiskEntry } from './projectFs'
 
-export type DesktopContentSizeMode = 'exact' | 'grow'
-
 export type CelloDesktopApi = {
   isDesktop: true
   /** Electron process.platform when preload exposes it (`darwin` / `win32` / …). */
@@ -23,15 +21,6 @@ export type CelloDesktopApi = {
     key: string,
     value: string,
   ) => { ok: true } | { ok: false; error?: string }
-  /**
-   * Resize the OS window to the measured cell+helper cluster.
-   * `mode: 'grow'` only expands (helper open); `exact` may shrink (collapse).
-   */
-  setContentSize: (
-    width: number,
-    height: number,
-    options?: { mode?: DesktopContentSizeMode },
-  ) => Promise<unknown>
   minimize: () => Promise<unknown>
   maximizeToggle: () => Promise<unknown>
   close: () => Promise<unknown>
@@ -117,90 +106,4 @@ export function markDesktopDocument(): void {
   } else {
     root.classList.remove('is-desktop-darwin')
   }
-}
-
-/**
- * Measure the desktop fit size (cluster + workspace padding + drag strip).
- *
- * Width uses the *intrinsic* hug (editor 80ch + ribbon + open side helper),
- * not the stretched cluster rect — open helpers may `width: 100%` to fill
- * leftover window space, which would otherwise equal the current frame and
- * skip grow-on-open.
- *
- * Height uses the laid-out cluster, and for top/bottom docks also ensures the
- * intrinsic ribbon-track + panel chrome is requested so flex-fill does not hide
- * the extra helper height from getBoundingClientRect.
- */
-export function measureDesktopFitSize(): { width: number; height: number } | null {
-  if (typeof document === 'undefined') return null
-  const cluster = document.querySelector('.workspace-cluster')
-  if (!(cluster instanceof HTMLElement)) return null
-
-  const clusterRect = cluster.getBoundingClientRect()
-  const workspace = document.querySelector('.workspace')
-  let padX = 0
-  let padY = 0
-  if (workspace instanceof HTMLElement) {
-    const styles = getComputedStyle(workspace)
-    padX = (parseFloat(styles.paddingLeft) || 0) + (parseFloat(styles.paddingRight) || 0)
-    padY = (parseFloat(styles.paddingTop) || 0) + (parseFloat(styles.paddingBottom) || 0)
-  }
-
-  const drag = document.querySelector('.window-chrome-drag')
-  const dragH =
-    drag instanceof HTMLElement ? drag.getBoundingClientRect().height : 0
-
-  const rootStyles = getComputedStyle(document.documentElement)
-  const ribbonW = parseFloat(rootStyles.getPropertyValue('--ribbon-width')) || 52
-  const panelW = parseFloat(rootStyles.getPropertyValue('--panel-width')) || 420
-
-  const main = document.querySelector('.main-window')
-  let cellW = 0
-  if (main instanceof HTMLElement) {
-    cellW = main.getBoundingClientRect().width
-  }
-  if (!(cellW > 0)) {
-    // Fall back to the CSS frame length when layout has not resolved yet.
-    cellW = parseFloat(rootStyles.getPropertyValue('--cell-frame-width')) || 0
-  }
-  if (!(cellW > 0)) {
-    cellW = clusterRect.width
-  }
-
-  const dock =
-    workspace instanceof HTMLElement ? (workspace.dataset.dock ?? 'right') : 'right'
-  const panelOpen =
-    workspace instanceof HTMLElement && workspace.classList.contains('panel-open')
-  const sideDock = dock === 'left' || dock === 'right'
-
-  // Intrinsic hug: editor frame + ribbon; side helpers add panel width when open.
-  // Top/bottom helpers stack on the cell — hug width stays the cell frame.
-  let intrinsicW = cellW
-  if (sideDock) {
-    intrinsicW = cellW + ribbonW + (panelOpen ? panelW : 0)
-  }
-
-  // ceil avoids subpixel clipping under DPI scaling.
-  let width = Math.ceil(intrinsicW + padX)
-  let height = Math.ceil(dragH + clusterRect.height + padY)
-
-  // Top/bottom helpers: flex-fill can make clusterRect.height == window height
-  // even when the panel chrome needs more vertical room. Request the intrinsic
-  // minimum (ribbon track + bar + panel) so the OS window can grow.
-  if (panelOpen && (dock === 'top' || dock === 'bottom')) {
-    const panelH = parseFloat(rootStyles.getPropertyValue('--panel-height')) || 280
-    const barH = parseFloat(rootStyles.getPropertyValue('--ribbon-bar-size')) || 42
-    const lane = document.querySelector('.workspace-lane')
-    let trackMin = 220
-    if (lane instanceof HTMLElement) {
-      const minH = parseFloat(getComputedStyle(lane).minHeight)
-      if (Number.isFinite(minH) && minH > 0) trackMin = minH
-    }
-    const intrinsic = Math.ceil(dragH + padY + trackMin + barH + panelH)
-    height = Math.max(height, intrinsic)
-  }
-
-  if (!Number.isFinite(width) || !Number.isFinite(height)) return null
-  if (width < 200 || height < 200) return null
-  return { width, height }
 }

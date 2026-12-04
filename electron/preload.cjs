@@ -28,18 +28,6 @@ contextBridge.exposeInMainWorld('celloDesktop', {
   saveStorageSync(key, value) {
     return ipcRenderer.sendSync('cello:save-storage-sync', { key, value })
   },
-  /**
-   * Fit the OS window to the cell + helper cluster.
-   * `options.mode`: 'grow' (helper open — never shrink) or 'exact' (collapse /
-   * initial hug). Maximized / fullscreen are skipped in main.
-   */
-  setContentSize(width, height, options) {
-    const mode =
-      options && (options.mode === 'grow' || options.mode === 'exact')
-        ? options.mode
-        : 'exact'
-    return ipcRenderer.invoke('cello:set-content-size', { width, height, mode })
-  },
   minimize() {
     return ipcRenderer.invoke('cello:window-minimize')
   },

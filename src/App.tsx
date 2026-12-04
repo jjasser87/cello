@@ -7,9 +7,9 @@ import {
 } from './components/NewProjectDialog'
 import { SidePanel } from './components/panels/SidePanel'
 import type { CodeRevealRequest } from './components/panels/FindPanel'
-import { useDesktopWindowFit } from './hooks/useDesktopWindowFit'
 import { useEditorFontScale } from './hooks/useEditorFontScale'
 import { useWorkspace } from './hooks/useWorkspace'
+import { markDesktopDocument } from './lib/desktop'
 import { exportProjectJson } from './lib/storage'
 import { projectFileName } from './lib/projectFile'
 import {
@@ -65,14 +65,11 @@ export default function App() {
   const [codeReveal, setCodeReveal] = useState<CodeRevealRequest | null>(null)
   const openProjectInputRef = useRef<HTMLInputElement>(null)
 
-  // Electron: grow/shrink the OS window with helper open/close; skip when
-  // maximized so fill-on-maximize still works. Editor stays 80ch.
-  useDesktopWindowFit({
-    sidePanelOpen: state.sidePanelOpen,
-    activePanel: state.activePanel,
-    helperDock: state.helperDock,
-    cellId: activeCell.id,
-  })
+  // Desktop chrome CSS (drag strip / traffic lights). Do not auto-resize the
+  // OS window when helpers open — that path crashed; window stays user-sized.
+  useEffect(() => {
+    markDesktopDocument()
+  }, [])
 
   // Scale mono font so 80ch fills the cell width; collapse side helpers when
   // they would drop below --panel-width rather than leave them cramped.
