@@ -205,6 +205,85 @@ export function measureEditorAvailableWidth(
   }
 }
 
+export type EditorFrameTargetInput = {
+  /** User drag width; null = fill whatever measureEditorAvailableWidth allows. */
+  preferredFramePx: number | null
+  workspaceInnerWidth: number
+  ribbonWidth: number
+  panelWidth: number
+  dock: 'left' | 'right' | 'top' | 'bottom'
+  panelOpen: boolean
+  minEditorFramePx: number
+  collapseSticky?: boolean
+}
+
+/**
+ * Resolve the 80ch frame width after an optional user drag preference.
+ *
+ * - `preferredFramePx == null` → fill available (same as measureEditorAvailableWidth).
+ * - Preferred wider than room-with-panel on a side dock → collapse helpers to
+ *   ribbon-only so the editor can grow (never grows the OS window).
+ * - Preferred is always clamped to [min readable, max room in the window].
+ */
+export function resolveEditorFrameTarget(
+  input: EditorFrameTargetInput,
+): EditorAvailableWidthResult {
+  const fill = measureEditorAvailableWidth({
+    workspaceInnerWidth: input.workspaceInnerWidth,
+    ribbonWidth: input.ribbonWidth,
+    panelWidth: input.panelWidth,
+    panelHeight: 0,
+    ribbonBarSize: 0,
+    dock: input.dock,
+    panelOpen: input.panelOpen,
+    minEditorFramePx: input.minEditorFramePx,
+    collapseSticky: input.collapseSticky,
+  })
+
+  if (input.preferredFramePx == null || !(input.preferredFramePx > 0)) {
+    return fill
+  }
+
+  const preferred = input.preferredFramePx
+  const min = Math.max(0, input.minEditorFramePx)
+  const total = Math.max(0, input.workspaceInnerWidth)
+  const sideDock = input.dock === 'left' || input.dock === 'right'
+  const ribbon = sideDock ? Math.max(0, input.ribbonWidth) : 0
+  const roomRibbonOnly = Math.max(min, total - ribbon)
+
+  if (sideDock && input.panelOpen) {
+    const panelFloor = Math.max(0, input.panelWidth)
+    const roomWithPanel = total - ribbon - panelFloor
+    // User dragged past what fits beside a full panel → collapse to ribbon-only.
+    if (preferred > roomWithPanel + 0.5) {
+      return {
+        frameWidthPx: Math.min(roomRibbonOnly, Math.max(min, preferred)),
+        shouldCollapseHelpers: true,
+      }
+    }
+    const cramped = shouldCollapseOpenSideHelpers({
+      roomForEditorPx: roomWithPanel,
+      minEditorFramePx: min,
+      collapseSticky: input.collapseSticky,
+    })
+    if (cramped) {
+      return {
+        frameWidthPx: Math.min(roomRibbonOnly, Math.max(min, preferred)),
+        shouldCollapseHelpers: true,
+      }
+    }
+    return {
+      frameWidthPx: Math.min(Math.max(min, roomWithPanel), Math.max(min, preferred)),
+      shouldCollapseHelpers: false,
+    }
+  }
+
+  return {
+    frameWidthPx: Math.min(roomRibbonOnly, Math.max(min, preferred)),
+    shouldCollapseHelpers: false,
+  }
+}
+
 /** Read layout CSS vars + workspace box; null when the shell is not mounted. */
 export function readEditorLayoutViewport(): {
   workspaceInnerWidth: number

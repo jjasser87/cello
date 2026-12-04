@@ -4,13 +4,15 @@ import {
   applyEditorFontSizePx,
   editorFrameWidthPx,
   fontSizeForEditorFrame,
-  measureEditorAvailableWidth,
   readEditorLayoutViewport,
+  resolveEditorFrameTarget,
 } from '../lib/editorFontScale'
 
 export type EditorFontScaleLayoutKey = {
   sidePanelOpen: boolean
   helperDock: string
+  /** User drag-resize preference; null fills available width. */
+  preferredFramePx?: number | null
 }
 
 /**
@@ -33,6 +35,7 @@ export function useEditorFontScale(
   collapseSidePanel: () => void,
 ): void {
   const { sidePanelOpen, helperDock } = layout
+  const preferredFramePx = layout.preferredFramePx ?? null
   const lastFontPx = useRef(0)
   const lastInnerWidth = useRef(0)
   /** True after we auto-collapsed; cleared only when the user opens a helper. */
@@ -78,12 +81,13 @@ export function useEditorFontScale(
       const narrowed = prevInner > 0 && inner < prevInner - 1
       lastInnerWidth.current = inner
 
-      const allocation = measureEditorAvailableWidth({
+      // Preferred width comes from the cell drag handle; null fills available.
+      // Never grows the OS window — cramped helpers collapse to ribbon-only.
+      const allocation = resolveEditorFrameTarget({
+        preferredFramePx,
         workspaceInnerWidth: viewport.workspaceInnerWidth,
         ribbonWidth: viewport.ribbonWidth,
         panelWidth: viewport.panelWidth,
-        panelHeight: viewport.panelHeight,
-        ribbonBarSize: viewport.ribbonBarSize,
         dock: viewport.dock,
         panelOpen: viewport.panelOpen,
         minEditorFramePx,
@@ -156,5 +160,5 @@ export function useEditorFontScale(
       observer?.disconnect()
       window.removeEventListener('resize', schedule)
     }
-  }, [sidePanelOpen, helperDock, collapseSidePanel])
+  }, [sidePanelOpen, helperDock, preferredFramePx, collapseSidePanel])
 }

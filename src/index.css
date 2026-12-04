@@ -440,6 +440,60 @@ html.is-desktop .workspace {
   padding: 0;
 }
 
+/*
+ * Drag handle on the editor frame edge (toward helpers / outer side).
+ * Resizes the cell inside the fixed OS window; font scales to keep 80ch.
+ * Electron: no-drag so the handle is not swallowed by the title drag region.
+ */
+.editor-resize-handle {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 8px;
+  z-index: 6;
+  cursor: col-resize;
+  touch-action: none;
+  -webkit-app-region: no-drag;
+  app-region: no-drag;
+}
+
+.editor-resize-handle[data-edge='right'] {
+  right: -4px;
+}
+
+.editor-resize-handle[data-edge='left'] {
+  left: -4px;
+}
+
+.editor-resize-handle::after {
+  content: '';
+  position: absolute;
+  top: 18%;
+  bottom: 18%;
+  left: 3px;
+  width: 2px;
+  border-radius: 1px;
+  background: transparent;
+  transition: background 120ms ease;
+}
+
+.editor-resize-handle:hover::after,
+.editor-resize-handle:focus-visible::after,
+.editor-resize-handle.is-dragging::after {
+  background: color-mix(in srgb, var(--wood-text) 55%, transparent);
+}
+
+body.is-editor-resizing {
+  cursor: col-resize !important;
+  user-select: none !important;
+}
+
+body.is-editor-resizing iframe,
+body.is-editor-resizing textarea,
+body.is-editor-resizing input {
+  pointer-events: none !important;
+}
+
 .visually-hidden {
   position: absolute;
   width: 1px;
