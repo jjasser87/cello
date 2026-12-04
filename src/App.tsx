@@ -7,6 +7,7 @@ import {
 } from './components/NewProjectDialog'
 import { SidePanel } from './components/panels/SidePanel'
 import type { CodeRevealRequest } from './components/panels/FindPanel'
+import { useEditorCellResize } from './hooks/useEditorCellResize'
 import { useEditorFontScale } from './hooks/useEditorFontScale'
 import { useWorkspace } from './hooks/useWorkspace'
 import { markDesktopDocument } from './lib/desktop'
@@ -71,12 +72,16 @@ export default function App() {
     markDesktopDocument()
   }, [])
 
+  // Drag-resize the editor cell inside the fixed OS window (never auto-fits the frame).
+  const editorResize = useEditorCellResize(state.helperDock)
+
   // Scale mono font so 80ch fills the cell width; collapse side helpers when
   // they would drop below --panel-width rather than leave them cramped.
   useEditorFontScale(
     {
       sidePanelOpen: state.sidePanelOpen,
       helperDock: state.helperDock,
+      preferredFramePx: editorResize.preferredFramePx,
     },
     api.collapseSidePanel,
   )
@@ -547,6 +552,7 @@ export default function App() {
                 onRevealCode={(request) => setCodeReveal(request)}
               />
             }
+            editorResize={editorResize}
           />
         </div>
       </div>

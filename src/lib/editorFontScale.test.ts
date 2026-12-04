@@ -8,6 +8,7 @@ import {
   fontSizeForEditorFrame,
   measureChWidthPx,
   measureEditorAvailableWidth,
+  resolveEditorFrameTarget,
   shouldCollapseOpenSideHelpers,
 } from './editorFontScale.ts'
 
@@ -143,6 +144,64 @@ describe('measureEditorAvailableWidth', () => {
   })
 })
 
+describe('resolveEditorFrameTarget', () => {
+  const base = {
+    workspaceInnerWidth: 1100,
+    ribbonWidth: 52,
+    panelWidth: 420,
+    dock: 'right' as const,
+    minEditorFramePx: 200,
+  }
+
+  it('fills available width when no preferred frame is set', () => {
+    const open = resolveEditorFrameTarget({
+      ...base,
+      preferredFramePx: null,
+      panelOpen: true,
+    })
+    assert.equal(open.frameWidthPx, 1100 - 52 - 420)
+    assert.equal(open.shouldCollapseHelpers, false)
+
+    const closed = resolveEditorFrameTarget({
+      ...base,
+      preferredFramePx: null,
+      panelOpen: false,
+    })
+    assert.equal(closed.frameWidthPx, 1100 - 52)
+  })
+
+  it('honors a preferred width below the panel room', () => {
+    const result = resolveEditorFrameTarget({
+      ...base,
+      preferredFramePx: 500,
+      panelOpen: true,
+    })
+    assert.equal(result.frameWidthPx, 500)
+    assert.equal(result.shouldCollapseHelpers, false)
+  })
+
+  it('collapses helpers when preferred width needs more than panel room', () => {
+    // Room with panel = 628; prefer 800 → collapse, clamp to ribbon-only max.
+    const result = resolveEditorFrameTarget({
+      ...base,
+      preferredFramePx: 800,
+      panelOpen: true,
+    })
+    assert.equal(result.shouldCollapseHelpers, true)
+    assert.equal(result.frameWidthPx, 800)
+  })
+
+  it('clamps preferred width to the window when helpers are collapsed', () => {
+    const result = resolveEditorFrameTarget({
+      ...base,
+      preferredFramePx: 2000,
+      panelOpen: false,
+    })
+    assert.equal(result.shouldCollapseHelpers, false)
+    assert.equal(result.frameWidthPx, 1100 - 52)
+  })
+})
+
 describe('shouldCollapseOpenSideHelpers', () => {
   it('collapses below the min frame and sticks until past hysteresis', () => {
     assert.equal(
@@ -199,8 +258,23 @@ describe('resize-loop guards (source)', () => {
     const here = dirname(fileURLToPath(import.meta.url))
     const app = readFileSync(join(here, '../App.tsx'), 'utf8')
     assert.match(app, /useEditorFontScale/)
+    assert.match(app, /useEditorCellResize/)
     assert.match(app, /markDesktopDocument/)
     assert.doesNotMatch(app, /useDesktopWindowFit/)
     assert.doesNotMatch(app, /setContentSize/)
+  })
+
+  it('exposes an editor-cell drag handle without setContentSize', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { join, dirname } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const here = dirname(fileURLToPath(import.meta.url))
+    const editor = readFileSync(join(here, '../components/CellEditor.tsx'), 'utf8')
+    const resize = readFileSync(join(here, '../hooks/useEditorCellResize.ts'), 'utf8')
+    const css = readFileSync(join(here, '../index.css'), 'utf8')
+    assert.match(editor, /editor-resize-handle/)
+    assert.match(css, /\.editor-resize-handle/)
+    assert.match(resize, /preferredFramePx/)
+    assert.doesNotMatch(resize, /setContentSize/)
   })
 })

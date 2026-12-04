@@ -20,6 +20,7 @@ import {
   wrapHighlightedDiffLines,
   type HistoryDiffSummary,
 } from '../lib/historyDiff'
+import type { EditorCellResizeApi } from '../hooks/useEditorCellResize'
 import type {
   Cell,
   CellStatus,
@@ -74,6 +75,8 @@ interface CellEditorProps {
   toolbar: ReactNode
   /** Ribbon/panel cluster; height-pinned to the code frame only. */
   sidePanel: ReactNode
+  /** Drag-resize the editor frame (font scales to keep 80ch). */
+  editorResize?: EditorCellResizeApi
 }
 
 interface LintHoverState {
@@ -124,6 +127,7 @@ export function CellEditor({
   canGoNext = index < total - 1,
   toolbar,
   sidePanel,
+  editorResize,
 }: CellEditorProps) {
   const viewingGroup = isGroupCell(cell)
   const ref = useRef<HTMLTextAreaElement>(null)
@@ -587,6 +591,21 @@ export function CellEditor({
       */}
       <div className="workspace-lane">
         <main className="main-window" ref={frameRef}>
+          {editorResize ? (
+            <div
+              className={`editor-resize-handle${editorResize.dragging ? ' is-dragging' : ''}`}
+              data-edge={editorResize.edge}
+              role="separator"
+              aria-orientation="vertical"
+              aria-label="Resize editor cell"
+              title="Drag to resize editor · double-click to fill"
+              onPointerDown={editorResize.onPointerDown}
+              onPointerMove={editorResize.onPointerMove}
+              onPointerUp={editorResize.onPointerUp}
+              onPointerCancel={editorResize.onPointerUp}
+              onDoubleClick={editorResize.onDoubleClick}
+            />
+          ) : null}
           {viewingGroup ? (
             <div
               className="code-surface is-stage"

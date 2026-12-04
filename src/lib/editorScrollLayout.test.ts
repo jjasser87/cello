@@ -143,6 +143,12 @@ describe('editor scroll CSS contract', () => {
     const editor = ruleBlock('.cell-editor')
     declares(editor, 'font-size', EDITOR_SCROLL_LAYOUT.editorFontSize)
   })
+
+  it('exposes a col-resize handle on the editor frame', () => {
+    assert.match(css, /\.editor-resize-handle\s*\{[^}]*cursor:\s*col-resize/s)
+    assert.match(cellEditor, /editor-resize-handle/)
+    assert.match(cellEditor, /Resize editor cell/)
+  })
 })
 
 function assertsPanelShellFillsLeftover() {
