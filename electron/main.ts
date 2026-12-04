@@ -505,46 +505,9 @@ function windowFromEvent(event: IpcMainInvokeEvent): BrowserWindow | null {
 }
 
 function registerWindowIpc() {
-  // Fit OS window to the cell + helper cluster when helpers open/close.
-  // Maximized / fullscreen: leave the frame alone so the UI can fill it
-  // (editor stays 80ch). `mode: 'grow'` only expands (helper open);
-  // `exact` may shrink on collapse / initial hug.
-  ipcMain.handle('cello:set-content-size', (event, payload: unknown) => {
-    const win = windowFromEvent(event)
-    if (!win) return { ok: false as const }
-
-    const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
-    const width = Math.round(Number(body.width))
-    const height = Math.round(Number(body.height))
-    if (!Number.isFinite(width) || !Number.isFinite(height)) return { ok: false as const }
-    if (width < 200 || height < 200 || width > 8000 || height > 8000) {
-      return { ok: false as const }
-    }
-
-    if (win.isMaximized() || win.isFullScreen()) {
-      if (!windowShown) {
-        windowShown = true
-        win.show()
-      }
-      return { ok: true as const, width, height, skipped: 'maximized' as const }
-    }
-
-    const mode = body.mode === 'grow' ? 'grow' : 'exact'
-    const [curW, curH] = win.getContentSize()
-    // Height: never shrink below current — preserve user/maximize-fill height
-    // between helper toggles. Width: grow-only when opening; exact on collapse.
-    const nextW = mode === 'grow' ? Math.max(curW, width) : width
-    const nextH = Math.max(curH, height)
-
-    if (Math.abs(curW - nextW) > 1 || Math.abs(curH - nextH) > 1) {
-      win.setContentSize(nextW, nextH)
-    }
-    if (!windowShown) {
-      windowShown = true
-      win.show()
-    }
-    return { ok: true as const, width: nextW, height: nextH, mode }
-  })
+  // OS window size stays user-controlled (manual resize / maximize).
+  // Do not grow or shrink the frame when helpers open or close — that
+  // auto-fit path was recalled after it crashed the desktop app.
 
   ipcMain.handle('cello:window-minimize', (event) => {
     windowFromEvent(event)?.minimize()

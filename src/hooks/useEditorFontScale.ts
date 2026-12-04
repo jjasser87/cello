@@ -14,18 +14,19 @@ export type EditorFontScaleLayoutKey = {
 }
 
 /**
- * Wait for desktop grow-on-open / panel width transition before deciding
- * helpers are too cramped. Opening into a hugged window always looks tight
- * for one frame; collapsing immediately fights window fit and loops.
+ * Wait for the panel open/close width transition before deciding helpers are
+ * too cramped. Collapsing on the first frame of the open animation fights the
+ * CSS transition and can latch incorrectly.
  */
 const COLLAPSE_SETTLE_MS = 320
 
 /**
  * Scale the editor mono font so the 80ch writing surface fills the available
- * cell width. When an open side helper cannot keep its panel floor without
- * squeezing the editor below a readable minimum, collapse to ribbon-only —
- * but only after layout settles, and never re-expand until the user opens a
- * helper again (auto-collapse latch).
+ * cell width (never more than 80 characters across). When an open side helper
+ * cannot keep its panel floor without squeezing the editor below a readable
+ * minimum, collapse to ribbon-only — but only after layout settles, and never
+ * re-expand until the user opens a helper again (auto-collapse latch).
+ * Does not resize the OS window.
  */
 export function useEditorFontScale(
   layout: EditorFontScaleLayoutKey,
@@ -91,10 +92,10 @@ export function useEditorFontScale(
 
       if (allocation.shouldCollapseHelpers && viewport.panelOpen) {
         collapseStickyRef.current = true
-        // Do not collapse on the open transition (desktop grow needs time).
-        // After settle, collapse once if still cramped (or sooner if the
-        // workspace narrowed while the panel was open). Latch so we never
-        // re-expand until the user opens a helper again.
+        // Do not collapse during the open transition. After settle, collapse
+        // once if still cramped (or sooner if the workspace narrowed while
+        // the panel was open). Latch so we never re-expand until the user
+        // opens a helper again.
         const allowCollapse =
           !autoCollapsedRef.current &&
           !collapsingRef.current &&
@@ -120,7 +121,7 @@ export function useEditorFontScale(
         fontFamily: viewport.fontFamily,
       })
 
-      // Ignore subpixel jitter so desktop fit + scale do not feedback-loop.
+      // Ignore subpixel jitter so font scale does not thrash on resize.
       if (Math.abs(fontPx - lastFontPx.current) < 0.25) return
       lastFontPx.current = fontPx
       applyEditorFontSizePx(fontPx)
@@ -141,7 +142,7 @@ export function useEditorFontScale(
     const workspace = document.querySelector('.workspace')
     // Observe the workspace (window-driven width) only — not the cluster.
     // Cluster size changes when we apply --editor-font-size; watching it
-    // retriggers scale → desktop hug → scale (infinite resize loop).
+    // would retrigger scale in a loop.
     const observer =
       typeof ResizeObserver !== 'undefined' ? new ResizeObserver(() => schedule()) : null
     if (workspace && observer) observer.observe(workspace)
