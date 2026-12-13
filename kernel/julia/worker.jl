@@ -1125,6 +1125,7 @@ function run_eval(req::AbstractDict)
     code = string(get(req, "code", ""))
     cell_id = string(get(req, "cellId", ""))
     err = nothing
+    interrupted = false
     before = snapshot_tabular_env()
     visible = nothing
 
@@ -1140,10 +1141,15 @@ function run_eval(req::AbstractDict)
         end
     catch e
         remember_bindings!(code)
-        err = sprint(showerror, e, catch_backtrace())
-        lines = split(err, '\n')
-        if length(lines) > 12
-            err = join(lines[1:12], '\n')
+        if e isa InterruptException
+            interrupted = true
+            append_log!("InterruptException")
+        else
+            err = sprint(showerror, e, catch_backtrace())
+            lines = split(err, '\n')
+            if length(lines) > 12
+                err = join(lines[1:12], '\n')
+            end
         end
     end
 
@@ -1172,6 +1178,7 @@ function run_eval(req::AbstractDict)
         # Env filled at top-level after this returns (soft-scope visibility).
         "env" => Any[],
         "error" => err,
+        "interrupted" => interrupted,
     )
 end
 
@@ -1215,6 +1222,8 @@ end
 # Soft-scope + include_string into USER_MOD only exposes new globals to
 # names()/isdefined once we return to top-level — Env snapshot needs that.
 emit(Dict("type" => "boot", "phase" => "init"))
+# Scripts default to exit-on-SIGINT; Cancel needs it delivered as InterruptException.
+Base.exit_on_sigint(false)
 reset_user_ns!()
 
 # Warm the real eval path before ready. The host no longer keeps the process on
@@ -1268,8 +1277,16 @@ end
 emit(Dict("type" => "boot", "phase" => "ready"))
 emit(Dict("type" => "ready", "language" => "julia", "version" => string(VERSION)))
 
-while !eof(stdin)
-    raw = readline(stdin; keep=false)
+while true
+    local raw
+    try
+        eof(stdin) && break
+        raw = readline(stdin; keep=false)
+    catch e
+        # Late SIGINT after an eval finished — nothing to cancel.
+        e isa InterruptException && continue
+        rethrow()
+    end
     if isempty(raw)
         continue
     end
@@ -1341,7 +1358,18 @@ while !eof(stdin)
             eval_ok = false
             eval_err = e
         end
-        if eval_ok
+        if !eval_ok && eval_err isa InterruptException
+            emit(Dict(
+                "type" => "result",
+                "id" => get(req, "id", nothing),
+                "logs" => copy(STATE["logs"]::Vector{String}),
+                "plot" => STATE["plot"],
+                "table" => STATE["table"],
+                "env" => snapshot_env(),
+                "error" => nothing,
+                "interrupted" => true,
+            ))
+        elseif eval_ok
             result["env"] = snapshot_env()
             emit(result)
         else

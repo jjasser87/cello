@@ -11,6 +11,7 @@
  * JavaScript stays an in-browser runtime and is not a process kernel.
  */
 
+import type { EvalTracker, InterruptOptions, InterruptOutcome } from './kernelInterrupt.ts'
 import type {
   KernelCompleteResult,
   KernelRunResult,
@@ -64,8 +65,18 @@ export type ProcessKernel = {
   complete: (code: string, cursor: number) => Promise<KernelCompleteResult>
   runAll: (
     cells: { id: string; code: string }[],
+    shouldStop?: () => boolean,
   ) => Promise<{ results: KernelRunResult[]; stopped: boolean }>
+  /** Cancel the running eval (SIGINT, else kill + respawn). Resolves when settled. */
+  interrupt: (options?: InterruptOptions) => Promise<InterruptOutcome>
+  readonly evals: EvalTracker
   stop: () => void
+}
+
+/** Body of `POST /api/kernel/interrupt`. */
+export type KernelInterruptBody = {
+  /** Interrupt only this kernel; omit to interrupt every kernel with a running eval. */
+  language?: ProcessKernelLanguage | null
 }
 
 export type KernelConfigBody = {

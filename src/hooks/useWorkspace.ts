@@ -3,6 +3,7 @@ import {
   configureKernel,
   evalOnKernel,
   fetchKernelStatus,
+  interruptKernel,
   isProcessLanguage,
   processLanguageOrDefault,
   resetKernel as resetProcessKernel,
@@ -17,6 +18,12 @@ import {
   type HelperDock,
 } from '../lib/settings'
 import { createSharedBag, runCellCode, type RunArtifacts } from '../lib/runtime'
+import {
+  CANCEL_RETRY_DELAYS_MS,
+  buildCancelledConsole,
+  cancelledBetweenCellsLines,
+  cancelledConsoleLines,
+} from '../lib/cancelRun'
 import { createComment, emptyExplanationTemplate } from '../lib/explanation'
 import {
   addFileChild,
@@ -255,6 +262,35 @@ function applyRunToState(
 ): WorkspaceState {
   const { cellId, cellName, code, result, language } = args
   const envState = withLanguageEnv(prev.envByLanguage, language, result.env, language)
+  if (result.cancelled) {
+    const cancelled = buildCancelledConsole({
+      cellId,
+      cellName,
+      code,
+      result,
+      previousConsole: latestPanelItemForCell(prev.consoleEntries, cellId) ?? null,
+    })
+    return {
+      ...prev,
+      cells: prev.cells.map((item) =>
+        item.id === cellId
+          ? {
+              ...item,
+              status: 'idle' as const,
+              error: undefined,
+              consoleLines: [...(item.consoleLines ?? []), ...cancelled.lines].slice(-200),
+            }
+          : item,
+      ),
+      consoleEntries: mergePanelAfterRun(prev.consoleEntries, cancelled.entry, cancelled.reused),
+      activeConsoleId: cancelled.entry.id,
+      env: envState.env,
+      envByLanguage: envState.envByLanguage,
+      consoleLines: [...prev.consoleLines, `▸ ${cellName}`, ...cancelled.lines].slice(-200),
+      activePanel: 'console',
+      sidePanelOpen: true,
+    }
+  }
   const previousEntry = [...prev.history].reverse().find((entry) => entry.cellId === cellId)
   const previousPlot = latestPanelItemForCell(prev.plots, cellId)
   const previousTable = latestPanelItemForCell(prev.tables, cellId)
@@ -346,6 +382,8 @@ export function useWorkspace() {
   const stateRef = useRef(state)
   stateRef.current = state
   const runLock = useRef(false)
+  const cancelRequested = useRef(false)
+  const runToken = useRef(0)
 
   const persistable = useMemo(
     () => ({
@@ -1315,6 +1353,10 @@ export function useWorkspace() {
       const kids = codeCellsInOrder(snapshot.cells).filter((item) => item.parentId === id)
       if (kids.length === 0) return
       runLock.current = true
+      cancelRequested.current = false
+      runToken.current += 1
+    cancelRequested.current = false
+    runToken.current += 1
       setState((prev) => ({
         ...prev,
         cells: expandAncestors(
@@ -1328,6 +1370,7 @@ export function useWorkspace() {
       }))
       try {
         for (const kid of kids) {
+          if (cancelRequested.current) break
           const latest = stateRef.current
           const kidLang = resolveCellLanguage(kid, latest.language)
           let result: RunArtifacts
@@ -1361,7 +1404,7 @@ export function useWorkspace() {
               cells: expandAncestors(applied.cells, kid.id),
             }
           })
-          if (result.error) break
+          if (result.error || result.cancelled) break
         }
       } finally {
         // Skipped siblings stay `running` after an early break — clear them.
@@ -1383,6 +1426,8 @@ export function useWorkspace() {
     }
 
     runLock.current = true
+    cancelRequested.current = false
+    runToken.current += 1
     setState((prev) => ({
       ...prev,
       cells: prev.cells.map((item) =>
@@ -1435,6 +1480,8 @@ export function useWorkspace() {
   const runAll = useCallback(async () => {
     if (runLock.current) return
     runLock.current = true
+    cancelRequested.current = false
+    runToken.current += 1
     const snapshot = stateRef.current
     const cells = codeCellsInOrder(snapshot.cells)
     const priorHistory = snapshot.history
@@ -1452,7 +1499,7 @@ export function useWorkspace() {
 
     try {
       if (allProcess) {
-        const { results, stopped } = await runAllOnKernel(
+        const { results, stopped, cancelled } = await runAllOnKernel(
           cells.map((cell, index) => ({
             id: cell.id,
             code: cell.code,
@@ -1476,6 +1523,24 @@ export function useWorkspace() {
           results.forEach((result, index) => {
             const cell = cells[index]
             if (!cell) return
+            if (result.cancelled) {
+              const cancelledRun = buildCancelledConsole({
+                cellId: cell.id,
+                cellName: cell.name,
+                code: cell.code,
+                result,
+                previousConsole: latestPanelItemForCell(consoleEntries, cell.id) ?? null,
+              })
+              consoleEntries = mergePanelAfterRun(
+                consoleEntries,
+                cancelledRun.entry,
+                cancelledRun.reused,
+              )
+              lastConsoleId = cancelledRun.entry.id
+              statusById.set(cell.id, { status: 'idle', env: result.env })
+              consoleExtra.push(`▸ ${cell.name}`, ...cancelledRun.lines)
+              return
+            }
             const previousEntry = [...historyCursor]
               .reverse()
               .find((entry) => entry.cellId === cell.id)
@@ -1511,6 +1576,11 @@ export function useWorkspace() {
             consoleExtra.push(`▸ ${cell.name}`, packaged.consoleEntry.text)
           })
 
+          if (cancelled && !results.some((result) => result.cancelled)) {
+            // Cancel landed between cells — no kernel eval carried the notice.
+            consoleExtra.push(...cancelledBetweenCellsLines(false))
+          }
+
           const last = results[results.length - 1]
           let activePanel = prev.activePanel
           let sidePanelOpen = prev.sidePanelOpen
@@ -1520,7 +1590,7 @@ export function useWorkspace() {
           } else if (last?.table) {
             activePanel = 'data'
             sidePanelOpen = true
-          } else if (last?.error) {
+          } else if (last?.error || cancelled) {
             activePanel = 'console'
             sidePanelOpen = true
           }
@@ -1567,9 +1637,11 @@ export function useWorkspace() {
               lastHistoryIndex >= 0 ? lastHistoryIndex : historyCursor.length - 1,
             consoleLines: [
               ...prev.consoleLines,
-              stopped
-                ? 'Kernel reset. Running all cells in order (stopped on error)…'
-                : 'Kernel reset. Running all cells in order…',
+              cancelled
+                ? 'Kernel reset. Running all cells in order (cancelled)…'
+                : stopped
+                  ? 'Kernel reset. Running all cells in order (stopped on error)…'
+                  : 'Kernel reset. Running all cells in order…',
               ...consoleExtra,
             ].slice(-200),
             activePanel,
@@ -1581,9 +1653,11 @@ export function useWorkspace() {
               }
               const result = results[cells.findIndex((item) => item.id === cell.id)]
               const chunk = result
-                ? result.logs.length
-                  ? result.logs
-                  : [result.error ? `Error: ${result.error}` : '(no output)']
+                ? result.cancelled
+                  ? cancelledConsoleLines(result)
+                  : result.logs.length
+                    ? result.logs
+                    : [result.error ? `Error: ${result.error}` : '(no output)']
                 : []
               return {
                 ...cell,
@@ -1604,7 +1678,8 @@ export function useWorkspace() {
           language: KernelLanguage
           status: Cell['status']
           error?: string
-          historyEntry: HistoryEntry
+          /** Null for a cancelled cell — no new code-history entry. */
+          historyEntry: HistoryEntry | null
           historyReused: boolean
           plot: ReturnType<typeof packageRunOutputs>['plot']
           plotReused: boolean
@@ -1614,6 +1689,7 @@ export function useWorkspace() {
           consoleReused: boolean
           env: RunArtifacts['env']
           logs: string[]
+          cancelled?: boolean
         }
 
         const batches: Batch[] = []
@@ -1622,8 +1698,14 @@ export function useWorkspace() {
         let tableCursor = [...stateRef.current.tables]
         let consoleCursor = [...stateRef.current.consoleEntries]
         let stopped = false
+        let cancelledBetween = false
 
         for (let index = 0; index < cells.length; index += 1) {
+          if (cancelRequested.current) {
+            cancelledBetween = true
+            stopped = true
+            break
+          }
           const cell = cells[index]
           const cellLang = cellLangs[index] ?? snapshot.language
           const previousEntry = [...historyCursor]
@@ -1644,6 +1726,38 @@ export function useWorkspace() {
               env: envForLanguage(stateRef.current.envByLanguage, cellLang),
               error: err instanceof Error ? err.message : String(err),
             }
+          }
+          if (result.cancelled) {
+            const cancelledRun = buildCancelledConsole({
+              cellId: cell.id,
+              cellName: cell.name,
+              code: cell.code,
+              result,
+              previousConsole: latestPanelItemForCell(consoleCursor, cell.id) ?? null,
+            })
+            consoleCursor = mergePanelAfterRun(
+              consoleCursor,
+              cancelledRun.entry,
+              cancelledRun.reused,
+            )
+            batches.push({
+              cellId: cell.id,
+              language: cellLang,
+              status: 'idle',
+              historyEntry: null,
+              historyReused: false,
+              plot: null,
+              plotReused: false,
+              table: null,
+              tableReused: false,
+              consoleEntry: cancelledRun.entry,
+              consoleReused: cancelledRun.reused,
+              env: result.env,
+              logs: cancelledRun.lines,
+              cancelled: true,
+            })
+            stopped = true
+            break
           }
           const packaged = packageRunOutputs({
             cellId: cell.id,
@@ -1695,11 +1809,13 @@ export function useWorkspace() {
           let tables = [...prev.tables]
           let consoleEntries = [...prev.consoleEntries]
           for (const batch of batches) {
-            history = mergeHistoryAfterRun(
-              history,
-              batch.historyEntry,
-              batch.historyReused,
-            )
+            if (batch.historyEntry) {
+              history = mergeHistoryAfterRun(
+                history,
+                batch.historyEntry,
+                batch.historyReused,
+              )
+            }
             plots = mergePanelAfterRun(plots, batch.plot, batch.plotReused)
             tables = mergePanelAfterRun(tables, batch.table, batch.tableReused)
             consoleEntries = mergePanelAfterRun(
@@ -1717,20 +1833,24 @@ export function useWorkspace() {
           } else if (last?.table) {
             activePanel = 'data'
             sidePanelOpen = true
-          } else if (last?.error) {
+          } else if (last?.error || last?.cancelled || cancelledBetween) {
             activePanel = 'console'
             sidePanelOpen = true
           }
 
+          const wasCancelled = cancelledBetween || batches.some((batch) => batch.cancelled)
           const consoleLines = [
             ...prev.consoleLines,
-            stopped
-              ? 'Kernel reset. Running all cells in order (stopped on error)…'
-              : 'Kernel reset. Running all cells in order…',
+            wasCancelled
+              ? 'Kernel reset. Running all cells in order (cancelled)…'
+              : stopped
+                ? 'Kernel reset. Running all cells in order (stopped on error)…'
+                : 'Kernel reset. Running all cells in order…',
             ...batches.flatMap((batch) => {
               const cell = prev.cells.find((item) => item.id === batch.cellId)
               return [`▸ ${cell?.name ?? batch.cellId}`, batch.consoleEntry.text]
             }),
+            ...(cancelledBetween ? cancelledBetweenCellsLines(false) : []),
           ].slice(-200)
 
           const statusById = new Map(batches.map((batch) => [batch.cellId, batch]))
@@ -1746,8 +1866,9 @@ export function useWorkspace() {
             ? consoleEntries.filter((entry) => entry.cellId === lastCellId)
             : []
 
-          const lastHistoryIndex = last
-            ? history.findIndex((entry) => entry.id === last.historyEntry.id)
+          const lastHistoryId = last?.historyEntry?.id
+          const lastHistoryIndex = lastHistoryId
+            ? history.findIndex((entry) => entry.id === lastHistoryId)
             : history.length - 1
 
           const envState = withLanguageEnvBatch(
@@ -1805,6 +1926,32 @@ export function useWorkspace() {
       }))
     } finally {
       runLock.current = false
+    }
+  }, [])
+
+  /**
+   * Stop the running cell / run-all. Process kernels are interrupted on the host
+   * (SIGINT, else kill + respawn); multi-cell runs also stop before the next cell.
+   * Retries briefly when Stop beats the eval request to the host.
+   */
+  const cancelRun = useCallback(async () => {
+    if (!runLock.current) return
+    cancelRequested.current = true
+    const token = runToken.current
+    for (const delay of [0, ...CANCEL_RETRY_DELAYS_MS]) {
+      if (delay) await new Promise((resolve) => setTimeout(resolve, delay))
+      if (!runLock.current || runToken.current !== token) return
+      try {
+        const outcome = await interruptKernel()
+        if (outcome.interrupted) return
+      } catch (err) {
+        const message = err instanceof Error ? err.message : String(err)
+        setState((prev) => ({
+          ...prev,
+          consoleLines: [...prev.consoleLines, `Cancel failed: ${message}`].slice(-200),
+        }))
+        return
+      }
     }
   }, [])
 
@@ -2348,6 +2495,8 @@ export function useWorkspace() {
     selectProjectFile,
     runCell,
     runAll,
+    cancelRun,
+    isRunning: state.cells.some((cell) => cell.status === 'running'),
     resetKernel,
     setHistoryIndex,
     restoreHistoryCode,

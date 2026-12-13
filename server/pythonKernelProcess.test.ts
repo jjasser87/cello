@@ -90,3 +90,131 @@ describe('PythonKernelProcess', () => {
     }
   })
 })
+
+const SPIN = 'import time\nwhile True:\n    time.sleep(0.01)'
+
+async function untilBusy(kernel: PythonKernelProcess) {
+  for (let i = 0; i < 200 && !kernel.evals.busy; i += 1) {
+    await new Promise((resolve) => setTimeout(resolve, 10))
+  }
+  assert.equal(kernel.evals.busy, true)
+  // Let the worker actually enter the user code before signalling.
+  await new Promise((resolve) => setTimeout(resolve, 150))
+}
+
+describe('PythonKernelProcess interrupt', () => {
+  it('cancels a running eval with SIGINT and keeps the namespace', {
+    skip: process.platform === 'win32',
+  }, async () => {
+    const kernel = new PythonKernelProcess(resolvePythonKernelPaths())
+    try {
+      await kernel.eval('keep = 41', 'c0')
+      const running = kernel.eval(SPIN, 'c1')
+      await untilBusy(kernel)
+      const outcome = await kernel.interrupt()
+      assert.equal(outcome.method, 'sigint')
+      assert.equal(outcome.interrupted, true)
+      assert.equal(outcome.restarted, false)
+
+      const result = await running
+      assert.equal(result.cancelled, true)
+      assert.equal(result.restarted, undefined)
+      assert.equal(result.error, undefined)
+      assert.ok(result.env.some((b) => b.name === 'keep'))
+      assert.equal(kernel.evals.busy, false)
+
+      const next = await kernel.eval('keep + 1', 'c2')
+      assert.equal(next.error, undefined)
+      assert.equal(next.cancelled, undefined)
+      assert.ok(next.logs.some((line) => line.includes('42')))
+    } finally {
+      kernel.stop()
+    }
+  })
+
+  it('is a no-op when idle', async () => {
+    const kernel = new PythonKernelProcess(resolvePythonKernelPaths())
+    try {
+      await kernel.eval('1', 'c0')
+      const outcome = await kernel.interrupt()
+      assert.equal(outcome.interrupted, false)
+      assert.equal(outcome.method, 'none')
+      const next = await kernel.eval('2 + 2', 'c1')
+      assert.equal(next.error, undefined)
+    } finally {
+      kernel.stop()
+    }
+  })
+
+  it('kills and respawns when the code swallows SIGINT, then runs the next cell', {
+    skip: process.platform === 'win32',
+  }, async () => {
+    const kernel = new PythonKernelProcess(resolvePythonKernelPaths())
+    const stubborn =
+      'import time\nwhile True:\n    try:\n        time.sleep(0.01)\n    except BaseException:\n        pass'
+    try {
+      await kernel.eval('lost = 1', 'c0')
+      const running = kernel.eval(stubborn, 'c1')
+      await untilBusy(kernel)
+      const outcome = await kernel.interrupt({ graceMs: 300 })
+      assert.equal(outcome.method, 'restart')
+      assert.equal(outcome.restarted, true)
+
+      const result = await running
+      assert.equal(result.cancelled, true)
+      assert.equal(result.restarted, true)
+      assert.deepEqual(result.env, [])
+
+      const next = await kernel.eval('"lost" in globals()', 'c2')
+      assert.equal(next.error, undefined, next.error)
+      assert.ok(next.logs.some((line) => line.includes('False')))
+      assert.equal(kernel.status().available, true)
+    } finally {
+      kernel.stop()
+    }
+  })
+
+  it('uses kill + respawn on Windows semantics (no SIGINT)', async () => {
+    const kernel = new PythonKernelProcess(resolvePythonKernelPaths())
+    try {
+      const running = kernel.eval(SPIN, 'c1')
+      await untilBusy(kernel)
+      const outcome = await kernel.interrupt({ platform: 'win32' })
+      assert.equal(outcome.method, 'restart')
+      const result = await running
+      assert.equal(result.cancelled, true)
+      assert.equal(result.restarted, true)
+      const next = await kernel.eval('1 + 1', 'c2')
+      assert.equal(next.error, undefined, next.error)
+    } finally {
+      kernel.stop()
+    }
+  })
+
+  it('stops run-all after a cancelled cell', {
+    skip: process.platform === 'win32',
+  }, async () => {
+    const kernel = new PythonKernelProcess(resolvePythonKernelPaths())
+    try {
+      const batch = kernel.runAll([
+        { id: 'a', code: 'a = 1' },
+        { id: 'b', code: SPIN },
+        { id: 'c', code: 'c = 3' },
+      ])
+      for (let i = 0; i < 300; i += 1) {
+        if (kernel.evals.busy) {
+          await new Promise((resolve) => setTimeout(resolve, 200))
+          const outcome = await kernel.interrupt()
+          if (outcome.interrupted) break
+        }
+        await new Promise((resolve) => setTimeout(resolve, 20))
+      }
+      const { results, stopped } = await batch
+      assert.equal(stopped, true)
+      assert.equal(results.length, 2)
+      assert.equal(results[1].cancelled, true)
+    } finally {
+      kernel.stop()
+    }
+  })
+})

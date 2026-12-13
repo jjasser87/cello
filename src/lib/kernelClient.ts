@@ -38,6 +38,8 @@ interface ApiRunResult {
   } | null
   env?: { name: string; kind: string; preview: string; detail?: unknown }[]
   error?: string
+  cancelled?: boolean
+  restarted?: boolean
 }
 
 function toArtifacts(raw: ApiRunResult, cellId: string): RunArtifacts {
@@ -86,6 +88,8 @@ function toArtifacts(raw: ApiRunResult, cellId: string): RunArtifacts {
     table,
     env,
     error: raw.error?.trim() || undefined,
+    ...(raw.cancelled ? { cancelled: true } : {}),
+    ...(raw.restarted ? { restarted: true } : {}),
   }
 }
 
@@ -250,7 +254,7 @@ export async function resetRKernel(): Promise<RunArtifacts> {
 
 export async function runAllOnKernel(
   cells: { id: string; code: string; language?: 'r' | 'python' | 'julia' }[],
-): Promise<{ results: RunArtifacts[]; stopped: boolean }> {
+): Promise<{ results: RunArtifacts[]; stopped: boolean; cancelled: boolean }> {
   const res = await fetch('/api/kernel/run-all', {
     method: 'POST',
     headers: kernelRequestHeaders(true),
@@ -265,12 +269,49 @@ export async function runAllOnKernel(
   const body = (await parseResponse(res)) as {
     results?: ApiRunResult[]
     stopped?: boolean
+    cancelled?: boolean
     error?: string
   }
   const results = Array.isArray(body.results)
     ? body.results.map((item, index) => toArtifacts(item, cells[index]?.id ?? ''))
     : []
-  return { results, stopped: Boolean(body.stopped) }
+  return {
+    results,
+    stopped: Boolean(body.stopped),
+    cancelled: Boolean(body.cancelled) || results.some((result) => result.cancelled),
+  }
+}
+
+export interface KernelInterruptResult {
+  /** An eval was running and has been cancelled. */
+  interrupted: boolean
+  /** The kernel was killed and respawned — Env variables are gone. */
+  restarted: boolean
+  method: 'sigint' | 'restart' | 'none'
+  language: 'r' | 'python' | 'julia' | null
+  message: string
+}
+
+/**
+ * Stop the running eval on the host (SIGINT where possible, else kill + respawn).
+ * Same HTTP path on the Vite dev server and the Electron kernel host.
+ */
+export async function interruptKernel(
+  language?: 'r' | 'python' | 'julia',
+): Promise<KernelInterruptResult> {
+  const res = await fetch('/api/kernel/interrupt', {
+    method: 'POST',
+    headers: kernelRequestHeaders(true),
+    body: JSON.stringify(language ? { language } : {}),
+  })
+  const body = (await parseResponse(res)) as unknown as Partial<KernelInterruptResult>
+  return {
+    interrupted: Boolean(body.interrupted),
+    restarted: Boolean(body.restarted),
+    method: body.method ?? 'none',
+    language: body.language ?? null,
+    message: typeof body.message === 'string' ? body.message : '',
+  }
 }
 
 /** @deprecated Prefer runAllOnKernel */

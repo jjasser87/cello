@@ -20,6 +20,7 @@ Cello is a minimalist, cell-based development environment. The main window stays
 - Native table capture: R `data.frame` / tibble / `matrix`, Python list-of-dicts (and pandas DataFrame when installed), Julia `Vector{Dict}` / `NamedTuple` rows, plus `cello.table`
 - Plot + data panels auto-expand when a cell produces them
 - **History** stays in panel drop-downs only (no separate History helper): **Cells** browses prior cell source; **Plot / Console / Data** keep their own prior outputs. Browse restores the producing code and highlights added/removed/changed lines in the editor vs the prior editor content; **Revert** also deletes newer entries
+- Cancel a running cell: Stop button in the cell toolbar, **⌘/Ctrl+.**, or palette **Stop running cell**. R / Python / Julia are interrupted with SIGINT (3 s grace); if the worker ignores it — or on Windows — the kernel process is killed and respawned, Env is cleared and the Console says so. JS cells run synchronously and can't be interrupted.
 - Command palette / settings entry via ⌘/Ctrl+Shift+P (panels, Explain cell, run, language, prefs stub)
 - Compact cell nav under the editor: prev/next + Alt+↑/↓ (palette Navigate commands too)
 - **Files** ribbon panel — real disk tree when a folder project is open; New / Save / **Open folder** / Open `.cello` from the command palette

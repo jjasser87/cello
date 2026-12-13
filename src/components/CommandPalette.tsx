@@ -30,6 +30,7 @@ export type CommandId =
   | 'toggle-explain'
   | 'run'
   | 'run-all'
+  | 'cancel-run'
   | 'reset'
   | 'toggle-language'
   | 'toggle-cell-language'
@@ -98,6 +99,12 @@ function buildCommands(language: KernelLanguage): CommandItem[] {
     {
       id: 'run-all',
       label: 'Run all cells',
+      group: 'Kernel',
+    },
+    {
+      id: 'cancel-run',
+      label: 'Stop running cell',
+      hint: '⌘/Ctrl+.',
       group: 'Kernel',
     },
     {

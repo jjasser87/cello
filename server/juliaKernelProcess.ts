@@ -6,6 +6,16 @@ import { fileURLToPath } from 'node:url'
 import { findJulia } from './findJulia.ts'
 import type { ProcessKernel, ProcessKernelStatus } from './kernelContract.ts'
 import {
+  EvalTracker,
+  KernelInterruptedError,
+  cancelledResult,
+  killProcessTree,
+  runInterrupt,
+  type InterruptOptions,
+  type InterruptOutcome,
+} from './kernelInterrupt.ts'
+import {
+  isInterruptedReply,
   normalizeCompletions,
   normalizeResult,
   type KernelCompleteResult,
@@ -203,6 +213,9 @@ export class JuliaKernelProcess implements ProcessKernel {
   private bootHandler: ((msg: Record<string, unknown>) => void) | null = null
   /** Successful evals since last start — drives first-eval grace timeout. */
   private evalsCompleted = 0
+  private starting: Promise<void> | null = null
+  readonly language = 'julia' as const
+  readonly evals = new EvalTracker()
 
   constructor(paths: JuliaKernelPaths) {
     this.paths = paths
@@ -281,7 +294,12 @@ export class JuliaKernelProcess implements ProcessKernel {
     }
     // Prior boot failures clear `child`/`ready` in cleanup; allow a fresh start
     // instead of permanently sticky unavailableReason.
-    await this.start()
+    if (!this.starting) {
+      this.starting = this.start().finally(() => {
+        this.starting = null
+      })
+    }
+    await this.starting
   }
 
   private async start(): Promise<void> {
@@ -417,6 +435,8 @@ export class JuliaKernelProcess implements ProcessKernel {
       child.on('close', (code) => {
         clearTimeout(absoluteTimer)
         clearTimeout(idleTimer)
+        // A restarted kernel already owns a newer child — don't clobber it.
+        if (this.child !== null && this.child !== child) return
         const detail = describeJuliaWorkerExit(code, stderr)
         if (!this.suppressExitReason) {
           this.lastError = detail
@@ -503,20 +523,61 @@ export class JuliaKernelProcess implements ProcessKernel {
   async eval(code: string, cellId: string): Promise<KernelRunResult> {
     await this.ensureStarted()
     const timeoutMs = juliaEvalTimeoutMs(this.evalsCompleted)
-    const msg = await this.send(
+    const run = this.evals.begin()
+    try {
+      const msg = await this.send(
+        {
+          op: 'eval',
+          id: createId(),
+          code: normalizeJuliaSource(code),
+          cellId,
+        },
+        timeoutMs,
+      )
+      const result = normalizeResult(msg)
+      // Count completed attempts (including soft errors) — grace is about JIT
+      // residual, not about success. Hard send() failures throw before here.
+      this.evalsCompleted += 1
+      if (isInterruptedReply(msg)) return cancelledResult(result, false)
+      return result
+    } catch (err) {
+      if (run.cancelRequested) return cancelledResult(null, true)
+      throw err
+    } finally {
+      run.end()
+    }
+  }
+
+  /** Cancel the running eval: SIGINT first, kill + respawn as the fallback. */
+  interrupt(options?: InterruptOptions): Promise<InterruptOutcome> {
+    return runInterrupt(
       {
-        op: 'eval',
-        id: createId(),
-        code: normalizeJuliaSource(code),
-        cellId,
+        language: this.language,
+        evals: this.evals,
+        sendSigint: () => this.child?.kill('SIGINT') ?? false,
+        restart: () => this.restartForInterrupt(),
       },
-      timeoutMs,
+      options,
     )
-    const result = normalizeResult(msg)
-    // Count completed attempts (including soft errors) — grace is about JIT
-    // residual, not about success. Hard send() failures throw before here.
-    this.evalsCompleted += 1
-    return result
+  }
+
+  private restartForInterrupt() {
+    const child = this.child
+    this.rejectPending(new KernelInterruptedError())
+    this.suppressExitReason = true
+    this.cleanupChild()
+    if (child) killProcessTree(child)
+    void this.ensureStarted().catch(() => {
+      /* status surfaces the reason */
+    })
+  }
+
+  private rejectPending(err: Error) {
+    for (const [, pending] of this.pending) {
+      clearTimeout(pending.timer)
+      pending.reject(err)
+    }
+    this.pending.clear()
   }
 
   async reset(): Promise<KernelRunResult> {
@@ -541,15 +602,20 @@ export class JuliaKernelProcess implements ProcessKernel {
 
   async runAll(
     cells: { id: string; code: string }[],
+    shouldStop: () => boolean = () => false,
   ): Promise<{ results: KernelRunResult[]; stopped: boolean }> {
     await this.ensureStarted()
     await this.reset()
     const results: KernelRunResult[] = []
     let stopped = false
     for (const cell of cells) {
+      if (shouldStop()) {
+        stopped = true
+        break
+      }
       const result = await this.eval(cell.code, cell.id)
       results.push(result)
-      if (result.error) {
+      if (result.error || result.cancelled) {
         stopped = true
         break
       }
@@ -562,6 +628,7 @@ export class JuliaKernelProcess implements ProcessKernel {
       this.suppressExitReason = true
       this.child.kill('SIGTERM')
       this.cleanupChild()
+      this.rejectPending(new Error('Julia kernel stopped'))
     }
   }
 }
