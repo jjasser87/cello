@@ -17,6 +17,7 @@ import {
   visibleCells,
 } from '../../lib/cellGroups'
 import { resolveEnvDisplayLanguage } from '../../lib/envByLanguage'
+import { countDiscardedByTruncate } from '../../lib/panelRestore'
 import { languageLabel } from '../../lib/script'
 import { useOverflowFade } from '../../hooks/useOverflowFade'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
@@ -286,6 +287,9 @@ function CodeHistoryBar({ api }: SidePanelProps) {
     })
     .reverse()
 
+  const discardCount = countDiscardedByTruncate(cellHistory, entry.cellId, entry.id)
+  const canRevert = discardCount > 0
+
   return (
     <PanelHistorySelect
       ariaLabel="Code history for this cell"
@@ -296,10 +300,12 @@ function CodeHistoryBar({ api }: SidePanelProps) {
         if (globalIndex >= 0) setHistoryIndex(globalIndex)
       }}
       onRevert={() => revertCodeHistory(entry.id)}
-      canRevert={localIndex >= 0 && localIndex < cellHistory.length - 1}
+      canRevert={canRevert}
+      discardCount={discardCount}
+      seriesKind="code"
       revertTitle={
-        localIndex >= 0 && localIndex < cellHistory.length - 1
-          ? 'Restore this source and delete every newer code history entry for this cell'
+        canRevert
+          ? `Restore this source and delete ${discardCount} newer code history ${discardCount === 1 ? 'entry' : 'entries'} for this cell`
           : 'Already at the latest code version'
       }
     />
@@ -338,7 +344,7 @@ function resolveCellPlots(api: WorkspaceApi) {
 
 function PlotHistoryBar({ api }: SidePanelProps) {
   const { setActivePlotId, revertPlotHistory } = api
-  const { cellPlots, plot, localIndex } = resolveCellPlots(api)
+  const { cellPlots, plot } = resolveCellPlots(api)
   if (!plot || cellPlots.length === 0) return null
 
   const options = cellPlots
@@ -348,6 +354,9 @@ function PlotHistoryBar({ api }: SidePanelProps) {
     }))
     .reverse()
 
+  const discardCount = countDiscardedByTruncate(cellPlots, plot.cellId, plot.id)
+  const canRevert = discardCount > 0
+
   return (
     <PanelHistorySelect
       ariaLabel="Plot history for this cell"
@@ -355,10 +364,12 @@ function PlotHistoryBar({ api }: SidePanelProps) {
       value={plot.id}
       onSelect={setActivePlotId}
       onRevert={() => revertPlotHistory(plot.id)}
-      canRevert={localIndex >= 0 && localIndex < cellPlots.length - 1}
+      canRevert={canRevert}
+      discardCount={discardCount}
+      seriesKind="plot"
       revertTitle={
-        localIndex >= 0 && localIndex < cellPlots.length - 1
-          ? 'Restore this plot’s code and delete every newer plot for this cell'
+        canRevert
+          ? `Restore this plot’s code and delete ${discardCount} newer ${discardCount === 1 ? 'plot' : 'plots'} for this cell`
           : 'Already at the latest plot'
       }
     />
@@ -659,7 +670,7 @@ function resolveCellTables(api: WorkspaceApi) {
 
 function DataHistoryBar({ api }: SidePanelProps) {
   const { setActiveTableId, revertTableHistory } = api
-  const { cellTables, table, localIndex } = resolveCellTables(api)
+  const { cellTables, table } = resolveCellTables(api)
   if (!table || cellTables.length === 0) return null
 
   const options = cellTables
@@ -674,6 +685,9 @@ function DataHistoryBar({ api }: SidePanelProps) {
     }))
     .reverse()
 
+  const discardCount = countDiscardedByTruncate(cellTables, table.cellId, table.id)
+  const canRevert = discardCount > 0
+
   return (
     <PanelHistorySelect
       ariaLabel="Data history for this cell"
@@ -681,10 +695,12 @@ function DataHistoryBar({ api }: SidePanelProps) {
       value={table.id}
       onSelect={setActiveTableId}
       onRevert={() => revertTableHistory(table.id)}
-      canRevert={localIndex >= 0 && localIndex < cellTables.length - 1}
+      canRevert={canRevert}
+      discardCount={discardCount}
+      seriesKind="data"
       revertTitle={
-        localIndex >= 0 && localIndex < cellTables.length - 1
-          ? 'Restore this table’s code and delete every newer table for this cell'
+        canRevert
+          ? `Restore this table’s code and delete ${discardCount} newer ${discardCount === 1 ? 'table' : 'tables'} for this cell`
           : 'Already at the latest table'
       }
     />
@@ -860,7 +876,7 @@ function resolveCellConsole(api: WorkspaceApi) {
 
 function ConsoleHistoryBar({ api }: SidePanelProps) {
   const { setActiveConsoleId, revertConsoleHistory } = api
-  const { cellRuns, entry, localIndex } = resolveCellConsole(api)
+  const { cellRuns, entry } = resolveCellConsole(api)
   if (!entry || cellRuns.length === 0) return null
 
   const options = cellRuns
@@ -879,6 +895,9 @@ function ConsoleHistoryBar({ api }: SidePanelProps) {
     })
     .reverse()
 
+  const discardCount = countDiscardedByTruncate(cellRuns, entry.cellId, entry.id)
+  const canRevert = discardCount > 0
+
   return (
     <PanelHistorySelect
       ariaLabel="Console history for this cell"
@@ -886,10 +905,12 @@ function ConsoleHistoryBar({ api }: SidePanelProps) {
       value={entry.id}
       onSelect={setActiveConsoleId}
       onRevert={() => revertConsoleHistory(entry.id)}
-      canRevert={localIndex >= 0 && localIndex < cellRuns.length - 1}
+      canRevert={canRevert}
+      discardCount={discardCount}
+      seriesKind="console"
       revertTitle={
-        localIndex >= 0 && localIndex < cellRuns.length - 1
-          ? 'Restore this run’s code and delete every newer console run for this cell'
+        canRevert
+          ? `Restore this run’s code and delete ${discardCount} newer console ${discardCount === 1 ? 'run' : 'runs'} for this cell`
           : 'Already at the latest run'
       }
     />

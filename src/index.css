@@ -4209,3 +4209,35 @@ body.is-editor-resizing input {
   opacity: 0.45;
   cursor: not-allowed;
 }
+
+/* —— Confirm dialog (history revert, etc.) —— */
+.confirm-dialog {
+  max-width: min(92vw, 26rem);
+  max-height: min(70vh, 20rem);
+}
+
+.confirm-dialog-body {
+  gap: 0.85rem;
+}
+
+.confirm-dialog-message {
+  margin: 0;
+  color: var(--ink-soft);
+  font-family: var(--font-ui);
+  font-size: 0.88rem;
+  line-height: 1.45;
+}
+
+.confirm-dialog-actions {
+  margin-top: 0.15rem;
+}
+
+.confirm-dialog-actions .palette-pref-action.is-danger {
+  color: var(--bg);
+  background: color-mix(in srgb, var(--wood) 88%, #6b2e12);
+  border-color: transparent;
+}
+
+.confirm-dialog-actions .palette-pref-action.is-danger:hover {
+  background: color-mix(in srgb, var(--wood) 72%, #4a1f0c);
+}

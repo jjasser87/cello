@@ -3,6 +3,8 @@ import { describe, it } from 'node:test'
 import {
   applyCodeHistoryRevert,
   applyTypedHistoryRevert,
+  countDiscardedByTruncate,
+  historyRevertConfirmCopy,
   restoreCellCode,
   sourceCodeForConsole,
   sourceCodeForPlot,
@@ -296,6 +298,40 @@ describe('truncateCellSeries / revert', () => {
       ['h1', 'h2', 'h3'],
     )
     assert.equal(next.historyIndex, 2)
+  })
+
+  it('countDiscardedByTruncate reports how many newer entries Revert would drop', () => {
+    const items = [
+      { id: 'a1', cellId: 'a', timestamp: 1 },
+      { id: 'b1', cellId: 'b', timestamp: 2 },
+      { id: 'a2', cellId: 'a', timestamp: 3 },
+      { id: 'a3', cellId: 'a', timestamp: 4 },
+    ]
+    assert.equal(countDiscardedByTruncate(items, 'a', 'a1'), 2)
+    assert.equal(countDiscardedByTruncate(items, 'a', 'a2'), 1)
+    assert.equal(countDiscardedByTruncate(items, 'a', 'a3'), 0)
+    assert.equal(countDiscardedByTruncate(items, 'a', 'missing'), 0)
+  })
+
+  it('countDiscardedByTruncate respects newest-first chronological order', () => {
+    const items = [
+      { id: 'a3', cellId: 'a', timestamp: 3 },
+      { id: 'a2', cellId: 'a', timestamp: 2 },
+      { id: 'a1', cellId: 'a', timestamp: 1 },
+    ]
+    assert.equal(countDiscardedByTruncate(items, 'a', 'a2'), 1)
+    assert.equal(countDiscardedByTruncate(items, 'a', 'a1'), 2)
+    assert.equal(countDiscardedByTruncate(items, 'a', 'a3'), 0)
+  })
+
+  it('historyRevertConfirmCopy names the discard count and series kind', () => {
+    const one = historyRevertConfirmCopy('code', 1)
+    assert.match(one.body, /1 newer code history entry/)
+    assert.equal(one.confirmLabel, 'Revert')
+    const many = historyRevertConfirmCopy('plot', 3)
+    assert.match(many.body, /3 newer plots/)
+    assert.match(historyRevertConfirmCopy('data', 2).body, /2 newer tables/)
+    assert.match(historyRevertConfirmCopy('console', 1).body, /1 newer console run/)
   })
 
   it('applyTypedHistoryRevert truncates plot series and restores stamped code', () => {

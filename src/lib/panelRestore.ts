@@ -62,6 +62,51 @@ export function truncateCellSeries<T extends TimedSeriesItem>(
   return items.filter((item) => item.cellId !== cellId || keepIds.has(item.id))
 }
 
+/**
+ * How many entries for `cellId` would be deleted by truncate-forward to
+ * `keepId` (newer than the selected point). Zero when keepId is already tip
+ * or missing.
+ */
+export function countDiscardedByTruncate<T extends TimedSeriesItem>(
+  items: T[],
+  cellId: string,
+  keepId: string,
+): number {
+  const cellItems = items.filter((item) => item.cellId === cellId)
+  if (!cellItems.some((item) => item.id === keepId)) return 0
+  const kept = truncateCellSeries(items, cellId, keepId).filter(
+    (item) => item.cellId === cellId,
+  )
+  return Math.max(0, cellItems.length - kept.length)
+}
+
+export type HistorySeriesKind = 'code' | 'plot' | 'data' | 'console'
+
+const HISTORY_DISCARD_NOUN: Record<
+  HistorySeriesKind,
+  { singular: string; plural: string }
+> = {
+  code: { singular: 'code history entry', plural: 'code history entries' },
+  plot: { singular: 'plot', plural: 'plots' },
+  data: { singular: 'table', plural: 'tables' },
+  console: { singular: 'console run', plural: 'console runs' },
+}
+
+/** Copy for the Revert confirmation when newer history would be deleted. */
+export function historyRevertConfirmCopy(
+  kind: HistorySeriesKind,
+  discardCount: number,
+): { title: string; body: string; confirmLabel: string } {
+  const noun = HISTORY_DISCARD_NOUN[kind]
+  const label =
+    discardCount === 1 ? `1 newer ${noun.singular}` : `${discardCount} newer ${noun.plural}`
+  return {
+    title: 'Revert history?',
+    body: `Restore this point and permanently remove ${label}. This cannot be undone.`,
+    confirmLabel: 'Revert',
+  }
+}
+
 /** Drop plot / table / console priors for a cell whose historyId was discarded. */
 export function dropArtifactsForDiscardedHistory<
   T extends { cellId: string; historyId?: string; id: string },
