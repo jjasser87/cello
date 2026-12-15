@@ -239,6 +239,11 @@ export default function App() {
         void api.runAll()
         return
       }
+      if (id === 'cancel-run') {
+        setPaletteOpen(false)
+        void api.cancelRun()
+        return
+      }
       if (id === 'reset') {
         setPaletteOpen(false)
         void api.resetKernel()
@@ -308,6 +313,13 @@ export default function App() {
       if (mod && !event.shiftKey && (event.key === 'f' || event.key === 'F')) {
         event.preventDefault()
         api.setPanel('find')
+        return
+      }
+
+      // ⌘/Ctrl+. — stop the running cell (also while typing in the editor).
+      if (mod && !event.shiftKey && !event.altKey && event.key === '.') {
+        event.preventDefault()
+        void api.cancelRun()
         return
       }
 
@@ -450,6 +462,16 @@ export default function App() {
                   aria-label={activeIsGroup ? 'Run stage' : 'Run cell'}
                 >
                   ▶
+                </button>
+                <button
+                  type="button"
+                  className="tool-icon stop"
+                  onClick={() => void api.cancelRun()}
+                  disabled={!api.isRunning}
+                  title="Stop run (⌘/Ctrl+.)"
+                  aria-label="Stop run"
+                >
+                  ■
                 </button>
                 <button
                   type="button"

@@ -168,7 +168,7 @@ export interface ConsoleEntry {
   cellId: string
   text: string
   timestamp: number
-  status: 'ok' | 'error'
+  status: 'ok' | 'error' | 'cancelled'
   sourceCode: string
   historyId?: string
 }

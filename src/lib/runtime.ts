@@ -9,6 +9,10 @@ export interface RunArtifacts {
   table: DataTable | null
   env: EnvBinding[]
   error?: string
+  /** The user stopped this run (Stop / Cancel); not an error. */
+  cancelled?: boolean
+  /** The kernel process was restarted to cancel — Env variables were lost. */
+  restarted?: boolean
 }
 
 type SharedBag = Record<string, unknown>

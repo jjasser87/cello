@@ -866,7 +866,12 @@ function ConsoleHistoryBar({ api }: SidePanelProps) {
   const options = cellRuns
     .map((item, index) => {
       const preview = item.text.trim().split('\n')[0]?.slice(0, 28) || '(no output)'
-      const detail = item.status === 'error' ? `err · ${preview}` : preview
+      const detail =
+        item.status === 'error'
+          ? `err · ${preview}`
+          : item.status === 'cancelled'
+            ? `cancelled · ${preview}`
+            : preview
       return {
         id: item.id,
         label: historyOptionLabel(index, cellRuns.length, item.timestamp, detail),
@@ -905,6 +910,7 @@ function ConsolePanel({ api }: SidePanelProps) {
         <div className="muted">
           Run {localIndex + 1} / {cellRuns.length} · {formatPanelTimestamp(entry.timestamp)}
           {entry.status === 'error' ? ' · error' : ''}
+          {entry.status === 'cancelled' ? ' · cancelled' : ''}
         </div>
       </div>
       <pre className="console-full">{entry.text}</pre>

@@ -201,7 +201,8 @@ function parseConsoleEntry(raw: unknown): ConsoleEntry | null {
     cellId: raw.cellId,
     text: raw.text,
     timestamp: raw.timestamp,
-    status: raw.status === 'error' ? 'error' : 'ok',
+    status:
+      raw.status === 'error' ? 'error' : raw.status === 'cancelled' ? 'cancelled' : 'ok',
     sourceCode: typeof raw.sourceCode === 'string' ? raw.sourceCode : '',
     historyId: typeof raw.historyId === 'string' ? raw.historyId : undefined,
   }

@@ -1222,6 +1222,7 @@ run_eval <- function(req) {
   code <- normalize_source(if (is.null(req$code)) "" else req$code)
 
   err <- NULL
+  interrupted <- FALSE
   output_lines <- character(0)
   plot_file <- NULL
   previous_hooks <- NULL
@@ -1260,6 +1261,10 @@ run_eval <- function(req) {
         },
         type = "output"
       )
+    },
+    interrupt = function(i) {
+      interrupted <<- TRUE
+      append_log("Interrupted")
     },
     error = function(e) {
       err <<- conditionMessage(e)
@@ -1315,7 +1320,8 @@ run_eval <- function(req) {
     plot = plot,
     table = table,
     env = snapshot_env(),
-    error = err
+    error = err,
+    interrupted = interrupted
   )
 }
 
@@ -1336,7 +1342,12 @@ local({
   on.exit(try(close(stdin_con), silent = TRUE), add = TRUE)
 
   repeat {
-    line <- readLines(stdin_con, n = 1L, warn = FALSE, encoding = "UTF-8")
+    # A late SIGINT (eval already finished) must not unwind the request loop.
+    line <- tryCatch(
+      readLines(stdin_con, n = 1L, warn = FALSE, encoding = "UTF-8"),
+      interrupt = function(i) NA_character_
+    )
+    if (length(line) == 1L && is.na(line)) next
     if (length(line) == 0L) break
     # Defend against BOM on the first protocol line (some Windows pipes).
     if (identical(substr(line, 1L, 1L), "\ufeff")) {
@@ -1420,6 +1431,18 @@ local({
     if (identical(req$op, "eval")) {
       result <- tryCatch(
         run_eval(req),
+        interrupt = function(i) {
+          list(
+            type = "result",
+            id = req$id,
+            logs = as.list(.cello_state$logs),
+            plot = .cello_state$plot,
+            table = .cello_state$table,
+            env = snapshot_env(),
+            error = NULL,
+            interrupted = TRUE
+          )
+        },
         error = function(e) {
           list(
             type = "result",

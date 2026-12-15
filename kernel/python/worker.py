@@ -13,6 +13,7 @@ import io
 import json
 import os
 import re
+import signal
 import sys
 import time
 import traceback
@@ -819,6 +820,7 @@ def run_eval(req: dict[str, Any]) -> dict[str, Any]:
     code = str(req.get("code") or "")
     cell_id = str(req.get("cellId") or "")
     err: str | None = None
+    interrupted = False
     before = snapshot_tabular_env()
     visible: Any = None
 
@@ -857,6 +859,9 @@ def run_eval(req: dict[str, Any]) -> dict[str, Any]:
                     append_log(repr(visible))
             else:
                 exec(compile(tree, "<cello>", "exec"), USER_NS, USER_NS)
+        except KeyboardInterrupt:
+            interrupted = True
+            append_log("KeyboardInterrupt")
         except Exception:
             err = traceback.format_exc(limit=8).rstrip()
     finally:
@@ -889,6 +894,7 @@ def run_eval(req: dict[str, Any]) -> dict[str, Any]:
         "table": table,
         "env": snapshot_env(),
         "error": err,
+        "interrupted": interrupted,
     }
 
 
@@ -927,6 +933,8 @@ def handle_cwd(req: dict[str, Any]) -> dict[str, Any]:
 
 
 def main() -> None:
+    # The host may inherit SIGINT=ignore (nohup / background launch); Cancel needs it live.
+    signal.signal(signal.SIGINT, signal.default_int_handler)
     reset_user_ns()
     version = f"{sys.version_info.major}.{sys.version_info.minor}.{sys.version_info.micro}"
     emit({"type": "ready", "language": "python", "version": version})
@@ -934,7 +942,11 @@ def main() -> None:
     # Binary-safe line reads so Windows code pages do not reinterpret NDJSON.
     stdin = sys.stdin.buffer
     while True:
-        raw = stdin.readline()
+        try:
+            raw = stdin.readline()
+        except KeyboardInterrupt:
+            # Late SIGINT after an eval finished — nothing to cancel.
+            continue
         if not raw:
             break
         try:
@@ -1001,6 +1013,19 @@ def main() -> None:
         if op == "eval":
             try:
                 emit(run_eval(req))
+            except KeyboardInterrupt:
+                emit(
+                    {
+                        "type": "result",
+                        "id": req.get("id"),
+                        "logs": list(STATE["logs"]),
+                        "plot": STATE["plot"],
+                        "table": STATE["table"],
+                        "env": snapshot_env(),
+                        "error": None,
+                        "interrupted": True,
+                    }
+                )
             except Exception as exc:
                 emit(
                     {

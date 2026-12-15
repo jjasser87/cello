@@ -19,6 +19,16 @@ import {
   type ProcessKernelLanguage,
 } from './kernelContract.ts'
 import {
+  EvalTracker,
+  KernelInterruptedError,
+  cancelledResult,
+  killProcessTree,
+  runInterrupt,
+  type InterruptOptions,
+  type InterruptOutcome,
+} from './kernelInterrupt.ts'
+import {
+  isInterruptedReply,
   normalizeCompletions,
   normalizeResult,
   type KernelCompleteResult,
@@ -168,6 +178,9 @@ class RKernelProcess {
   /** When true, ignore exit reason from an intentional stop/reconfigure. */
   private suppressExitReason = false
   private readonly paths: KernelPaths
+  private starting: Promise<void> | null = null
+  readonly language = 'r' as const
+  readonly evals = new EvalTracker()
 
   constructor(paths: KernelPaths) {
     this.paths = paths
@@ -257,7 +270,12 @@ class RKernelProcess {
       await this.ready
       return
     }
-    await this.start()
+    if (!this.starting) {
+      this.starting = this.start().finally(() => {
+        this.starting = null
+      })
+    }
+    await this.starting
   }
 
   private async start(): Promise<void> {
@@ -333,6 +351,8 @@ class RKernelProcess {
 
       child.on('close', (code) => {
         clearTimeout(bootTimer)
+        // A restarted kernel already owns a newer child — don't clobber it.
+        if (this.child !== null && this.child !== child) return
         const detail = describeWorkerExit(code, stderr)
         if (!this.suppressExitReason) {
           this.lastError = detail
@@ -415,13 +435,55 @@ class RKernelProcess {
 
   async eval(code: string, cellId: string): Promise<KernelRunResult> {
     await this.ensureStarted()
-    const msg = await this.send({
-      op: 'eval',
-      id: createId(),
-      code: normalizeRSource(code),
-      cellId,
+    const run = this.evals.begin()
+    try {
+      const msg = await this.send({
+        op: 'eval',
+        id: createId(),
+        code: normalizeRSource(code),
+        cellId,
+      })
+      const result = normalizeResult(msg)
+      if (isInterruptedReply(msg)) return cancelledResult(result, false)
+      return result
+    } catch (err) {
+      if (run.cancelRequested) return cancelledResult(null, true)
+      throw err
+    } finally {
+      run.end()
+    }
+  }
+
+  /** Cancel the running eval: SIGINT first, kill + respawn as the fallback. */
+  interrupt(options?: InterruptOptions): Promise<InterruptOutcome> {
+    return runInterrupt(
+      {
+        language: this.language,
+        evals: this.evals,
+        sendSigint: () => this.child?.kill('SIGINT') ?? false,
+        restart: () => this.restartForInterrupt(),
+      },
+      options,
+    )
+  }
+
+  private restartForInterrupt() {
+    const child = this.child
+    this.rejectPending(new KernelInterruptedError())
+    this.suppressExitReason = true
+    this.cleanupChild()
+    if (child) killProcessTree(child)
+    void this.ensureStarted().catch(() => {
+      /* status surfaces the reason */
     })
-    return normalizeResult(msg)
+  }
+
+  private rejectPending(err: Error) {
+    for (const [, pending] of this.pending) {
+      clearTimeout(pending.timer)
+      pending.reject(err)
+    }
+    this.pending.clear()
   }
 
   async reset(): Promise<KernelRunResult> {
@@ -446,15 +508,20 @@ class RKernelProcess {
 
   async runAll(
     cells: { id: string; code: string }[],
+    shouldStop: () => boolean = () => false,
   ): Promise<{ results: KernelRunResult[]; stopped: boolean }> {
     await this.ensureStarted()
     await this.reset()
     const results: KernelRunResult[] = []
     let stopped = false
     for (const cell of cells) {
+      if (shouldStop()) {
+        stopped = true
+        break
+      }
       const result = await this.eval(cell.code, cell.id)
       results.push(result)
-      if (result.error) {
+      if (result.error || result.cancelled) {
         stopped = true
         break
       }
@@ -467,6 +534,7 @@ class RKernelProcess {
       this.suppressExitReason = true
       this.child.kill('SIGTERM')
       this.cleanupChild()
+      this.rejectPending(new Error('R kernel stopped'))
       // suppressExitReason stays true until the next start() so async 'close'
       // from this kill does not overwrite a fresh configure() failure reason.
     }
@@ -580,6 +648,8 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
   const jlKernel = new JuliaKernelProcess(resolveJuliaKernelPaths(juliaOptions))
   let activeLanguage: ProcessKernelLanguage = 'r'
   let sharedProjectCwd: string | null = null
+  /** Bumped by every interrupt so multi-cell runs stop between cells. */
+  let cancelGeneration = 0
 
   const activeKernel = (): ActiveProcess => {
     if (activeLanguage === 'python') return pyKernel
@@ -773,36 +843,71 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
           if (uniqueLangs.length === 1) {
             const language = uniqueLangs[0] ?? activeLanguage
             const kernel = await ensureLanguage(language)
+            const startedAt = cancelGeneration
             const result = await kernel.runAll(
               planned.map((cell) => ({
                 id: cell.id,
                 code: normalizeSourceFor(language, cell.code),
               })),
+              () => cancelGeneration !== startedAt,
             )
-            sendJson(res, 200, result)
+            sendJson(res, 200, {
+              ...result,
+              ...(cancelGeneration !== startedAt ? { cancelled: true } : {}),
+            })
             return true
           }
 
           // Polyglot: reset each involved kernel once, then eval in order.
           const results: KernelRunResult[] = []
           let stopped = false
+          const startedAt = cancelGeneration
           for (const language of uniqueLangs) {
             const kernel = await ensureLanguage(language)
             await kernel.reset()
           }
           for (const cell of planned) {
+            if (cancelGeneration !== startedAt) {
+              stopped = true
+              break
+            }
             const kernel = await ensureLanguage(cell.language)
             const result = await kernel.eval(
               normalizeSourceFor(cell.language, cell.code),
               cell.id,
             )
             results.push(result)
-            if (result.error) {
+            if (result.error || result.cancelled) {
               stopped = true
               break
             }
           }
-          sendJson(res, 200, { results, stopped })
+          sendJson(res, 200, {
+            results,
+            stopped,
+            ...(cancelGeneration !== startedAt ? { cancelled: true } : {}),
+          })
+          return true
+        }
+
+        if (req.method === 'POST' && url === '/api/kernel/interrupt') {
+          const body = (await readJson(req)) as { language?: string | null }
+          const targets = isProcessKernelLanguage(body.language)
+            ? [kernelFor(body.language)]
+            : [rKernel, pyKernel, jlKernel]
+          cancelGeneration += 1
+          const outcomes = await Promise.all(
+            targets.filter((kernel) => kernel.evals.busy).map((kernel) => kernel.interrupt()),
+          )
+          const primary = outcomes[0]
+          sendJson(res, 200, {
+            interrupted: outcomes.some((outcome) => outcome.interrupted),
+            restarted: outcomes.some((outcome) => outcome.restarted),
+            method: primary?.method ?? 'none',
+            language: primary?.language ?? null,
+            message: primary?.message ?? 'Nothing is running.',
+            outcomes,
+          })
           return true
         }
 

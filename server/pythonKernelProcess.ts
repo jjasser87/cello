@@ -6,6 +6,16 @@ import { fileURLToPath } from 'node:url'
 import { findPython } from './findPython.ts'
 import type { ProcessKernel, ProcessKernelStatus } from './kernelContract.ts'
 import {
+  EvalTracker,
+  KernelInterruptedError,
+  cancelledResult,
+  killProcessTree,
+  runInterrupt,
+  type InterruptOptions,
+  type InterruptOutcome,
+} from './kernelInterrupt.ts'
+import {
+  isInterruptedReply,
   normalizeCompletions,
   normalizeResult,
   type KernelCompleteResult,
@@ -102,6 +112,9 @@ export class PythonKernelProcess implements ProcessKernel {
   private suppressExitReason = false
   private readonly paths: PythonKernelPaths
   private bootHandler: ((msg: Record<string, unknown>) => void) | null = null
+  private starting: Promise<void> | null = null
+  readonly language = 'python' as const
+  readonly evals = new EvalTracker()
 
   constructor(paths: PythonKernelPaths) {
     this.paths = paths
@@ -180,7 +193,12 @@ export class PythonKernelProcess implements ProcessKernel {
       await this.ready
       return
     }
-    await this.start()
+    if (!this.starting) {
+      this.starting = this.start().finally(() => {
+        this.starting = null
+      })
+    }
+    await this.starting
   }
 
   private async start(): Promise<void> {
@@ -251,6 +269,8 @@ export class PythonKernelProcess implements ProcessKernel {
 
       child.on('close', (code) => {
         clearTimeout(bootTimer)
+        // A restarted kernel already owns a newer child — don't clobber it.
+        if (this.child !== null && this.child !== child) return
         const detail = describePythonWorkerExit(code, stderr)
         if (!this.suppressExitReason) {
           this.lastError = detail
@@ -330,13 +350,55 @@ export class PythonKernelProcess implements ProcessKernel {
 
   async eval(code: string, cellId: string): Promise<KernelRunResult> {
     await this.ensureStarted()
-    const msg = await this.send({
-      op: 'eval',
-      id: createId(),
-      code: normalizePythonSource(code),
-      cellId,
+    const run = this.evals.begin()
+    try {
+      const msg = await this.send({
+        op: 'eval',
+        id: createId(),
+        code: normalizePythonSource(code),
+        cellId,
+      })
+      const result = normalizeResult(msg)
+      if (isInterruptedReply(msg)) return cancelledResult(result, false)
+      return result
+    } catch (err) {
+      if (run.cancelRequested) return cancelledResult(null, true)
+      throw err
+    } finally {
+      run.end()
+    }
+  }
+
+  /** Cancel the running eval: SIGINT first, kill + respawn as the fallback. */
+  interrupt(options?: InterruptOptions): Promise<InterruptOutcome> {
+    return runInterrupt(
+      {
+        language: this.language,
+        evals: this.evals,
+        sendSigint: () => this.child?.kill('SIGINT') ?? false,
+        restart: () => this.restartForInterrupt(),
+      },
+      options,
+    )
+  }
+
+  private restartForInterrupt() {
+    const child = this.child
+    this.rejectPending(new KernelInterruptedError())
+    this.suppressExitReason = true
+    this.cleanupChild()
+    if (child) killProcessTree(child)
+    void this.ensureStarted().catch(() => {
+      /* status surfaces the reason */
     })
-    return normalizeResult(msg)
+  }
+
+  private rejectPending(err: Error) {
+    for (const [, pending] of this.pending) {
+      clearTimeout(pending.timer)
+      pending.reject(err)
+    }
+    this.pending.clear()
   }
 
   async reset(): Promise<KernelRunResult> {
@@ -361,15 +423,20 @@ export class PythonKernelProcess implements ProcessKernel {
 
   async runAll(
     cells: { id: string; code: string }[],
+    shouldStop: () => boolean = () => false,
   ): Promise<{ results: KernelRunResult[]; stopped: boolean }> {
     await this.ensureStarted()
     await this.reset()
     const results: KernelRunResult[] = []
     let stopped = false
     for (const cell of cells) {
+      if (shouldStop()) {
+        stopped = true
+        break
+      }
       const result = await this.eval(cell.code, cell.id)
       results.push(result)
-      if (result.error) {
+      if (result.error || result.cancelled) {
         stopped = true
         break
       }
@@ -382,6 +449,7 @@ export class PythonKernelProcess implements ProcessKernel {
       this.suppressExitReason = true
       this.child.kill('SIGTERM')
       this.cleanupChild()
+      this.rejectPending(new Error('Python kernel stopped'))
     }
   }
 }

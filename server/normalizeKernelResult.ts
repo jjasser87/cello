@@ -52,6 +52,10 @@ export interface KernelRunResult {
   table: KernelTablePayload | null
   env: KernelEnvBinding[]
   error?: string
+  /** The run was interrupted by the user (Stop / Cancel). */
+  cancelled?: boolean
+  /** The kernel process was restarted to cancel — in-memory Env is gone. */
+  restarted?: boolean
 }
 
 export interface KernelCompletionItem {
@@ -164,4 +168,9 @@ export function normalizeResult(msg: Record<string, unknown>): KernelRunResult {
     typeof msg.error === 'string' && msg.error.trim() ? msg.error.trim() : undefined
 
   return { logs, plot, table, env, error }
+}
+
+/** True when a worker reply was produced by catching a host interrupt. */
+export function isInterruptedReply(msg: Record<string, unknown>): boolean {
+  return msg.interrupted === true
 }
