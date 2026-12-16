@@ -906,10 +906,11 @@ function registerProjectIpc() {
 /**
  * App / window icon candidates.
  *
- * - Dev (`npm run desktop`): prefer `build/icon.icns` / `build/icon.png` (Notion mark).
+ * - Dev (`npm run desktop`): prefer platform-native build icons (Notion mark).
  * - Packaged: `build/` is not shipped; fall back to `dist/cello-logo.png` (Vite copies
- *   `public/`). macOS `.app` Dock/Finder also use `build/icon.icns` via electron-builder
- *   `mac.icon` baked into the bundle — `app.dock.setIcon` still helps unpackaged runs.
+ *   `public/`). Packaged Windows/mac also get the mark from electron-builder
+ *   `win.icon` / `mac.icon` baked into the exe / `.app` — runtime setIcon still helps
+ *   unpackaged runs and window chrome.
  *
  * BrowserWindow `icon` is ignored on macOS; Dock needs `app.dock.setIcon`.
  * Load via buffer so asar-packaged `dist/` paths work with `nativeImage`.
@@ -923,16 +924,24 @@ async function resolveAppIconImage(): Promise<NativeImage | undefined> {
           path.join(distDir(), 'cello-logo.png'),
           path.join(appRoot(), 'public', 'cello-logo.png'),
         ]
-      : [
-          path.join(appRoot(), 'build', 'icon.png'),
-          path.join(distDir(), 'cello-logo.png'),
-          path.join(appRoot(), 'public', 'cello-logo.png'),
-        ]
+      : process.platform === 'win32'
+        ? [
+            path.join(appRoot(), 'build', 'icon.ico'),
+            path.join(appRoot(), 'build', 'icon.png'),
+            path.join(distDir(), 'cello-logo.png'),
+            path.join(appRoot(), 'public', 'cello-logo.png'),
+          ]
+        : [
+            path.join(appRoot(), 'build', 'icon.png'),
+            path.join(distDir(), 'cello-logo.png'),
+            path.join(appRoot(), 'public', 'cello-logo.png'),
+          ]
   for (const candidate of candidates) {
     if (!(await pathExists(candidate))) continue
     try {
-      // createFromPath supports .icns on macOS; asar paths often return empty —
-      // fall back to buffer (PNG/JPEG) so packaged dist/cello-logo.png still loads.
+      // createFromPath supports .icns on macOS / .ico on Windows; asar paths often
+      // return empty — fall back to buffer (PNG/JPEG) so packaged dist/cello-logo.png
+      // still loads.
       let image = nativeImage.createFromPath(candidate)
       if (image.isEmpty()) {
         image = nativeImage.createFromBuffer(await readFile(candidate))
@@ -1006,6 +1015,12 @@ async function createWindow(url: string) {
 }
 
 let hostUrl: string | null = null
+
+// Windows taskbar / toast grouping + notification icon identity (matches appId).
+// Call before ready so the shell associates the process with Cello, not Electron.
+if (process.platform === 'win32') {
+  app.setAppUserModelId('app.cello.desktop')
+}
 
 app.whenReady().then(async () => {
   registerDesktopStoreIpc()

@@ -268,6 +268,8 @@ npx electron-builder --win portable --x64   # release/Cello-Portable-*.exe
 npx electron-builder --win zip --x64        # release/Cello-*.zip (unpacked dir)
 ```
 
+**Windows packaged app / installer icon:** `build/icon.ico` (multi-size 16–256, from the same Notion Cello mark as `build/icon.png`) is wired via `electron-builder.yml` → `win.icon` plus NSIS `installerIcon` / `uninstallerIcon` / `installerHeaderIcon`. Resource editing stays on (`signExecutable: false` only skips code signing) so the Cello logo lands on `Cello.exe`, Setup.exe, Start Menu / desktop shortcuts, and the taskbar. Unpackaged `npm run desktop` uses `BrowserWindow({ icon })` from `build/icon.ico`. Rebuild the Windows installer on a Windows machine (JJ-Acer / CI) after pulling — do not expect a Linux cloud VM to prove the `.exe` icon.
+
 **macOS packaged app / Finder icon:** `build/icon.icns` (and `build/icon.png`) are the official Cello mark from the Notion project page. `electron-builder.yml` → `mac.icon` embeds the `.icns` into the `.app` bundle. Package on a Mac with:
 
 ```bash

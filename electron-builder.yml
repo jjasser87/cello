@@ -33,7 +33,7 @@ npmRebuild: false
 nodeGypRebuild: false
 
 # Official Cello mark from the Notion project page (also public/cello-logo.png).
-# Source: Notion page icon / Cello-logo.png → build/icon.png (1024) + build/icon.icns.
+# Source: Notion page icon / Cello-logo.png → build/icon.png (1024) + icon.icns + icon.ico.
 # Paths are project-root relative (not relative to directories.buildResources alone).
 icon: build/icon.png
 
@@ -62,9 +62,11 @@ win:
     - target: portable
       arch:
         - x64
-  icon: build/icon.png
-  # Unsigned for now — CI/Windows builds still produce installable artifacts.
-  signAndEditExecutable: false
+  # Multi-size .ico (16–256) → app exe, shortcuts, taskbar (via resedit).
+  icon: build/icon.ico
+  # Keep resource editing (icon/metadata) on; skip code signing only.
+  # signAndEditExecutable: false would leave the Electron default icon on the exe.
+  signExecutable: false
 
 nsis:
   oneClick: false
@@ -72,6 +74,10 @@ nsis:
   createDesktopShortcut: true
   createStartMenuShortcut: true
   shortcutName: Cello
+  # Setup.exe / uninstaller / header use the same Cello mark as the app exe.
+  installerIcon: build/icon.ico
+  uninstallerIcon: build/icon.ico
+  installerHeaderIcon: build/icon.ico
   artifactName: Cello-Setup-${version}-${arch}.${ext}
   deleteAppDataOnUninstall: false
 
