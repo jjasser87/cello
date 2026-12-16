@@ -67,7 +67,7 @@ describe('app settings', () => {
     clearDom()
   })
 
-  it('defaults helperDock to right, rLintEnabled off, theme dark, paths null, aiProvider null', async () => {
+  it('defaults helperDock to right, rLintEnabled off, theme dark, paths null, aiProvider null, lastProjectFolder null', async () => {
     const { loadSettings } = await import('./settings.ts')
     assert.deepEqual(loadSettings(), {
       rscriptPath: null,
@@ -77,6 +77,7 @@ describe('app settings', () => {
       rLintEnabled: false,
       theme: 'dark',
       aiProvider: null,
+      lastProjectFolder: null,
     })
   })
 
@@ -110,6 +111,7 @@ describe('app settings', () => {
       rLintEnabled: false,
       theme: 'dark',
       aiProvider: null,
+      lastProjectFolder: null,
     })
   })
 
@@ -223,10 +225,32 @@ describe('app settings', () => {
         rLintEnabled: false,
         theme: 'bright',
         aiProvider: null,
+        lastProjectFolder: null,
       })
     } finally {
       clearDom()
     }
+  })
+
+  it('persists and restores lastProjectFolder', async () => {
+    const { loadSettings, saveSettings } = await import('./settings.ts')
+    assert.equal(loadSettings().lastProjectFolder, null)
+    const saved = saveSettings({ lastProjectFolder: '/Users/me/projects/cello-demo' })
+    assert.equal(saved.lastProjectFolder, '/Users/me/projects/cello-demo')
+    assert.equal(loadSettings().lastProjectFolder, '/Users/me/projects/cello-demo')
+    saveSettings({ lastProjectFolder: '  /tmp/other  ' })
+    assert.equal(loadSettings().lastProjectFolder, '/tmp/other')
+    saveSettings({ lastProjectFolder: null })
+    assert.equal(loadSettings().lastProjectFolder, null)
+  })
+
+  it('defaults missing lastProjectFolder to null when loading legacy settings', async () => {
+    const { loadSettings } = await import('./settings.ts')
+    localStorage.setItem(
+      'cello.settings.v0',
+      JSON.stringify({ rscriptPath: null, helperDock: 'right', theme: 'dark' }),
+    )
+    assert.equal(loadSettings().lastProjectFolder, null)
   })
 
   it('persists preferred aiProvider without storing API keys', async () => {

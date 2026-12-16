@@ -105,6 +105,23 @@ describe('desktop module contract', () => {
     assert.doesNotMatch(main, /setContentSize/)
   })
 
+  it('desktop bridge can reopen a folder path for startup restore', async () => {
+    const { readFileSync } = await import('node:fs')
+    const { join, dirname } = await import('node:path')
+    const { fileURLToPath } = await import('node:url')
+    const here = dirname(fileURLToPath(import.meta.url))
+    const preload = readFileSync(join(here, '../../electron/preload.cjs'), 'utf8')
+    assert.match(preload, /openFolderPath/)
+    assert.match(preload, /cello:open-folder-path/)
+
+    const main = readFileSync(join(here, '../../electron/main.ts'), 'utf8')
+    assert.match(main, /cello:open-folder-path/)
+    assert.match(main, /Folder no longer exists/)
+
+    const desktop = readFileSync(join(here, 'desktop.ts'), 'utf8')
+    assert.match(desktop, /openFolderPath\?:/)
+  })
+
   it('markDesktopDocument adds is-desktop-darwin when platform is darwin', async () => {
     const window = installDom()
     ;(window as unknown as { celloDesktop: Record<string, unknown> }).celloDesktop = {

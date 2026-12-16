@@ -280,6 +280,11 @@ export default function App() {
         pickOpenFolder()
         return
       }
+      if (id === 'load-sample') {
+        setPaletteOpen(false)
+        api.loadSampleProject()
+        return
+      }
     },
     [
       api,

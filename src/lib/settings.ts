@@ -10,7 +10,8 @@
  *   "helperDock": "left" | "right" | "top" | "bottom",
  *   "rLintEnabled": false,
  *   "theme": "dark" | "bright",
- *   "aiProvider": "openai" | "anthropic" | null
+ *   "aiProvider": "openai" | "anthropic" | null,
+ *   "lastProjectFolder": "/path/to/folder" | null
  * }
  * ```
  *
@@ -28,8 +29,12 @@
  *
  * `aiProvider` is the preferred BYO chat provider id (not the API key — keys
  * live in secure desktop storage / web localStorage via `aiSecrets`).
+ *
+ * `lastProjectFolder` is the most recently opened disk project root. On startup
+ * the app reopens this path when set; otherwise it starts empty (never the sample).
  */
 import { isAiProviderId, type AiProviderId } from './aiProviders.ts'
+import { normalizeLastProjectFolder } from './startup.ts'
 import type { HelperDock } from '../types'
 
 export type { HelperDock }
@@ -51,6 +56,8 @@ export type AppSettings = {
   theme: AppTheme
   /** Preferred AI provider when multiple keys are configured. */
   aiProvider: AiProviderId | null
+  /** Most recently opened folder project root (desktop). Null → empty startup. */
+  lastProjectFolder: string | null
 }
 
 const DEFAULTS: AppSettings = {
@@ -61,6 +68,7 @@ const DEFAULTS: AppSettings = {
   rLintEnabled: false,
   theme: 'dark',
   aiProvider: null,
+  lastProjectFolder: null,
 }
 
 const DOCKS: readonly HelperDock[] = ['right', 'left', 'top', 'bottom']
@@ -129,6 +137,7 @@ function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
     rLintEnabled: normalizeRLintEnabled(parsed.rLintEnabled),
     theme: normalizeTheme(parsed.theme),
     aiProvider: normalizeAiProvider(parsed.aiProvider),
+    lastProjectFolder: normalizeLastProjectFolder(parsed.lastProjectFolder),
   }
 }
 
@@ -175,6 +184,10 @@ export function saveSettings(partial: Partial<AppSettings>): AppSettings {
       partial.aiProvider === undefined
         ? current.aiProvider
         : normalizeAiProvider(partial.aiProvider),
+    lastProjectFolder:
+      partial.lastProjectFolder === undefined
+        ? current.lastProjectFolder
+        : normalizeLastProjectFolder(partial.lastProjectFolder),
   }
   writeDesktopSettings(next)
   try {

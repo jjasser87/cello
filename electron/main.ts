@@ -774,6 +774,33 @@ function registerProjectIpc() {
     }
   })
 
+  /** Reopen last project folder on startup (no dialog). Path must already exist. */
+  ipcMain.handle('cello:open-folder-path', async (_event, payload: unknown) => {
+    const body = payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const raw = typeof body.root === 'string' ? body.root.trim() : ''
+    if (!raw) {
+      return { ok: false as const, error: 'Missing folder path' }
+    }
+    const root = path.resolve(raw)
+    try {
+      const info = await stat(root)
+      if (!info.isDirectory()) {
+        return { ok: false as const, error: 'Path is not a folder' }
+      }
+    } catch {
+      return { ok: false as const, error: 'Folder no longer exists' }
+    }
+    const ensured = await ensureFolderProject(root)
+    if (!ensured.ok) return { ok: false as const, error: ensured.error }
+    await activateProjectRoot(ensured.root)
+    return {
+      ok: true as const,
+      root: ensured.root,
+      manifestText: ensured.manifestText,
+      created: ensured.created,
+    }
+  })
+
   ipcMain.handle('cello:pick-directory', async (event) => {
     const win = windowFromEvent(event)
     const result = win

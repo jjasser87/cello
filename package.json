@@ -45,6 +45,7 @@
     "test:panel-restore": "node --experimental-strip-types --test src/lib/panelRestore.test.ts",
     "test:desktop": "node --experimental-strip-types --test src/lib/desktop.test.ts",
     "test:settings": "node --experimental-strip-types --test src/lib/settings.test.ts",
+    "test:startup": "node --experimental-strip-types --test src/lib/startup.test.ts",
     "test:ai-providers": "node --experimental-strip-types --test src/lib/aiProviders.test.ts",
     "test:ai-secrets": "node --experimental-strip-types --test src/lib/aiSecrets.test.ts",
     "test:ai-client": "node --experimental-strip-types --test src/lib/aiClient.test.ts",
@@ -67,7 +68,7 @@
     "test:history-diff": "node --experimental-strip-types --test src/lib/historyDiff.test.ts",
     "test:plot": "node --experimental-strip-types --test shared/plotNormalize.test.ts shared/plotMath.test.ts",
     "test:server": "node --experimental-strip-types --test server/*.test.ts",
-    "test": "npm run test:server && npm run test:plot && npm run test:cell-groups && npm run test:flow-graph && npm run test:flow-mermaid && npm run test:mermaid-runtime && npm run test:csp-policy && npm run test:explanation && npm run test:project-file && npm run test:r-completions && npm run test:r-lint && npm run test:highlight && npm run test:panel-restore && npm run test:desktop && npm run test:settings && npm run test:ai-providers && npm run test:ai-secrets && npm run test:ai-client && npm run test:overflow && npm run test:data-table-layout && npm run test:editor-scroll-layout && npm run test:editor-font-scale && npm run test:env-preview && npm run test:file-preview && npm run test:env-by-language && npm run test:folder-open-listing && npm run test:format-timestamp && npm run test:run-artifacts && npm run test:folder-project && npm run test:folder-save-writes && npm run test:folder-sidecar && npm run test:find-in-cells && npm run test:package-library && npm run test:history-diff && npm run test:cancel-run"
+    "test": "npm run test:server && npm run test:plot && npm run test:cell-groups && npm run test:flow-graph && npm run test:flow-mermaid && npm run test:mermaid-runtime && npm run test:csp-policy && npm run test:explanation && npm run test:project-file && npm run test:r-completions && npm run test:r-lint && npm run test:highlight && npm run test:panel-restore && npm run test:desktop && npm run test:settings && npm run test:startup && npm run test:ai-providers && npm run test:ai-secrets && npm run test:ai-client && npm run test:overflow && npm run test:data-table-layout && npm run test:editor-scroll-layout && npm run test:editor-font-scale && npm run test:env-preview && npm run test:file-preview && npm run test:env-by-language && npm run test:folder-open-listing && npm run test:format-timestamp && npm run test:run-artifacts && npm run test:folder-project && npm run test:folder-save-writes && npm run test:folder-sidecar && npm run test:find-in-cells && npm run test:package-library && npm run test:history-diff && npm run test:cancel-run"
   },
   "dependencies": {
     "mermaid": "^11.17.2",

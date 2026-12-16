@@ -69,6 +69,32 @@ export async function openProjectFolder(): Promise<OpenFolderResult> {
   return normalizeFolderPick(await api.openFolder(), 'Could not open folder')
 }
 
+/**
+ * Reopen a known folder path (startup restore of lastProjectFolder).
+ * Desktop only — web cannot rehydrate FS Access handles across sessions.
+ */
+export async function openProjectFolderAt(root: string): Promise<OpenFolderResult> {
+  const trimmed = root.trim()
+  if (!trimmed) {
+    return { ok: false, error: 'Missing folder path' }
+  }
+  // Virtual web roots are not durable across reloads.
+  if (trimmed.startsWith('web:')) {
+    return { ok: false, error: 'Web folder handles cannot be restored across sessions' }
+  }
+  const api = desktop()
+  if (!api?.openFolderPath) {
+    return {
+      ok: false,
+      error: 'Restoring the last folder requires the Cello desktop app.',
+    }
+  }
+  return normalizeFolderPick(
+    await api.openFolderPath(trimmed),
+    'Could not reopen folder',
+  )
+}
+
 export type PickParentResult =
   | { ok: true; path: string }
   | { ok: false; error: string; cancelled?: boolean }
