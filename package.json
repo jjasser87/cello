@@ -59,7 +59,7 @@
     "test:folder-save-writes": "node --experimental-strip-types --test src/lib/folderSaveWrites.test.ts",
     "test:folder-sidecar": "node --experimental-strip-types --test src/lib/folderSidecar.test.ts",
     "test:find-in-cells": "node --experimental-strip-types --test src/lib/findInCells.test.ts",
-    "test:package-library": "node --experimental-strip-types --test src/lib/packageLibrary.test.ts",
+    "test:package-library": "node --experimental-strip-types --test src/lib/packageLibrary.test.ts shared/packageLibraryMessaging.test.ts",
     "test:cancel-run": "node --experimental-strip-types --test src/lib/cancelRun.test.ts",
     "test:history-diff": "node --experimental-strip-types --test src/lib/historyDiff.test.ts",
     "test:plot": "node --experimental-strip-types --test shared/plotNormalize.test.ts shared/plotMath.test.ts",

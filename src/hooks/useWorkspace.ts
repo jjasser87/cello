@@ -304,7 +304,9 @@ function applyRunToState(
     previousTable: previousTable ?? null,
     previousConsole: previousConsole ?? null,
     result,
+    language,
   })
+  const displayError = packaged.historyEntry.error
 
   const plots = mergePanelAfterRun(prev.plots, packaged.plot, packaged.plotReused)
   const tables = mergePanelAfterRun(prev.tables, packaged.table, packaged.tableReused)
@@ -348,8 +350,8 @@ function applyRunToState(
       item.id === cellId
         ? {
             ...item,
-            status: result.error ? 'error' : 'ok',
-            error: result.error,
+            status: displayError ? 'error' : 'ok',
+            error: displayError,
             lastRunAt: Date.now(),
             consoleLines: [...(item.consoleLines ?? []), ...cellConsoleChunk].slice(-200),
           }
@@ -1553,6 +1555,7 @@ export function useWorkspace() {
               previousTable: latestPanelItemForCell(tables, cell.id) ?? null,
               previousConsole: latestPanelItemForCell(consoleEntries, cell.id) ?? null,
               result,
+              language: cellLangs[index],
             })
             historyCursor = mergeHistoryAfterRun(
               historyCursor,
@@ -1569,8 +1572,8 @@ export function useWorkspace() {
             lastConsoleId = packaged.consoleEntry.id
             lastHistoryId = packaged.historyEntry.id
             statusById.set(cell.id, {
-              status: result.error ? 'error' : 'ok',
-              error: result.error,
+              status: packaged.historyEntry.error ? 'error' : 'ok',
+              error: packaged.historyEntry.error,
               env: result.env,
             })
             consoleExtra.push(`▸ ${cell.name}`, packaged.consoleEntry.text)
@@ -1768,6 +1771,7 @@ export function useWorkspace() {
             previousTable: latestPanelItemForCell(tableCursor, cell.id) ?? null,
             previousConsole: latestPanelItemForCell(consoleCursor, cell.id) ?? null,
             result,
+            language: cellLang,
           })
           historyCursor = mergeHistoryAfterRun(
             historyCursor,
@@ -1784,8 +1788,8 @@ export function useWorkspace() {
           batches.push({
             cellId: cell.id,
             language: cellLang,
-            status: result.error ? 'error' : 'ok',
-            error: result.error,
+            status: packaged.historyEntry.error ? 'error' : 'ok',
+            error: packaged.historyEntry.error,
             historyEntry: packaged.historyEntry,
             historyReused: packaged.historyReused,
             plot: packaged.plot,
@@ -1797,7 +1801,7 @@ export function useWorkspace() {
             env: result.env,
             logs: result.logs,
           })
-          if (result.error) {
+          if (packaged.historyEntry.error) {
             stopped = true
             break
           }

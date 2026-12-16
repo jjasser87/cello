@@ -1,5 +1,6 @@
 import { createId } from './script.ts'
-import type { ConsoleEntry, DataTable, HistoryEntry, PlotSpec } from '../types.ts'
+import type { ConsoleEntry, DataTable, HistoryEntry, KernelLanguage, PlotSpec } from '../types.ts'
+import { annotatePackageError } from './packageLibrary.ts'
 import type { RunArtifacts } from './runtime.ts'
 
 /**
@@ -54,6 +55,8 @@ export function packageRunOutputs(args: {
   /** @deprecated Prefer previousEntry; kept for call-site compatibility. */
   previousCode?: string
   result: RunArtifacts
+  /** When set, missing-package errors get private-vs-user / interpreter hints. */
+  language?: KernelLanguage
 }): {
   historyEntry: HistoryEntry
   /** True when code matched the latest History entry — timestamp bumped, no new row. */
@@ -65,7 +68,13 @@ export function packageRunOutputs(args: {
   consoleEntry: ConsoleEntry
   consoleReused: boolean
 } {
-  const { cellId, cellName, code, result } = args
+  const { cellId, cellName, code } = args
+  const annotatedError = args.result.error
+    ? annotatePackageError(args.language, args.result.error)
+    : undefined
+  const result: RunArtifacts = annotatedError
+    ? { ...args.result, error: annotatedError }
+    : args.result
   const previousEntry = args.previousEntry ?? null
   const previousPlot = args.previousPlot ?? null
   const previousTable = args.previousTable ?? null

@@ -144,6 +144,10 @@ describe('getLibrarySnapshot', () => {
     assert.equal(snap.packages[0]?.name, 'base')
     assert.equal(snap.context.installTarget, `${dir}/lib`)
     assert.equal(snap.context.registry, 'https://cloud.r-project.org')
+    assert.ok(snap.context.summary.some((line) => /private lib/i.test(line)))
+    assert.ok(snap.context.summary.some((line) => /user\/site/i.test(line)))
+    assert.match(snap.context.environment ?? '', /private lib/i)
+    assert.match(snap.context.environment ?? '', /user\/site|user library/i)
   })
 
   it('surfaces Julia missing-interpreter messaging', async () => {
@@ -196,5 +200,31 @@ describe('installLibraryPackage', () => {
     assert.equal(sawPip, true)
     assert.equal(result.ok, true)
     assert.ok(result.packages?.some((p) => p.name === 'six'))
+    assert.match(result.message, /pip install six succeeded/i)
+  })
+
+  it('annotates R install failures with private-lib messaging', async () => {
+    const { chmod, mkdtemp, writeFile } = await import('node:fs/promises')
+    const { tmpdir } = await import('node:os')
+    const dir = await mkdtemp(`${tmpdir()}/cello-r-install-fail-`)
+    const fake = `${dir}/Rscript`
+    await writeFile(fake, '#!/bin/sh\nexit 0\n')
+    await chmod(fake, 0o755)
+
+    const result = await installLibraryPackage({
+      language: 'r',
+      name: 'notARealPkg',
+      rLibDir: `${dir}/lib`,
+      override: fake,
+      runCommand: async () => ({
+        code: 1,
+        stdout: '',
+        stderr: "installation of package 'notARealPkg' had non-zero exit status",
+      }),
+    })
+    assert.equal(result.ok, false)
+    assert.match(result.message, /non-zero exit/)
+    assert.match(result.message, /Cello packages:/)
+    assert.match(result.message, /private lib/)
   })
 })
