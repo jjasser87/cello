@@ -93,6 +93,6 @@ console.log(
   ),
 )
 
-session.stop()
+await session.shutdown()
 await new Promise((resolve) => server.close(resolve))
 process.exit(ok ? 0 : 1)

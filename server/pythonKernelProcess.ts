@@ -11,8 +11,10 @@ import {
   cancelledResult,
   killProcessTree,
   runInterrupt,
+  stopProcessGracefully,
   type InterruptOptions,
   type InterruptOutcome,
+  type ShutdownOptions,
 } from './kernelInterrupt.ts'
 import {
   isInterruptedReply,
@@ -445,11 +447,16 @@ export class PythonKernelProcess implements ProcessKernel {
   }
 
   stop() {
-    if (this.child) {
-      this.suppressExitReason = true
-      this.child.kill('SIGTERM')
-      this.cleanupChild()
-      this.rejectPending(new Error('Python kernel stopped'))
-    }
+    void this.shutdown()
+  }
+
+  /** SIGTERM then kill — await so Electron/Vite quit leaves no orphan workers. */
+  async shutdown(options?: ShutdownOptions): Promise<void> {
+    if (!this.child) return
+    this.suppressExitReason = true
+    const child = this.child
+    this.cleanupChild()
+    this.rejectPending(new Error('Python kernel stopped'))
+    await stopProcessGracefully(child, options)
   }
 }

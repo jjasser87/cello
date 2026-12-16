@@ -1,9 +1,87 @@
-import { spawn, type ChildProcess } from 'node:child_process'
+import { spawnSync, type ChildProcess } from 'node:child_process'
 import type { ProcessKernelLanguage } from './kernelContract.ts'
 import type { KernelRunResult } from './normalizeKernelResult.ts'
 
 /** How long a cooperative SIGINT may take before the kernel is restarted. */
 export const INTERRUPT_GRACE_MS = 3_000
+
+/** How long a polite SIGTERM may take before the process tree is hard-killed. */
+export const SHUTDOWN_GRACE_MS = 2_000
+
+/** Workers still exiting after SIGTERM — force-killed on process `exit`. */
+const pendingShutdowns = new Set<ChildProcess>()
+let exitHookInstalled = false
+
+function ensureShutdownExitHook() {
+  if (exitHookInstalled) return
+  exitHookInstalled = true
+  process.on('exit', () => {
+    for (const child of pendingShutdowns) {
+      killProcessTree(child)
+    }
+    pendingShutdowns.clear()
+  })
+}
+
+export type ShutdownOptions = {
+  graceMs?: number
+  platform?: NodeJS.Platform
+}
+
+/**
+ * SIGTERM first, then `killProcessTree` if the worker is still alive after the
+ * grace window. Resolves when the process has exited (or was force-killed).
+ * Registers an `exit` hook so a host process death cannot leave orphans.
+ */
+export function stopProcessGracefully(
+  child: ChildProcess | null | undefined,
+  options: ShutdownOptions = {},
+): Promise<void> {
+  if (!child) return Promise.resolve()
+  if (child.exitCode !== null || child.signalCode !== null) return Promise.resolve()
+
+  ensureShutdownExitHook()
+  pendingShutdowns.add(child)
+
+  const graceMs = options.graceMs ?? SHUTDOWN_GRACE_MS
+  const platform = options.platform ?? process.platform
+
+  return new Promise((resolve) => {
+    let settled = false
+    let timer: NodeJS.Timeout | undefined
+    const done = () => {
+      if (settled) return
+      settled = true
+      clearTimeout(timer)
+      pendingShutdowns.delete(child)
+      resolve()
+    }
+
+    child.once('exit', done)
+
+    try {
+      child.kill('SIGTERM')
+    } catch {
+      done()
+      return
+    }
+
+    if (child.exitCode !== null || child.signalCode !== null) {
+      done()
+      return
+    }
+
+    timer = setTimeout(() => {
+      killProcessTree(child, platform)
+      // taskkill / SIGKILL is sync; still give the `exit` event a beat.
+      const forceTimer = setTimeout(done, 50)
+      child.once('exit', () => {
+        clearTimeout(forceTimer)
+        done()
+      })
+    }, graceMs)
+  })
+}
 
 export type InterruptMethod = 'sigint' | 'restart' | 'none'
 
@@ -33,6 +111,7 @@ export function supportsSigint(platform: NodeJS.Platform = process.platform): bo
 /**
  * Hard-kill a kernel and anything it spawned. `Rscript.exe` on Windows
  * launches `R.exe` as a child, so a plain `kill()` would orphan the worker.
+ * Uses sync `taskkill` so process-`exit` hooks and quit paths cannot race.
  */
 export function killProcessTree(
   child: Pick<ChildProcess, 'pid' | 'kill'>,
@@ -40,20 +119,18 @@ export function killProcessTree(
 ): void {
   if (platform === 'win32' && child.pid) {
     try {
-      const killer = spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
+      spawnSync('taskkill', ['/pid', String(child.pid), '/T', '/F'], {
         stdio: 'ignore',
         windowsHide: true,
       })
-      killer.on('error', () => {
-        try {
-          child.kill()
-        } catch {
-          /* already gone */
-        }
-      })
       return
     } catch {
-      /* fall through to plain kill */
+      try {
+        child.kill()
+      } catch {
+        /* already gone */
+      }
+      return
     }
   }
   try {
