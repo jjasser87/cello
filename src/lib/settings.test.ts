@@ -67,7 +67,7 @@ describe('app settings', () => {
     clearDom()
   })
 
-  it('defaults helperDock to right, rLintEnabled off, theme dark, paths null', async () => {
+  it('defaults helperDock to right, rLintEnabled off, theme dark, paths null, aiProvider null', async () => {
     const { loadSettings } = await import('./settings.ts')
     assert.deepEqual(loadSettings(), {
       rscriptPath: null,
@@ -76,6 +76,7 @@ describe('app settings', () => {
       helperDock: 'right',
       rLintEnabled: false,
       theme: 'dark',
+      aiProvider: null,
     })
   })
 
@@ -108,6 +109,7 @@ describe('app settings', () => {
       helperDock: 'left',
       rLintEnabled: false,
       theme: 'dark',
+      aiProvider: null,
     })
   })
 
@@ -220,10 +222,30 @@ describe('app settings', () => {
         helperDock: 'left',
         rLintEnabled: false,
         theme: 'bright',
+        aiProvider: null,
       })
     } finally {
       clearDom()
     }
+  })
+
+  it('persists preferred aiProvider without storing API keys', async () => {
+    const { loadSettings, saveSettings } = await import('./settings.ts')
+    const saved = saveSettings({ aiProvider: 'anthropic' })
+    assert.equal(saved.aiProvider, 'anthropic')
+    assert.equal(loadSettings().aiProvider, 'anthropic')
+    const raw = localStorage.getItem('cello.settings.v0')
+    assert.ok(raw)
+    assert.equal(raw.includes('sk-'), false)
+    assert.equal(raw.includes('apiKey'), false)
+    saveSettings({ aiProvider: null })
+    assert.equal(loadSettings().aiProvider, null)
+  })
+
+  it('rejects unknown aiProvider values', async () => {
+    const { loadSettings } = await import('./settings.ts')
+    localStorage.setItem('cello.settings.v0', JSON.stringify({ aiProvider: 'cursor' }))
+    assert.equal(loadSettings().aiProvider, null)
   })
 
   it('applyTheme sets data-theme and light color-scheme for Bright in the browser', async () => {

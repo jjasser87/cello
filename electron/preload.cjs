@@ -28,6 +28,19 @@ contextBridge.exposeInMainWorld('celloDesktop', {
   saveStorageSync(key, value) {
     return ipcRenderer.sendSync('cello:save-storage-sync', { key, value })
   },
+  /** BYO AI keys — encrypted in userData via safeStorage; never returns secret values. */
+  listAiKeysSync() {
+    return ipcRenderer.sendSync('cello:list-ai-keys-sync')
+  },
+  setAiKeySync(provider, key) {
+    return ipcRenderer.sendSync('cello:set-ai-key-sync', { provider, key })
+  },
+  removeAiKeySync(provider) {
+    return ipcRenderer.sendSync('cello:remove-ai-key-sync', { provider })
+  },
+  aiChat(payload) {
+    return ipcRenderer.invoke('cello:ai-chat', payload)
+  },
   minimize() {
     return ipcRenderer.invoke('cello:window-minimize')
   },

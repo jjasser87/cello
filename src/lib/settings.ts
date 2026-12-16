@@ -9,7 +9,8 @@
  *   "juliaPath": "/usr/bin/julia" | null,
  *   "helperDock": "left" | "right" | "top" | "bottom",
  *   "rLintEnabled": false,
- *   "theme": "dark" | "bright"
+ *   "theme": "dark" | "bright",
+ *   "aiProvider": "openai" | "anthropic" | null
  * }
  * ```
  *
@@ -24,10 +25,15 @@
  * (default: off — opt-in; when on, prefer idle/soft diagnostics).
  *
  * `theme` selects the UI palette: dark cello-wood (default) or bright/light.
+ *
+ * `aiProvider` is the preferred BYO chat provider id (not the API key — keys
+ * live in secure desktop storage / web localStorage via `aiSecrets`).
  */
+import { isAiProviderId, type AiProviderId } from './aiProviders.ts'
 import type { HelperDock } from '../types'
 
 export type { HelperDock }
+export type { AiProviderId }
 
 const KEY = 'cello.settings.v0'
 
@@ -43,6 +49,8 @@ export type AppSettings = {
   rLintEnabled: boolean
   /** UI theme. Default dark (cello-wood). */
   theme: AppTheme
+  /** Preferred AI provider when multiple keys are configured. */
+  aiProvider: AiProviderId | null
 }
 
 const DEFAULTS: AppSettings = {
@@ -52,6 +60,7 @@ const DEFAULTS: AppSettings = {
   helperDock: 'right',
   rLintEnabled: false,
   theme: 'dark',
+  aiProvider: null,
 }
 
 const DOCKS: readonly HelperDock[] = ['right', 'left', 'top', 'bottom']
@@ -79,6 +88,10 @@ function normalizeRLintEnabled(value: unknown): boolean {
 
 function normalizeTheme(value: unknown): AppTheme {
   return isAppTheme(value) ? value : DEFAULTS.theme
+}
+
+function normalizeAiProvider(value: unknown): AiProviderId | null {
+  return isAiProviderId(value) ? value : null
 }
 
 function readDesktopSettings(): Partial<AppSettings> | null {
@@ -115,6 +128,7 @@ function normalizeParsedSettings(parsed: Partial<AppSettings>): AppSettings {
     helperDock: normalizeHelperDock(parsed.helperDock),
     rLintEnabled: normalizeRLintEnabled(parsed.rLintEnabled),
     theme: normalizeTheme(parsed.theme),
+    aiProvider: normalizeAiProvider(parsed.aiProvider),
   }
 }
 
@@ -157,6 +171,10 @@ export function saveSettings(partial: Partial<AppSettings>): AppSettings {
         ? current.rLintEnabled
         : normalizeRLintEnabled(partial.rLintEnabled),
     theme: partial.theme === undefined ? current.theme : normalizeTheme(partial.theme),
+    aiProvider:
+      partial.aiProvider === undefined
+        ? current.aiProvider
+        : normalizeAiProvider(partial.aiProvider),
   }
   writeDesktopSettings(next)
   try {

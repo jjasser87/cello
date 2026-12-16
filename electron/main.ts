@@ -11,6 +11,7 @@ import {
   dialog,
   ipcMain,
   nativeImage,
+  safeStorage,
   shell,
   type BrowserWindowConstructorOptions,
   type IpcMainInvokeEvent,
@@ -28,6 +29,11 @@ import {
 import { access, mkdir, readdir, readFile, stat, writeFile } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import {
+  completeAiChatWithKey,
+  type AiChatMessage,
+} from '../src/lib/aiChatHttp.ts'
+import { isAiProviderId, type AiProviderId } from '../src/lib/aiProviders.ts'
 import { CELLO_CONTENT_SECURITY_POLICY } from '../src/lib/cspPolicy.ts'
 import {
   isPathInsideDir,
@@ -289,7 +295,70 @@ async function listDiskTree(
 
 const DESKTOP_SETTINGS_FILE = 'settings.json'
 const DESKTOP_STORAGE_FILE = 'workspace-storage.json'
+/** Encrypted BYO AI API keys — never stored in settings.json or project files. */
+const DESKTOP_AI_SECRETS_FILE = 'ai-secrets.json'
 const ALLOWED_STORAGE_KEYS = new Set(['cello.workspace.v1', 'cello.ui.v1'])
+
+type AiSecretsFile = {
+  v: 1
+  /** safeStorage when available; otherwise base64 plaintext in userData only. */
+  encryption: 'safeStorage' | 'none'
+  keys: Partial<Record<AiProviderId, string>>
+}
+
+function encryptAiSecret(plain: string): { encryption: 'safeStorage' | 'none'; value: string } {
+  if (safeStorage.isEncryptionAvailable()) {
+    return {
+      encryption: 'safeStorage',
+      value: safeStorage.encryptString(plain).toString('base64'),
+    }
+  }
+  // Linux without a keyring: still keep secrets out of cello.json / settings.json.
+  return { encryption: 'none', value: Buffer.from(plain, 'utf8').toString('base64') }
+}
+
+function decryptAiSecret(encryption: 'safeStorage' | 'none', value: string): string | null {
+  try {
+    const buf = Buffer.from(value, 'base64')
+    if (encryption === 'safeStorage') {
+      if (!safeStorage.isEncryptionAvailable()) return null
+      return safeStorage.decryptString(buf)
+    }
+    return buf.toString('utf8')
+  } catch {
+    return null
+  }
+}
+
+function readAiSecretsFile(): AiSecretsFile {
+  const raw = readJsonFileSync(userDataFile(DESKTOP_AI_SECRETS_FILE))
+  if (!raw || raw.v !== 1 || typeof raw.keys !== 'object' || !raw.keys || Array.isArray(raw.keys)) {
+    return { v: 1, encryption: 'safeStorage', keys: {} }
+  }
+  const encryption = raw.encryption === 'none' ? 'none' : 'safeStorage'
+  const keys: Partial<Record<AiProviderId, string>> = {}
+  for (const [id, val] of Object.entries(raw.keys as Record<string, unknown>)) {
+    if (isAiProviderId(id) && typeof val === 'string' && val) keys[id] = val
+  }
+  return { v: 1, encryption, keys }
+}
+
+function writeAiSecretsFile(file: AiSecretsFile): void {
+  writeJsonFileAtomicSync(userDataFile(DESKTOP_AI_SECRETS_FILE), file)
+}
+
+function listConfiguredAiProviders(): AiProviderId[] {
+  const file = readAiSecretsFile()
+  return (Object.keys(file.keys) as AiProviderId[]).filter((id) => Boolean(file.keys[id]))
+}
+
+function readDecryptedAiKey(provider: AiProviderId): string | null {
+  const file = readAiSecretsFile()
+  const enc = file.keys[provider]
+  if (!enc) return null
+  const plain = decryptAiSecret(file.encryption, enc)
+  return plain && plain.trim() ? plain.trim() : null
+}
 
 let mainWindow: BrowserWindow | null = null
 let closeHost: (() => Promise<void>) | null = null
@@ -385,6 +454,94 @@ function registerDesktopStoreIpc() {
         error: err instanceof Error ? err.message : String(err),
       }
     }
+  })
+
+  ipcMain.on('cello:list-ai-keys-sync', (event) => {
+    try {
+      event.returnValue = listConfiguredAiProviders()
+    } catch {
+      event.returnValue = []
+    }
+  })
+
+  ipcMain.on('cello:set-ai-key-sync', (event, payload: unknown) => {
+    const body =
+      payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const provider = typeof body.provider === 'string' ? body.provider : ''
+    const key = typeof body.key === 'string' ? body.key.trim() : ''
+    if (!isAiProviderId(provider)) {
+      event.returnValue = { ok: false, error: 'Unknown AI provider' }
+      return
+    }
+    if (!key) {
+      event.returnValue = { ok: false, error: 'API key is empty' }
+      return
+    }
+    try {
+      const sealed = encryptAiSecret(key)
+      const prev = readAiSecretsFile()
+      // Re-seal existing keys if encryption mode changed (e.g. keyring appeared).
+      const nextKeys: Partial<Record<AiProviderId, string>> = {}
+      if (sealed.encryption === prev.encryption) {
+        Object.assign(nextKeys, prev.keys)
+      } else {
+        for (const id of listConfiguredAiProviders()) {
+          const plain = readDecryptedAiKey(id)
+          if (!plain) continue
+          nextKeys[id] = encryptAiSecret(plain).value
+        }
+      }
+      nextKeys[provider] = sealed.value
+      writeAiSecretsFile({ v: 1, encryption: sealed.encryption, keys: nextKeys })
+      event.returnValue = { ok: true }
+    } catch (err) {
+      event.returnValue = {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  })
+
+  ipcMain.on('cello:remove-ai-key-sync', (event, payload: unknown) => {
+    const body =
+      payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const provider = typeof body.provider === 'string' ? body.provider : ''
+    if (!isAiProviderId(provider)) {
+      event.returnValue = { ok: false, error: 'Unknown AI provider' }
+      return
+    }
+    try {
+      const file = readAiSecretsFile()
+      const keys = { ...file.keys }
+      delete keys[provider]
+      writeAiSecretsFile({ ...file, keys })
+      event.returnValue = { ok: true }
+    } catch (err) {
+      event.returnValue = {
+        ok: false,
+        error: err instanceof Error ? err.message : String(err),
+      }
+    }
+  })
+
+  ipcMain.handle('cello:ai-chat', async (_event, payload: unknown) => {
+    const body =
+      payload && typeof payload === 'object' ? (payload as Record<string, unknown>) : {}
+    const provider = typeof body.provider === 'string' ? body.provider : ''
+    if (!isAiProviderId(provider)) {
+      return { ok: false, error: 'Unknown AI provider', code: 'unknown' }
+    }
+    const messages = Array.isArray(body.messages) ? (body.messages as AiChatMessage[]) : []
+    const apiKey = readDecryptedAiKey(provider)
+    if (!apiKey) {
+      return {
+        ok: false,
+        error:
+          'No AI API key configured. Add an OpenAI or Anthropic key in Settings (Command Palette → Settings → AI providers).',
+        code: 'no_key',
+      }
+    }
+    return completeAiChatWithKey(provider, apiKey, messages)
   })
 }
 
