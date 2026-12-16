@@ -21,6 +21,12 @@ import {
   isProcessKernelLanguage,
   type ProcessKernelLanguage,
 } from './kernelContract.ts'
+import {
+  formatInstallFailureMessage,
+  formatInstallSuccessMessage,
+  libraryEnvironmentNote,
+  libraryPolicyHint,
+} from '../shared/packageLibraryMessaging.ts'
 import { buildRWorkerEnv, DEFAULT_CRAN_REPOS } from './rLibsEnv.ts'
 
 export type LibraryPackage = {
@@ -497,15 +503,16 @@ async function listR(options: PackageLibraryOptions): Promise<LibrarySnapshot> {
         summary: [
           `R ${typeof payload.version === 'string' ? payload.version : ''}`.trim(),
           `Rscript · ${executable}`,
-          `Install → ${libDir}`,
+          `Install → Cello private lib · ${libDir}`,
+          `Load · private lib first, then user/site libs`,
           `CRAN · ${registry}`,
         ],
         paths: libPaths,
         installTarget: libDir,
         registry,
         environment: options.projectCwd
-          ? `Project cwd · ${options.projectCwd}`
-          : 'Inherits system / user library paths; Cello lib is first.',
+          ? `Project cwd · ${options.projectCwd} · ${libraryEnvironmentNote('r')}`
+          : libraryEnvironmentNote('r'),
       },
       packages: normalizePackages(payload.packages),
     }
@@ -578,7 +585,7 @@ async function listPython(options: PackageLibraryOptions): Promise<LibrarySnapsh
           `Python ${typeof payload.version === 'string' ? payload.version : ''}`.trim(),
           `Interpreter · ${executable}`,
           venv ? `venv · ${venv}` : `prefix · ${prefix ?? 'unknown'}`,
-          'Install via pip (user/site of this interpreter)',
+          'Install → this interpreter (no separate Cello private Python lib)',
         ],
         paths: [
           ...sitePackages,
@@ -589,10 +596,8 @@ async function listPython(options: PackageLibraryOptions): Promise<LibrarySnapsh
         installTarget: installTarget ?? null,
         registry: 'https://pypi.org/simple',
         environment: venv
-          ? `VIRTUAL_ENV · ${venv}`
-          : options.projectCwd
-            ? `Project cwd · ${options.projectCwd}`
-            : 'System / interpreter site-packages',
+          ? `VIRTUAL_ENV · ${venv} · ${libraryPolicyHint('python')}`
+          : libraryEnvironmentNote('python', options.projectCwd),
       },
       packages: normalizePackages(payload.packages),
     }
@@ -671,7 +676,7 @@ async function listJulia(options: PackageLibraryOptions): Promise<LibrarySnapsho
         summary: [
           `Julia ${typeof payload.version === 'string' ? payload.version : ''}`.trim(),
           `julia · ${executable}`,
-          project ? `Project · ${project}` : 'Default shared env (@)',
+          project ? `Project · ${project}` : 'Install / load → default shared env (@)',
           `LOAD_PATH · ${loadPath.join(process.platform === 'win32' ? ';' : ':') || '@:@stdlib'}`,
         ],
         paths: [...depotPath, ...loadPath],
@@ -679,7 +684,7 @@ async function listJulia(options: PackageLibraryOptions): Promise<LibrarySnapsho
         registry: 'General (Pkg)',
         environment: project
           ? `Project.toml · ${project}`
-          : 'Default depot · same as the Julia kernel (--project=)',
+          : libraryEnvironmentNote('julia'),
       },
       packages: normalizePackages(payload.packages),
     }
@@ -751,17 +756,20 @@ export async function installLibraryPackage(
         return {
           language,
           ok: false,
-          message:
+          message: formatInstallFailureMessage(
+            language,
+            name,
             result.stderr.trim() ||
-            result.stdout.trim() ||
-            `install.packages failed (${result.code})`,
+              result.stdout.trim() ||
+              `install.packages failed (${result.code})`,
+          ),
         }
       }
       const snapshot = await getLibrarySnapshot(options)
       return {
         language,
         ok: true,
-        message: `Installed ${name} into ${libDir} (CRAN ${DEFAULT_CRAN_REPOS})`,
+        message: formatInstallSuccessMessage(language, name, libDir),
         packages: snapshot.packages,
       }
     }
@@ -780,17 +788,24 @@ export async function installLibraryPackage(
         return {
           language,
           ok: false,
-          message:
+          message: formatInstallFailureMessage(
+            language,
+            name,
             result.stderr.trim() ||
-            result.stdout.trim() ||
-            `pip install failed (${result.code})`,
+              result.stdout.trim() ||
+              `pip install failed (${result.code})`,
+          ),
         }
       }
       const snapshot = await getLibrarySnapshot(options)
       return {
         language,
         ok: true,
-        message: `pip install ${name} succeeded`,
+        message: formatInstallSuccessMessage(
+          language,
+          name,
+          snapshot.context.installTarget,
+        ),
         packages: snapshot.packages,
       }
     }
@@ -818,17 +833,24 @@ export async function installLibraryPackage(
       return {
         language,
         ok: false,
-        message:
+        message: formatInstallFailureMessage(
+          language,
+          name,
           result.stderr.trim() ||
-          result.stdout.trim() ||
-          `Pkg.add failed (${result.code})`,
+            result.stdout.trim() ||
+            `Pkg.add failed (${result.code})`,
+        ),
       }
     }
     const snapshot = await getLibrarySnapshot(options)
     return {
       language,
       ok: true,
-      message: `Pkg.add(${name}) succeeded`,
+      message: formatInstallSuccessMessage(
+        language,
+        name,
+        snapshot.context.installTarget,
+      ),
       packages: snapshot.packages,
     }
   } catch (err) {

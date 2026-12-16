@@ -13,6 +13,7 @@ import {
   installLibraryPackage,
   isLibraryLanguage,
   libraryLanguageFromKernel,
+  libraryPolicyHint,
   type LibraryLanguage,
   type LibraryPackage,
   type LibrarySnapshot,
@@ -160,7 +161,7 @@ function buildCommands(language: KernelLanguage): CommandItem[] {
     {
       id: 'library',
       label: 'Library…',
-      hint: 'R / Python / Julia packages',
+      hint: 'Private vs user libs · install',
       group: 'Settings',
     },
     {
@@ -548,12 +549,7 @@ function LibraryPanel({
     }
   }
 
-  const backendHint =
-    tab === 'r'
-      ? 'Lists .libPaths(); installs into the Cello lib via CRAN.'
-      : tab === 'python'
-        ? 'Lists pip packages for the Settings Python; installs with pip.'
-        : 'Lists Pkg deps in the default shared env (@); installs with Pkg.add.'
+  const backendHint = libraryPolicyHint(tab)
 
   return (
     <div className="palette-settings palette-library">

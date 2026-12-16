@@ -247,6 +247,23 @@ describe('packageRunOutputs history dedupe', () => {
     assert.equal(packaged.historyReused, false)
     assert.notEqual(packaged.historyEntry.id, 'hist_old')
   })
+
+  it('annotates R missing-package errors with private vs user lib hints', () => {
+    const packaged = packageRunOutputs({
+      cellId: 'cell_1',
+      cellName: 'Cell 1',
+      code: 'library(missingpkg)',
+      language: 'r',
+      result: baseResult({
+        logs: [],
+        error: `Error in library(missingpkg): there is no package called 'missingpkg'`,
+      }),
+    })
+    assert.match(packaged.historyEntry.error ?? '', /there is no package called/)
+    assert.match(packaged.historyEntry.error ?? '', /Cello packages:/)
+    assert.match(packaged.historyEntry.error ?? '', /private lib/)
+    assert.match(packaged.consoleEntry.text, /Cello packages:/)
+  })
 })
 
 describe('mergeHistoryAfterRun / mergePanelAfterRun', () => {

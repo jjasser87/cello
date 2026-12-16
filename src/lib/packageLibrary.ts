@@ -2,6 +2,16 @@
  * Client helpers for the multi-language Library palette (R / Python / Julia).
  */
 import type { KernelLanguage } from '../types.ts'
+export {
+  annotatePackageError,
+  formatInstallFailureMessage,
+  formatInstallSuccessMessage,
+  isPackageLoadOrInstallError,
+  libraryEnvironmentNote,
+  libraryInstallDestination,
+  libraryPolicyHint,
+  type PackageLibraryLanguage,
+} from '../../shared/packageLibraryMessaging.ts'
 
 export type LibraryLanguage = 'r' | 'python' | 'julia'
 
