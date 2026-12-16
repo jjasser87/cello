@@ -40,6 +40,7 @@ describe('folder project (structure B)', () => {
           name: 'Load',
           code: 'x <- 1',
           explanation: '## Purpose\n\nLoad\n',
+          explanationCodeHash: 'c1:abcdef01',
           comments: [],
         },
         {
@@ -63,6 +64,7 @@ describe('folder project (structure B)', () => {
     assert.match(text, /"code": "x <- 1"/)
     assert.match(text, /"name": "Load"/)
     assert.match(text, /"explanation"/)
+    assert.match(text, /"explanationCodeHash": "c1:abcdef01"/)
     assert.match(text, /"language": "python"/)
 
     const parsed = parseFolderManifest(text)
@@ -71,6 +73,7 @@ describe('folder project (structure B)', () => {
     assert.equal(parsed.project.version, PROJECT_VERSION_FOLDER)
     assert.equal(parsed.project.cells[0].code, 'x <- 1')
     assert.equal(parsed.project.cells[0].name, 'Load')
+    assert.equal(parsed.project.cells[0].explanationCodeHash, 'c1:abcdef01')
     assert.equal(parsed.project.cells[1].language, 'python')
     assert.equal(parsed.project.artifactsDir, ARTIFACTS_DIR)
   })

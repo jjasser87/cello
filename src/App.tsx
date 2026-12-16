@@ -22,6 +22,7 @@ import {
   isGroupCell,
   neighborInPipeline,
 } from './lib/cellGroups'
+import { isExplanationStale } from './lib/explanation'
 import { languageLabel, nextKernelLanguage, resolveCellLanguage } from './lib/script'
 import type { KernelLanguage, PanelId } from './types'
 
@@ -435,6 +436,17 @@ export default function App() {
             canGoNext={canGoNext}
             toolbar={
               <div className="cell-toolbar" role="toolbar" aria-label="Cell actions">
+                {isExplanationStale(activeCell) ? (
+                  <button
+                    type="button"
+                    className="explain-stale-mark cell-stale-mark"
+                    title="Explanation may be out of date — open Explain"
+                    aria-label="Explanation stale — open Explain"
+                    onClick={() => api.setPanel('explain')}
+                  >
+                    Stale
+                  </button>
+                ) : null}
                 <label
                   className="tool-lang"
                   title="Cell kernel (project primary stays in Settings)"

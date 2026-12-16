@@ -125,6 +125,7 @@ export function scriptToCells(script: string, existing?: Cell[]): Cell[] {
       lastRunAt: prev?.lastRunAt,
       // Keep docs/comments when re-parsing the same script order; else seed template.
       explanation: prev?.explanation ?? emptyExplanationTemplate(),
+      ...(prev?.explanationCodeHash ? { explanationCodeHash: prev.explanationCodeHash } : {}),
       comments: prev?.comments ?? [],
       consoleLines: prev?.consoleLines,
     }

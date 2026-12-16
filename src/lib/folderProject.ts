@@ -156,6 +156,7 @@ export function serializeFolderManifest(
       collapsed?: boolean
       language?: KernelLanguage
       explanation?: string
+      explanationCodeHash?: string
       comments?: PersistedCell['comments']
     }[]
     activeCellId: string
@@ -193,6 +194,7 @@ function persistFolderCells(
     collapsed?: boolean
     language?: KernelLanguage
     explanation?: string
+    explanationCodeHash?: string
     comments?: PersistedCell['comments']
   }[],
 ): PersistedCell[] {
@@ -209,6 +211,7 @@ function persistFolderCells(
         ...(shaped.kind !== 'group' && cell.language ? { language: cell.language } : {}),
         status: 'idle' as const,
         explanation: ensureExplanation(cell.explanation),
+        ...(cell.explanationCodeHash ? { explanationCodeHash: cell.explanationCodeHash } : {}),
         comments: Array.isArray(cell.comments) ? cell.comments : [],
       }
     }),
@@ -225,6 +228,7 @@ function persistFolderCells(
     if (cell.parentId) out.parentId = cell.parentId
     if (cell.kind === 'group' && cell.collapsed) out.collapsed = true
     if (cell.kind !== 'group' && cell.language) out.language = cell.language
+    if (cell.explanationCodeHash) out.explanationCodeHash = cell.explanationCodeHash
     return out
   })
 }

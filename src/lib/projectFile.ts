@@ -7,7 +7,11 @@ import type {
   ProjectMeta,
   WorkspaceState,
 } from '../types.ts'
-import { ensureExplanation } from './explanation.ts'
+import {
+  ensureExplanation,
+  isBlankExplanation,
+  linkedExplanationCodeHash,
+} from './explanation.ts'
 import { normalizeCellHierarchy, withCellKindDefaults } from './cellGroups.ts'
 
 export type { ProjectMeta }
@@ -40,6 +44,8 @@ export type PersistedCell = {
   /** Optional per-cell kernel; omit to inherit project language. */
   language?: KernelLanguage
   explanation?: string
+  /** Source fingerprint last linked to the explanation; omit when blank / untracked. */
+  explanationCodeHash?: string
   comments?: ExplanationComment[]
 }
 
@@ -162,6 +168,10 @@ function normalizeCell(raw: unknown): PersistedCell | null {
     raw.language === 'javascript'
       ? raw.language
       : undefined
+  const explanationCodeHash =
+    typeof raw.explanationCodeHash === 'string' && raw.explanationCodeHash.length > 0
+      ? raw.explanationCodeHash
+      : undefined
   return {
     id: base.id,
     name: base.name,
@@ -171,6 +181,7 @@ function normalizeCell(raw: unknown): PersistedCell | null {
     collapsed: base.kind === 'group' ? base.collapsed : undefined,
     ...(language && base.kind !== 'group' ? { language } : {}),
     explanation: typeof raw.explanation === 'string' ? raw.explanation : undefined,
+    ...(explanationCodeHash ? { explanationCodeHash } : {}),
     comments: normalizeComments(raw.comments),
   }
 }
@@ -204,6 +215,7 @@ function normalizePersistedHierarchy(cells: PersistedCell[]): PersistedCell[] {
         ...(shaped.kind !== 'group' && cell.language ? { language: cell.language } : {}),
         status: 'idle' as const,
         explanation: ensureExplanation(cell.explanation),
+        ...(cell.explanationCodeHash ? { explanationCodeHash: cell.explanationCodeHash } : {}),
         comments: Array.isArray(cell.comments) ? cell.comments : [],
       }
     }),
@@ -220,6 +232,7 @@ function persistCellFields(cell: {
   collapsed: boolean
   language?: KernelLanguage
   explanation?: string
+  explanationCodeHash?: string
   comments?: ExplanationComment[]
 }): PersistedCell {
   const out: PersistedCell = {
@@ -232,6 +245,7 @@ function persistCellFields(cell: {
   if (cell.kind === 'group' && cell.collapsed) out.collapsed = true
   if (cell.kind !== 'group' && cell.language) out.language = cell.language
   if (cell.explanation != null) out.explanation = cell.explanation
+  if (cell.explanationCodeHash) out.explanationCodeHash = cell.explanationCodeHash
   if (cell.comments != null) out.comments = cell.comments
   return out
 }
@@ -436,6 +450,7 @@ export function serializeProject(
           collapsed: Boolean(cell.collapsed),
           language: cell.language,
           explanation: cell.explanation ?? ensureExplanation(''),
+          explanationCodeHash: cell.explanationCodeHash,
           comments: cell.comments ?? [],
         }),
       ),
@@ -457,10 +472,17 @@ export function hydratePersistedCell(cell: PersistedCell): {
   collapsed: boolean
   language?: KernelLanguage
   explanation: string
+  explanationCodeHash?: string
   comments: ExplanationComment[]
   status: 'idle'
 } {
   const shaped = withCellKindDefaults(cell)
+  const explanation = ensureExplanation(cell.explanation)
+  // Migrate older saves: filled docs without a hash are treated as linked to
+  // current source so we only mark stale for edits after this baseline.
+  const explanationCodeHash = isBlankExplanation(explanation)
+    ? undefined
+    : cell.explanationCodeHash || linkedExplanationCodeHash(shaped.code, explanation)
   return {
     id: shaped.id,
     name: shaped.name,
@@ -469,7 +491,8 @@ export function hydratePersistedCell(cell: PersistedCell): {
     parentId: shaped.parentId,
     collapsed: shaped.collapsed,
     ...(shaped.kind !== 'group' && cell.language ? { language: cell.language } : {}),
-    explanation: ensureExplanation(cell.explanation),
+    explanation,
+    ...(explanationCodeHash ? { explanationCodeHash } : {}),
     comments: Array.isArray(cell.comments) ? cell.comments : [],
     status: 'idle',
   }

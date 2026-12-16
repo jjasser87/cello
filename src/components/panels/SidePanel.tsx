@@ -18,6 +18,7 @@ import {
 } from '../../lib/cellGroups'
 import { resolveEnvDisplayLanguage } from '../../lib/envByLanguage'
 import { countDiscardedByTruncate } from '../../lib/panelRestore'
+import { isExplanationStale } from '../../lib/explanation'
 import { languageLabel } from '../../lib/script'
 import { useOverflowFade } from '../../hooks/useOverflowFade'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
@@ -53,9 +54,10 @@ interface SidePanelProps {
 }
 
 export function SidePanel({ api, onRevealCode }: SidePanelProps) {
-  const { state, toggleSidePanel, collapseSidePanel } = api
+  const { state, activeCell, toggleSidePanel, collapseSidePanel } = api
   const open = state.sidePanelOpen
   const bodyRef = useRef<HTMLDivElement>(null)
+  const explainStale = isExplanationStale(activeCell)
 
   const isFlow = open && state.activePanel === 'structure'
   const { moreBelow } = useOverflowFade(bodyRef)
@@ -76,7 +78,11 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
         inert={!open ? true : undefined}
       >
         <div className="side-panel">
-          <PanelHeader panel={state.activePanel} onCollapse={collapseSidePanel} />
+          <PanelHeader
+            panel={state.activePanel}
+            onCollapse={collapseSidePanel}
+            explainStale={explainStale}
+          />
           <div
             className="side-panel-scroll"
             data-more-below={moreBelow ? 'true' : 'false'}
@@ -113,17 +119,25 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
         {RIBBON_ITEMS.map((item) => {
           const active = open && state.activePanel === item.id
           const isPrimary = item.id === 'cells'
+          const showStale = item.id === 'explain' && explainStale
           return (
             <button
               key={item.id}
               type="button"
-              className={`ribbon-item ${active ? 'is-active' : ''} ${isPrimary ? 'is-primary' : ''}`}
+              className={`ribbon-item ${active ? 'is-active' : ''} ${isPrimary ? 'is-primary' : ''}${showStale ? ' has-stale' : ''}`}
               aria-pressed={active}
-              title={isPrimary ? `${item.label} — start here` : item.label}
+              title={
+                showStale
+                  ? 'Explain — docs may be out of date'
+                  : isPrimary
+                    ? `${item.label} — start here`
+                    : item.label
+              }
               onClick={() => toggleSidePanel(item.id)}
             >
               <span className="ribbon-short">{item.short}</span>
               <span className="ribbon-label">{item.label}</span>
+              {showStale ? <span className="ribbon-stale-dot" aria-hidden="true" /> : null}
             </button>
           )
         })}
@@ -132,13 +146,26 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
   )
 }
 
-function PanelHeader({ panel, onCollapse }: { panel: PanelId; onCollapse: () => void }) {
+function PanelHeader({
+  panel,
+  onCollapse,
+  explainStale,
+}: {
+  panel: PanelId
+  onCollapse: () => void
+  explainStale: boolean
+}) {
   const titles: Record<PanelId, { title: string; blurb: string }> = {
     cells: {
       title: 'Cells',
       blurb: 'Order determines script flow — code history at the bottom.',
     },
-    explain: { title: 'Explain', blurb: 'Purpose doc for this cell.' },
+    explain: {
+      title: 'Explain',
+      blurb: explainStale
+        ? 'Purpose doc for this cell — code changed since last update.'
+        : 'Purpose doc for this cell.',
+    },
     plot: { title: 'Plot', blurb: 'Output for the selected cell — history at the bottom.' },
     files: { title: 'Files', blurb: 'Project tree.' },
     env: { title: 'Environment', blurb: 'Bindings in the selected cell’s kernel.' },

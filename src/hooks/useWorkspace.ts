@@ -24,7 +24,11 @@ import {
   cancelledBetweenCellsLines,
   cancelledConsoleLines,
 } from '../lib/cancelRun'
-import { createComment, emptyExplanationTemplate } from '../lib/explanation'
+import {
+  createComment,
+  emptyExplanationTemplate,
+  linkedExplanationCodeHash,
+} from '../lib/explanation'
 import {
   addFileChild,
   defaultProjectFiles,
@@ -621,7 +625,34 @@ export function useWorkspace() {
   const updateExplanation = useCallback((cellId: string, explanation: string) => {
     setState((prev) => ({
       ...prev,
-      cells: prev.cells.map((cell) => (cell.id === cellId ? { ...cell, explanation } : cell)),
+      cells: prev.cells.map((cell) => {
+        if (cell.id !== cellId) return cell
+        const explanationCodeHash = linkedExplanationCodeHash(cell.code, explanation)
+        return {
+          ...cell,
+          explanation,
+          ...(explanationCodeHash
+            ? { explanationCodeHash }
+            : { explanationCodeHash: undefined }),
+        }
+      }),
+    }))
+  }, [])
+
+  /** Re-link explanation to current source without editing the Markdown. */
+  const syncExplanationToCode = useCallback((cellId: string) => {
+    setState((prev) => ({
+      ...prev,
+      cells: prev.cells.map((cell) => {
+        if (cell.id !== cellId) return cell
+        const explanationCodeHash = linkedExplanationCodeHash(cell.code, cell.explanation)
+        return {
+          ...cell,
+          ...(explanationCodeHash
+            ? { explanationCodeHash }
+            : { explanationCodeHash: undefined }),
+        }
+      }),
     }))
   }, [])
 
@@ -2465,6 +2496,7 @@ export function useWorkspace() {
     updateActiveCode,
     renameCell,
     updateExplanation,
+    syncExplanationToCode,
     addExplanationComment,
     addCell,
     addGroup,

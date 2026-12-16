@@ -1,5 +1,8 @@
 import type { ExplanationComment } from '../types'
 
+/** Version prefix for `explanationCodeHash` so the algorithm can evolve. */
+export const EXPLANATION_CODE_HASH_PREFIX = 'c1:' as const
+
 /** Notion-inspired focus-audit fields. Seeded into empty explanations. */
 export const EXPLANATION_SECTIONS = [
   'Purpose',
@@ -37,6 +40,43 @@ export function isBlankExplanation(text: string | undefined | null): boolean {
 export function ensureExplanation(text?: string | null): string {
   if (!text || isBlankExplanation(text)) return emptyExplanationTemplate()
   return text
+}
+
+/**
+ * Stable fingerprint of cell source for explanation staleness.
+ * FNV-1a 32-bit, hex, prefixed with {@link EXPLANATION_CODE_HASH_PREFIX}.
+ */
+export function hashCellCode(code: string): string {
+  let h = 0x811c9dc5
+  for (let i = 0; i < code.length; i++) {
+    h ^= code.charCodeAt(i)
+    h = Math.imul(h, 0x01000193)
+  }
+  return `${EXPLANATION_CODE_HASH_PREFIX}${(h >>> 0).toString(16).padStart(8, '0')}`
+}
+
+/** Hash to store when an explanation is written / audited against `code`. */
+export function linkedExplanationCodeHash(
+  code: string,
+  explanation: string | undefined | null,
+): string | undefined {
+  if (isBlankExplanation(explanation)) return undefined
+  return hashCellCode(code)
+}
+
+/**
+ * True when a filled explanation was linked to a different source revision.
+ * Blank docs and cells with no stored hash are not stale (no baseline yet).
+ */
+export function isExplanationStale(cell: {
+  code: string
+  explanation: string
+  explanationCodeHash?: string | null
+}): boolean {
+  if (isBlankExplanation(cell.explanation)) return false
+  const linked = cell.explanationCodeHash
+  if (!linked) return false
+  return linked !== hashCellCode(cell.code)
 }
 
 export function createComment(body: string, author: ExplanationComment['author'] = 'user'): ExplanationComment {
