@@ -182,6 +182,8 @@ The Electron main process starts a **loopback-only** HTTP host that:
 2. Runs the same multi-language kernel session as the Vite plugin (`createKernelSession` in `server/rKernelHost.ts`) on `/api/kernel/*`
 3. Uses the **machine-installed** R / Python / Julia (Settings paths / `CELLO_RSCRIPT` / `CELLO_PYTHON` / `CELLO_JULIA` / PATH)
 
+Kernel HTTP routes require a per-session `X-Cello-Token` (Electron IPC / Vite dev meta tag), loopback `Host`/`Origin`, and JSON `Content-Type` on POSTs. The desktop host binds `127.0.0.1` with an ephemeral port by default; the token is rotated on each process start and cleared on quit.
+
 If you already have a fresh `dist/`:
 
 ```bash

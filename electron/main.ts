@@ -882,6 +882,9 @@ app.on('before-quit', () => {
   const closer = closeHost
   closeHost = null
   hostUrl = null
+  // Drop the session secret so a stale renderer cannot reuse it after restart.
+  kernelAuthToken = null
+  kernelSession = null
   if (closer) {
     void closer().catch(() => {
       /* ignore shutdown races */

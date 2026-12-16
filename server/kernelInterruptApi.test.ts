@@ -7,6 +7,7 @@ import { createServer, type Server } from 'node:http'
 import type { AddressInfo } from 'node:net'
 import { describe, it } from 'node:test'
 import { findPython } from './findPython.ts'
+import { KERNEL_TOKEN_HEADER } from './kernelHttpGuard.ts'
 import { createKernelSession } from './rKernelHost.ts'
 
 const python = await findPython({ override: null })
@@ -15,6 +16,8 @@ async function withHost(
   run: (post: (path: string, body: unknown) => Promise<Record<string, any>>) => Promise<void>,
 ) {
   const session = createKernelSession()
+  const token = session.authToken
+  assert.ok(token, 'session must mint an auth token by default')
   const server: Server = createServer((req, res) => {
     void session.handleApi(req, res).then((handled) => {
       if (!handled) {
@@ -28,7 +31,10 @@ async function withHost(
   const post = async (path: string, body: unknown) => {
     const res = await fetch(`http://127.0.0.1:${port}${path}`, {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: {
+        'Content-Type': 'application/json',
+        [KERNEL_TOKEN_HEADER]: token,
+      },
       body: JSON.stringify(body),
     })
     return (await res.json()) as Record<string, any>

@@ -145,6 +145,7 @@ async function postJson(
         return
       }
       const payload = JSON.stringify(body)
+      const token = session.authToken
       const req = {
         hostname: '127.0.0.1',
         port: address.port,
@@ -153,6 +154,7 @@ async function postJson(
         headers: {
           'Content-Type': 'application/json',
           'Content-Length': Buffer.byteLength(payload),
+          ...(token ? { 'X-Cello-Token': token } : {}),
         },
       }
       import('node:http').then(({ request }) => {

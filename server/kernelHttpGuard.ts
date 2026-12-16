@@ -81,12 +81,27 @@ export type KernelGuardResult =
  * Guard `/api/kernel/*` against cross-origin CSRF, DNS rebinding, and
  * unauthorized local processes.
  */
+/**
+ * True when the TCP peer is loopback (IPv4, IPv6, or IPv4-mapped IPv6).
+ * Defense in depth if a host is ever bound beyond 127.0.0.1.
+ */
+export function isLoopbackRemoteAddress(address: string | undefined | null): boolean {
+  if (!address || typeof address !== 'string') return false
+  const normalized = address.trim().toLowerCase().replace(/^::ffff:/, '')
+  return (
+    normalized === '127.0.0.1' ||
+    normalized === '::1' ||
+    normalized === 'localhost'
+  )
+}
+
 export function validateKernelRequest(
   req: Pick<IncomingMessage, 'method' | 'headers'>,
   expectedToken: string | null,
 ): KernelGuardResult {
   const host = Array.isArray(req.headers.host) ? req.headers.host[0] : req.headers.host
-  if (host !== undefined && !isLoopbackHostHeader(host)) {
+  // Missing Host is rejected — DNS-rebinding clients must not omit it.
+  if (!isLoopbackHostHeader(host)) {
     return { ok: false, status: 403, error: 'Forbidden host' }
   }
 
@@ -110,7 +125,8 @@ export function validateKernelRequest(
     }
   }
 
-  if (expectedToken) {
+  // Production hosts always pass a non-null token. `null` is test-only opt-out.
+  if (expectedToken !== null) {
     const rawToken = req.headers[KERNEL_TOKEN_HEADER]
     const provided = Array.isArray(rawToken) ? rawToken[0] : rawToken
     if (!tokensEqual(expectedToken, provided)) {
