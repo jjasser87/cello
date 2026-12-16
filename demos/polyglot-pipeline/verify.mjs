@@ -60,6 +60,7 @@ function postJson(session, url, body) {
         return
       }
       const payload = JSON.stringify(body)
+      const token = session.authToken
       const client = request(
         {
           hostname: '127.0.0.1',
@@ -69,6 +70,7 @@ function postJson(session, url, body) {
           headers: {
             'Content-Type': 'application/json',
             'Content-Length': Buffer.byteLength(payload),
+            ...(token ? { 'X-Cello-Token': token } : {}),
           },
         },
         (res) => {

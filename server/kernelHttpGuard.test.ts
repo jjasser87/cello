@@ -5,6 +5,7 @@ import {
   isAllowedKernelOrigin,
   isJsonContentType,
   isLoopbackHostHeader,
+  isLoopbackRemoteAddress,
   KERNEL_TOKEN_HEADER,
   validateKernelRequest,
 } from './kernelHttpGuard.ts'
@@ -88,6 +89,15 @@ describe('kernelHttpGuard', () => {
     assert.equal(isLoopbackHostHeader(undefined), false)
   })
 
+  it('accepts loopback remotes and rejects non-loopback peers', () => {
+    assert.equal(isLoopbackRemoteAddress('127.0.0.1'), true)
+    assert.equal(isLoopbackRemoteAddress('::1'), true)
+    assert.equal(isLoopbackRemoteAddress('::ffff:127.0.0.1'), true)
+    assert.equal(isLoopbackRemoteAddress('192.168.1.10'), false)
+    assert.equal(isLoopbackRemoteAddress('10.0.0.2'), false)
+    assert.equal(isLoopbackRemoteAddress(undefined), false)
+  })
+
   it('allows absent or loopback Origin and rejects external/null origins', () => {
     assert.equal(isAllowedKernelOrigin(undefined), true)
     assert.equal(isAllowedKernelOrigin('http://127.0.0.1:5173'), true)
@@ -167,6 +177,48 @@ describe('kernelHttpGuard', () => {
     )
     assert.equal(missingToken.ok, false)
     if (!missingToken.ok) assert.equal(missingToken.status, 403)
+
+    // Missing Host header is rejected (no bypass by omitting Host).
+    const missingHost = validateKernelRequest(
+      {
+        method: 'GET',
+        headers: { [KERNEL_TOKEN_HEADER]: token },
+      },
+      token,
+    )
+    assert.equal(missingHost.ok, false)
+    if (!missingHost.ok) assert.equal(missingHost.status, 403)
+  })
+
+  it('mints a unique auth token by default and rotates across sessions', () => {
+    const a = createKernelSession()
+    const b = createKernelSession()
+    try {
+      assert.ok(a.authToken)
+      assert.ok(b.authToken)
+      assert.notEqual(a.authToken, b.authToken)
+      assert.match(a.authToken!, /^[0-9a-f]{64}$/)
+    } finally {
+      a.stop()
+      b.stop()
+    }
+  })
+
+  it('allows explicit authToken: null for in-process tests only', () => {
+    const session = createKernelSession({ authToken: null })
+    try {
+      assert.equal(session.authToken, null)
+      const open = validateKernelRequest(
+        {
+          method: 'GET',
+          headers: { host: '127.0.0.1:5173' },
+        },
+        session.authToken,
+      )
+      assert.deepEqual(open, { ok: true })
+    } finally {
+      session.stop()
+    }
   })
 
   it('enforces token and Content-Type on live KernelSession HTTP routes', async () => {
@@ -177,6 +229,21 @@ describe('kernelHttpGuard', () => {
         path: '/api/kernel/status',
       })
       assert.equal(noToken.status, 403)
+
+      const wrongToken = await sendRaw(session, {
+        method: 'GET',
+        path: '/api/kernel/status',
+        headers: { [KERNEL_TOKEN_HEADER]: 'wrong-token' },
+      })
+      assert.equal(wrongToken.status, 403)
+
+      const okStatus = await sendRaw(session, {
+        method: 'GET',
+        path: '/api/kernel/status',
+        headers: { [KERNEL_TOKEN_HEADER]: 'live-test-token' },
+      })
+      assert.equal(okStatus.status, 200)
+      assert.equal(typeof okStatus.json.available, 'boolean')
 
       const wrongContentType = await sendRaw(session, {
         method: 'POST',
@@ -209,6 +276,27 @@ describe('kernelHttpGuard', () => {
         body: '{not-json',
       })
       assert.equal(badJson.status, 400)
+    } finally {
+      session.stop()
+    }
+  })
+
+  it('rejects unauthenticated requests on default (auto-token) sessions', async () => {
+    const session = createKernelSession()
+    try {
+      assert.ok(session.authToken)
+      const denied = await sendRaw(session, {
+        method: 'GET',
+        path: '/api/kernel/status',
+      })
+      assert.equal(denied.status, 403)
+
+      const allowed = await sendRaw(session, {
+        method: 'GET',
+        path: '/api/kernel/status',
+        headers: { [KERNEL_TOKEN_HEADER]: session.authToken! },
+      })
+      assert.equal(allowed.status, 200)
     } finally {
       session.stop()
     }

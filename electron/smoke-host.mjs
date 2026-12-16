@@ -32,6 +32,12 @@ if (!(await exists(indexHtml))) {
 }
 
 const session = createKernelSession()
+const token = session.authToken
+if (!token) {
+  console.error('Kernel session missing auth token')
+  process.exit(1)
+}
+
 const server = createServer(async (req, res) => {
   const handled = await session.handleApi(req, res)
   if (handled) return
@@ -54,15 +60,25 @@ const { port } = server.address()
 const base = `http://127.0.0.1:${port}`
 
 const ui = await fetch(`${base}/`)
-const status = await fetch(`${base}/api/kernel/status`)
+const denied = await fetch(`${base}/api/kernel/status`)
+const status = await fetch(`${base}/api/kernel/status`, {
+  headers: { 'X-Cello-Token': token },
+})
 const uiText = await ui.text()
 const statusJson = await status.json()
+
+const ok =
+  ui.ok &&
+  denied.status === 403 &&
+  status.ok &&
+  uiText.includes('<div id="root"')
 
 console.log(
   JSON.stringify(
     {
-      ok: ui.ok && status.ok && uiText.includes('<div id="root"'),
+      ok,
       uiStatus: ui.status,
+      deniedStatus: denied.status,
       kernelStatus: status.status,
       kernel: {
         available: statusJson.available,
@@ -79,4 +95,4 @@ console.log(
 
 session.stop()
 await new Promise((resolve) => server.close(resolve))
-process.exit(ui.ok && status.ok ? 0 : 1)
+process.exit(ok ? 0 : 1)

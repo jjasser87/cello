@@ -9,6 +9,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { findRscript } from './findRscript.ts'
 import {
+  isLoopbackRemoteAddress,
   MAX_KERNEL_BODY_BYTES,
   PayloadTooLargeError,
   validateKernelRequest,
@@ -105,7 +106,9 @@ export type CreateKernelSessionOptions = {
   juliaWorkerPath?: string
   /**
    * Per-session auth token required in `X-Cello-Token` on `/api/kernel/*`.
-   * Set by Electron and Vite hosts; omit/null for direct unit-test sessions.
+   * - omit / undefined → auto-generate a random token (default)
+   * - string → use that shared secret
+   * - null → disable token auth (in-process tests only; Host/Origin/CT still apply)
    */
   authToken?: string | null
   /** Fallback directory for `.cello/bridge` when no folder project is open. */
@@ -577,7 +580,7 @@ function sendJson(res: ServerResponse, status: number, body: unknown) {
  * client-side.
  */
 export type KernelSession = {
-  /** Per-session token required in `X-Cello-Token` when configured, else null. */
+  /** Per-session token required in `X-Cello-Token`, or null when auth disabled. */
   readonly authToken: string | null
   ensureStarted: () => Promise<void>
   stop: () => void
@@ -623,10 +626,14 @@ function normalizeSourceFor(language: ProcessKernelLanguage, code: string): stri
 }
 
 export function createKernelSession(options: CreateKernelSessionOptions = {}): KernelSession {
+  // Default: require a per-session secret so other local processes cannot casually
+  // hit /api/kernel/*. Pass `authToken: null` only for in-process unit tests.
   const authToken =
-    typeof options.authToken === 'string' && options.authToken.trim()
-      ? options.authToken.trim()
-      : null
+    options.authToken === null
+      ? null
+      : typeof options.authToken === 'string' && options.authToken.trim()
+        ? options.authToken.trim()
+        : randomBytes(32).toString('hex')
   const ownsFallbackDir = !options.bridgeFallbackDir
   const bridgeFallbackDir =
     options.bridgeFallbackDir ??
@@ -722,6 +729,12 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
     async handleApi(req, res) {
       const url = req.url?.split('?')[0] ?? ''
       if (!url.startsWith('/api/kernel')) return false
+
+      const remote = req.socket?.remoteAddress
+      if (remote && !isLoopbackRemoteAddress(remote)) {
+        sendJson(res, 403, { error: 'Forbidden remote' })
+        return true
+      }
 
       const guard = validateKernelRequest(req, authToken)
       if (!guard.ok) {
