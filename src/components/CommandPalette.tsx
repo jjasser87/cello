@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import type { AppTheme, HelperDock, KernelLanguage, PanelId } from '../types'
+import { AI_PROVIDERS, type AiProviderId } from '../lib/aiProviders.ts'
+import {
+  aiSecretsBackend,
+  listAiKeyStatus,
+  removeAiKey,
+  setAiKey,
+  type AiKeyStatus,
+} from '../lib/aiSecrets.ts'
 import {
   fetchLibrarySnapshot,
   installLibraryPackage,
@@ -10,6 +18,7 @@ import {
   type LibrarySnapshot,
 } from '../lib/packageLibrary'
 import { languageLabel, nextKernelLanguage } from '../lib/script'
+import { loadSettings, saveSettings } from '../lib/settings.ts'
 
 const HELPER_DOCK_OPTIONS: { id: HelperDock; label: string }[] = [
   { id: 'right', label: 'Right' },
@@ -157,7 +166,7 @@ function buildCommands(language: KernelLanguage): CommandItem[] {
     {
       id: 'settings',
       label: 'Settings…',
-      hint: 'Theme · R/Python/Julia path · helper dock · lint',
+      hint: 'Theme · AI keys · R/Python/Julia path · helper dock · lint',
       group: 'Settings',
     },
   ]
@@ -1073,7 +1082,164 @@ function SettingsPanel({
             hover a highlight to read the problem.
           </p>
         </section>
+
+        <AiProvidersSettingsSection />
       </div>
     </div>
+  )
+}
+
+function AiProvidersSettingsSection() {
+  const [statuses, setStatuses] = useState<AiKeyStatus[]>(() => listAiKeyStatus())
+  const [preferred, setPreferred] = useState<AiProviderId | null>(
+    () => loadSettings().aiProvider,
+  )
+  const [drafts, setDrafts] = useState<Record<AiProviderId, string>>(() => {
+    const init = {} as Record<AiProviderId, string>
+    for (const p of AI_PROVIDERS) init[p.id] = ''
+    return init
+  })
+  const [busy, setBusy] = useState<AiProviderId | null>(null)
+  const [message, setMessage] = useState<string | null>(null)
+  const backend = aiSecretsBackend()
+
+  const refresh = () => {
+    setStatuses(listAiKeyStatus())
+    setPreferred(loadSettings().aiProvider)
+  }
+
+  const savePreferred = (next: AiProviderId | null) => {
+    const saved = saveSettings({ aiProvider: next })
+    setPreferred(saved.aiProvider)
+  }
+
+  const saveKey = (id: AiProviderId) => {
+    setBusy(id)
+    setMessage(null)
+    try {
+      const result = setAiKey(id, drafts[id] ?? '')
+      if (!result.ok) {
+        setMessage(result.error)
+        return
+      }
+      setDrafts((prev) => ({ ...prev, [id]: '' }))
+      if (!preferred) savePreferred(id)
+      refresh()
+      setMessage(`${AI_PROVIDERS.find((p) => p.id === id)?.label ?? id} key saved.`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  const clearKey = (id: AiProviderId) => {
+    setBusy(id)
+    setMessage(null)
+    try {
+      const result = removeAiKey(id)
+      if (!result.ok) {
+        setMessage(result.error)
+        return
+      }
+      if (preferred === id) {
+        const remaining = listAiKeyStatus()
+          .filter((s) => s.configured && s.id !== id)
+          .map((s) => s.id)
+        savePreferred(remaining[0] ?? null)
+      }
+      refresh()
+      setMessage(`${AI_PROVIDERS.find((p) => p.id === id)?.label ?? id} key removed.`)
+    } finally {
+      setBusy(null)
+    }
+  }
+
+  return (
+    <section className="palette-settings-section" aria-labelledby="settings-section-ai">
+      <h3 id="settings-section-ai" className="palette-settings-section-title">
+        AI providers
+      </h3>
+      <p className="palette-settings-note muted small">
+        Bring-your-own API keys for the Agent helper. Keys are never written to{' '}
+        <code>cello.json</code> or project files.
+        {backend === 'desktop-secure'
+          ? ' Desktop stores them encrypted with Electron safeStorage in app userData.'
+          : ' Web/Vite keeps them in local browser storage only — not for production secrets.'}
+      </p>
+      <label className="palette-pref">
+        <span className="palette-pref-label" id="settings-ai-provider-label">
+          Preferred provider
+        </span>
+        <select
+          className="palette-pref-select"
+          value={preferred ?? ''}
+          aria-labelledby="settings-ai-provider-label"
+          onChange={(event) => {
+            const value = event.target.value
+            savePreferred(value ? (value as AiProviderId) : null)
+          }}
+        >
+          <option value="">Auto (first configured)</option>
+          {AI_PROVIDERS.map((p) => (
+            <option key={p.id} value={p.id}>
+              {p.label}
+            </option>
+          ))}
+        </select>
+      </label>
+      {statuses.map((status) => {
+        const def = AI_PROVIDERS.find((p) => p.id === status.id)!
+        return (
+          <div key={status.id} className="palette-pref-stack ai-key-block">
+            <div className="palette-pref">
+              <span className="palette-pref-label">{def.label}</span>
+              <span
+                className={`palette-settings-status muted small${status.configured ? '' : ' is-warn'}`}
+              >
+                {status.configured ? 'Configured' : 'Not set'}
+              </span>
+            </div>
+            <input
+              className="palette-pref-input"
+              type="password"
+              autoComplete="off"
+              spellCheck={false}
+              placeholder={status.configured ? '•••••••• (enter to replace)' : def.keyHint}
+              value={drafts[status.id] ?? ''}
+              disabled={busy === status.id}
+              onChange={(event) =>
+                setDrafts((prev) => ({ ...prev, [status.id]: event.target.value }))
+              }
+              aria-label={`${def.label} API key`}
+            />
+            <div className="palette-pref-row">
+              <button
+                type="button"
+                className="palette-pref-action"
+                disabled={busy === status.id || !(drafts[status.id] ?? '').trim()}
+                onClick={() => saveKey(status.id)}
+              >
+                {status.configured ? 'Update' : 'Save'}
+              </button>
+              <button
+                type="button"
+                className="palette-pref-action"
+                disabled={busy === status.id || !status.configured}
+                onClick={() => clearKey(status.id)}
+              >
+                Remove
+              </button>
+            </div>
+          </div>
+        )
+      })}
+      {message ? (
+        <p className="palette-settings-status muted small" role="status">
+          {message}
+        </p>
+      ) : null}
+      <p className="palette-settings-note muted small">
+        Personal subscription OAuth (Cursor, etc.) is later — only if a clean auth path exists.
+      </p>
+    </section>
   )
 }

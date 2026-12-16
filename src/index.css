@@ -3688,6 +3688,25 @@ button.cell-stale-mark:hover {
   background: transparent;
 }
 
+.ai-key-status {
+  margin: 0;
+  line-height: 1.4;
+}
+
+.ai-key-status.is-warn {
+  color: var(--warn, #d4a15c);
+}
+
+.ai-quick {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.ai-key-block {
+  padding-top: 0.25rem;
+}
+
 .ai-thread {
   display: flex;
   flex-direction: column;

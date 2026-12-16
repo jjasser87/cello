@@ -1,6 +1,14 @@
-import { Fragment, useRef, useState } from 'react'
+import { Fragment, useEffect, useRef, useState } from 'react'
 import { FlowGraphView } from '../FlowGraph'
 import { PanelExpandButton, PanelExpandOverlay } from '../PanelExpandOverlay'
+import {
+  buildCellAssistSystemPrompt,
+  completeAiChat,
+  listAiKeyStatus,
+  NO_KEY_MESSAGE,
+  resolveActiveAiProvider,
+} from '../../lib/aiClient.ts'
+import { aiProviderDef } from '../../lib/aiProviders.ts'
 import {
   detailFromPreview,
   detailIsTooLarge,
@@ -837,35 +845,109 @@ function StructurePanel({ api }: SidePanelProps) {
 function AiPanel({ api }: SidePanelProps) {
   const { state, activeCell } = api
   const [draft, setDraft] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [keyReady, setKeyReady] = useState(() => listAiKeyStatus().some((s) => s.configured))
+  const [providerLabel, setProviderLabel] = useState<string | null>(() => {
+    const id = resolveActiveAiProvider()
+    return id ? aiProviderDef(id).label : null
+  })
   const [thread, setThread] = useState<{ role: 'user' | 'agent'; text: string }[]>([
     {
       role: 'agent',
-      text: 'I can see your active cell, environment, and recent runs. Ask for help — I suggest, you approve.',
+      text: 'Ask about the active cell, or use Explain cell. Suggestions only — nothing is applied silently.',
     },
   ])
 
-  const send = () => {
-    const question = draft.trim()
-    if (!question) return
-    const envNames = state.env.map((item) => item.name).join(', ') || 'empty'
-    const reply = [
-      `Looking at **${activeCell.name}** (${activeCell.code.split('\n').length} lines).`,
-      `Environment bindings: ${envNames}.`,
-      state.history.length
-        ? `Latest run status: ${state.history[state.history.length - 1]?.status}.`
-        : 'No executions yet.',
-      '',
-      'Suggestion (preview only — not applied): keep this cell focused on one transformation.',
-      '',
-      'Authorize changes explicitly when you want edits applied.',
-    ].join('\n')
+  useEffect(() => {
+    const refresh = () => {
+      const statuses = listAiKeyStatus()
+      setKeyReady(statuses.some((s) => s.configured))
+      const id = resolveActiveAiProvider()
+      setProviderLabel(id ? aiProviderDef(id).label : null)
+    }
+    refresh()
+    const onFocus = () => refresh()
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [])
 
-    setThread((prev) => [...prev, { role: 'user', text: question }, { role: 'agent', text: reply }])
+  const cellLanguage = languageLabel(
+    resolveEnvDisplayLanguage(activeCell, state.cells, state.language),
+  )
+
+  const runPrompt = async (question: string) => {
+    const trimmed = question.trim()
+    if (!trimmed || busy) return
+
+    setBusy(true)
+    setThread((prev) => [...prev, { role: 'user', text: trimmed }])
     setDraft('')
+
+    try {
+      if (!listAiKeyStatus().some((s) => s.configured)) {
+        setKeyReady(false)
+        setThread((prev) => [...prev, { role: 'agent', text: NO_KEY_MESSAGE }])
+        return
+      }
+
+      const system = buildCellAssistSystemPrompt({
+        cellName: activeCell.name,
+        language: cellLanguage,
+        code: activeCell.code,
+        explanation: activeCell.explanation,
+        envNames: state.env.map((item) => item.name),
+      })
+
+      const result = await completeAiChat({
+        messages: [
+          { role: 'system', content: system },
+          { role: 'user', content: trimmed },
+        ],
+      })
+
+      if (!result.ok) {
+        if (result.code === 'no_key') setKeyReady(false)
+        setThread((prev) => [...prev, { role: 'agent', text: result.error }])
+        return
+      }
+
+      setKeyReady(true)
+      setProviderLabel(aiProviderDef(result.provider).label)
+      setThread((prev) => [...prev, { role: 'agent', text: result.text }])
+    } catch (err) {
+      setThread((prev) => [
+        ...prev,
+        {
+          role: 'agent',
+          text: err instanceof Error ? err.message : String(err),
+        },
+      ])
+    } finally {
+      setBusy(false)
+    }
   }
 
   return (
     <div className="ai-panel">
+      <p className={`muted small ai-key-status${keyReady ? '' : ' is-warn'}`}>
+        {keyReady
+          ? `Using ${providerLabel ?? 'configured provider'} · Settings → AI providers`
+          : 'No API key · open Settings (⌘/Ctrl+Shift+P) → AI providers'}
+      </p>
+      <div className="ai-quick">
+        <button
+          type="button"
+          className="ghost-block"
+          disabled={busy}
+          onClick={() =>
+            void runPrompt(
+              'Explain what this cell does, note risks or missing steps, and suggest one focused improvement. Do not rewrite the whole cell unless asked.',
+            )
+          }
+        >
+          Explain cell
+        </button>
+      </div>
       <div className="ai-thread">
         {thread.map((message, index) => (
           <div key={index} className={`ai-bubble ai-${message.role}`}>
@@ -877,12 +959,19 @@ function AiPanel({ api }: SidePanelProps) {
         <input
           value={draft}
           onChange={(event) => setDraft(event.target.value)}
-          placeholder="What can I help you with?"
+          placeholder={busy ? 'Waiting for reply…' : 'What can I help you with?'}
+          disabled={busy}
           onKeyDown={(event) => {
-            if (event.key === 'Enter') send()
+            if (event.key === 'Enter') void runPrompt(draft)
           }}
         />
-        <button type="button" className="primary" onClick={send} aria-label="Send">
+        <button
+          type="button"
+          className="primary"
+          onClick={() => void runPrompt(draft)}
+          disabled={busy || !draft.trim()}
+          aria-label="Send"
+        >
           ↑
         </button>
       </div>

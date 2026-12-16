@@ -2,7 +2,21 @@
  * Desktop (Electron) helpers. No-ops in the browser (`npm run dev`).
  */
 
-import type { DiskEntry } from './projectFs'
+import type { AiProviderId } from './aiProviders.ts'
+import type { DiskEntry } from './projectFs.ts'
+
+export type DesktopAiChatMessage = {
+  role: 'system' | 'user' | 'assistant'
+  content: string
+}
+
+export type DesktopAiChatResult =
+  | { ok: true; text: string; provider: AiProviderId; model: string }
+  | {
+      ok: false
+      error: string
+      code?: 'no_key' | 'network' | 'provider' | 'unknown'
+    }
 
 export type CelloDesktopApi = {
   isDesktop: true
@@ -21,6 +35,21 @@ export type CelloDesktopApi = {
     key: string,
     value: string,
   ) => { ok: true } | { ok: false; error?: string }
+  /**
+   * BYO AI API keys — encrypted with Electron safeStorage in userData.
+   * Never returns secret values; chat goes through `aiChat`.
+   */
+  listAiKeysSync?: () => string[]
+  setAiKeySync?: (
+    provider: string,
+    key: string,
+  ) => { ok: true } | { ok: false; error?: string }
+  removeAiKeySync?: (provider: string) => { ok: true } | { ok: false; error?: string }
+  /** Main-process provider call so decrypted keys never enter the renderer. */
+  aiChat?: (payload: {
+    provider: string
+    messages: DesktopAiChatMessage[]
+  }) => Promise<DesktopAiChatResult>
   minimize: () => Promise<unknown>
   maximizeToggle: () => Promise<unknown>
   close: () => Promise<unknown>

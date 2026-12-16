@@ -13,7 +13,8 @@ export const CELLO_CONTENT_SECURITY_POLICY = [
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
   "font-src 'self' https://fonts.gstatic.com data:",
   "img-src 'self' data: blob:",
-  "connect-src 'self'",
+  // BYO Agent chat (web path / any renderer fetch). Desktop prefers main-process IPC.
+  "connect-src 'self' https://api.openai.com https://api.anthropic.com",
   "worker-src 'self' blob:",
   "base-uri 'self'",
   "form-action 'self'",

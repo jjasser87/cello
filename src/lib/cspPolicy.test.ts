@@ -17,4 +17,9 @@ describe('CELLO_CONTENT_SECURITY_POLICY', () => {
     assert.equal(cspAllowsJsFallbackEval(), true)
     assert.equal(/script-src[^;]*'unsafe-inline'/.test(CELLO_CONTENT_SECURITY_POLICY), false)
   })
+
+  it('allows BYO AI provider HTTPS endpoints under connect-src', () => {
+    assert.match(CELLO_CONTENT_SECURITY_POLICY, /connect-src[^;]*https:\/\/api\.openai\.com/)
+    assert.match(CELLO_CONTENT_SECURITY_POLICY, /connect-src[^;]*https:\/\/api\.anthropic\.com/)
+  })
 })
