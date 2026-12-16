@@ -1,10 +1,12 @@
 import assert from 'node:assert/strict'
+import { spawn } from 'node:child_process'
 import { describe, it } from 'node:test'
 import {
   EvalTracker,
   cancelledResult,
   killProcessTree,
   runInterrupt,
+  stopProcessGracefully,
   supportsSigint,
   type InterruptTarget,
 } from './kernelInterrupt.ts'
@@ -148,5 +150,70 @@ describe('killProcessTree', () => {
         'linux',
       ),
     )
+  })
+})
+
+describe('stopProcessGracefully', () => {
+  it('is a no-op for null / already-exited children', async () => {
+    await stopProcessGracefully(null)
+    await stopProcessGracefully(undefined)
+    const child = spawn(process.execPath, ['-e', 'process.exit(0)'], {
+      stdio: 'ignore',
+    })
+    await new Promise<void>((resolve) => child.once('exit', () => resolve()))
+    await stopProcessGracefully(child)
+  })
+
+  it('SIGTERMs a cooperative child and waits for exit', async () => {
+    const child = spawn(
+      process.execPath,
+      ['-e', 'process.on("SIGTERM", () => process.exit(0)); setInterval(() => {}, 1000)'],
+      { stdio: 'ignore' },
+    )
+    const signals: string[] = []
+    const origKill = child.kill.bind(child)
+    child.kill = ((signal?: NodeJS.Signals | number) => {
+      if (typeof signal === 'string') signals.push(signal)
+      return origKill(signal)
+    }) as typeof child.kill
+
+    await stopProcessGracefully(child, { graceMs: 1_000 })
+    assert.equal(child.exitCode !== null || child.signalCode !== null, true)
+    assert.ok(signals.includes('SIGTERM'))
+    assert.ok(!signals.includes('SIGKILL'))
+  })
+
+  it('escalates to SIGKILL when SIGTERM is ignored', async () => {
+    // Stub SIGTERM as a no-op: on Windows a real Node child cannot ignore
+    // SIGTERM, so we simulate a stubborn worker and only forward SIGKILL.
+    const child = spawn(
+      process.execPath,
+      ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000)'],
+      { stdio: ['ignore', 'pipe', 'ignore'] },
+    )
+    await new Promise<void>((resolve, reject) => {
+      const timer = setTimeout(() => reject(new Error('child ready timeout')), 5_000)
+      child.stdout?.once('data', () => {
+        clearTimeout(timer)
+        resolve()
+      })
+      child.once('exit', (code) => {
+        clearTimeout(timer)
+        reject(new Error(`child exited early (${code})`))
+      })
+    })
+
+    const signals: string[] = []
+    const origKill = child.kill.bind(child)
+    child.kill = ((signal?: NodeJS.Signals | number) => {
+      if (typeof signal === 'string') signals.push(signal)
+      if (signal === 'SIGTERM') return true
+      return origKill(signal)
+    }) as typeof child.kill
+
+    await stopProcessGracefully(child, { graceMs: 40, platform: 'linux' })
+    assert.equal(child.exitCode !== null || child.signalCode !== null, true)
+    assert.ok(signals.includes('SIGTERM'))
+    assert.ok(signals.includes('SIGKILL'))
   })
 })

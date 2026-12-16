@@ -239,7 +239,7 @@ async function startHost(): Promise<{
   console.log(`[cello-desktop] host ${url}`)
 
   const close = async () => {
-    session.stop()
+    await session.shutdown()
     await new Promise<void>((resolve, reject) => {
       server.close((err) => (err ? reject(err) : resolve()))
     })
@@ -1035,16 +1035,31 @@ app.on('window-all-closed', () => {
   if (process.platform !== 'darwin') app.quit()
 })
 
-app.on('before-quit', () => {
+let isQuitting = false
+app.on('before-quit', (event) => {
+  if (isQuitting) return
   const closer = closeHost
+  if (!closer) {
+    // Drop the session secret so a stale renderer cannot reuse it after restart.
+    kernelAuthToken = null
+    kernelSession = null
+    hostUrl = null
+    return
+  }
+
+  // Await SIGTERM→kill of R/Python/Julia so quit cannot orphan workers.
+  event.preventDefault()
+  isQuitting = true
   closeHost = null
   hostUrl = null
   // Drop the session secret so a stale renderer cannot reuse it after restart.
   kernelAuthToken = null
   kernelSession = null
-  if (closer) {
-    void closer().catch(() => {
+  void closer()
+    .catch(() => {
       /* ignore shutdown races */
     })
-  }
+    .finally(() => {
+      app.quit()
+    })
 })

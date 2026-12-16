@@ -25,8 +25,10 @@ import {
   cancelledResult,
   killProcessTree,
   runInterrupt,
+  stopProcessGracefully,
   type InterruptOptions,
   type InterruptOutcome,
+  type ShutdownOptions,
 } from './kernelInterrupt.ts'
 import {
   isInterruptedReply,
@@ -533,14 +535,19 @@ class RKernelProcess {
   }
 
   stop() {
-    if (this.child) {
-      this.suppressExitReason = true
-      this.child.kill('SIGTERM')
-      this.cleanupChild()
-      this.rejectPending(new Error('R kernel stopped'))
-      // suppressExitReason stays true until the next start() so async 'close'
-      // from this kill does not overwrite a fresh configure() failure reason.
-    }
+    void this.shutdown()
+  }
+
+  /** SIGTERM then kill — await so Electron/Vite quit leaves no orphan workers. */
+  async shutdown(options?: ShutdownOptions): Promise<void> {
+    if (!this.child) return
+    this.suppressExitReason = true
+    const child = this.child
+    this.cleanupChild()
+    this.rejectPending(new Error('R kernel stopped'))
+    // suppressExitReason stays true until the next start() so async 'close'
+    // from this kill does not overwrite a fresh configure() failure reason.
+    await stopProcessGracefully(child, options)
   }
 }
 
@@ -583,7 +590,10 @@ export type KernelSession = {
   /** Per-session token required in `X-Cello-Token`, or null when auth disabled. */
   readonly authToken: string | null
   ensureStarted: () => Promise<void>
+  /** Fire-and-forget SIGTERM→kill for all process kernels. */
   stop: () => void
+  /** Await SIGTERM→kill so quit paths leave no orphan R/Python/Julia workers. */
+  shutdown: (options?: ShutdownOptions) => Promise<void>
   status: () => KernelHostStatus
   setLanguage: (language: ProcessKernelLanguage) => Promise<KernelHostStatus>
   setProjectCwd: (cwd: string | null) => Promise<KernelHostStatus>
@@ -703,19 +713,30 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
     return activeLanguage
   }
 
+  const cleanupBridgeDir = () => {
+    if (ownsFallbackDir) {
+      void rm(bridgeFallbackDir, { recursive: true, force: true }).catch(() => {
+        /* ignore temp cleanup errors */
+      })
+    }
+  }
+
+  const shutdown = async (options?: ShutdownOptions) => {
+    await Promise.all([
+      rKernel.shutdown(options),
+      pyKernel.shutdown(options),
+      jlKernel.shutdown(options),
+    ])
+    cleanupBridgeDir()
+  }
+
   return {
     authToken,
     ensureStarted: () => activeKernel().ensureStarted(),
     stop: () => {
-      rKernel.stop()
-      pyKernel.stop()
-      jlKernel.stop()
-      if (ownsFallbackDir) {
-        void rm(bridgeFallbackDir, { recursive: true, force: true }).catch(() => {
-          /* ignore temp cleanup errors */
-        })
-      }
+      void shutdown()
     },
+    shutdown,
     status,
     setLanguage,
     async setProjectCwd(cwd) {
@@ -1037,6 +1058,14 @@ export function createKernelSession(options: CreateKernelSessionOptions = {}): K
 export function rKernelPlugin(): Plugin {
   const authToken = randomBytes(32).toString('hex')
   const session = createKernelSession({ authToken })
+  let shuttingDown = false
+
+  const teardown = () => {
+    if (shuttingDown) return
+    shuttingDown = true
+    // Awaitable path; stopProcessGracefully also force-kills on process `exit`.
+    void session.shutdown()
+  }
 
   return {
     name: 'cello-kernel',
@@ -1065,10 +1094,11 @@ export function rKernelPlugin(): Plugin {
         if (!handled) next()
       })
 
-      const exit = () => session.stop()
-      process.once('exit', exit)
-      process.once('SIGINT', exit)
-      process.once('SIGTERM', exit)
+      // Dev-server close (Ctrl+C / vite restart) and host signals.
+      server.httpServer?.once('close', teardown)
+      process.once('SIGINT', teardown)
+      process.once('SIGTERM', teardown)
+      process.once('SIGHUP', teardown)
     },
   }
 }
