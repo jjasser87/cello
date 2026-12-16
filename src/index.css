@@ -1534,6 +1534,7 @@ body.is-editor-resizing input {
 }
 
 .ribbon-item {
+  position: relative;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -1963,6 +1964,76 @@ body.is-editor-resizing input {
   display: flex;
   align-items: center;
   gap: 0.5rem;
+}
+
+.explain-stale {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  min-width: 0;
+}
+
+.explain-stale-mark,
+.cell-stale-mark {
+  display: inline-flex;
+  align-items: center;
+  padding: 0.12rem 0.4rem;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--wood-text);
+  background: var(--wood-soft);
+  border: 1px solid color-mix(in srgb, var(--wood) 45%, transparent);
+  border-radius: 4px;
+  line-height: 1.2;
+}
+
+button.explain-stale-mark,
+button.cell-stale-mark {
+  cursor: pointer;
+  font: inherit;
+  font-size: 0.62rem;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+button.cell-stale-mark:hover {
+  color: var(--wood-text-bright);
+  border-color: var(--wood);
+  background: color-mix(in srgb, var(--wood-soft) 80%, var(--wood-glow));
+}
+
+.explain-stale-sync {
+  padding: 0.12rem 0.4rem;
+  font-size: 0.62rem;
+  color: var(--muted);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 4px;
+  cursor: pointer;
+}
+
+.explain-stale-sync:hover {
+  color: var(--wood-text);
+  border-color: var(--line);
+}
+
+.ribbon-stale-dot {
+  position: absolute;
+  top: 0.28rem;
+  right: 0.28rem;
+  width: 0.35rem;
+  height: 0.35rem;
+  border-radius: 50%;
+  background: var(--wood-bright);
+  box-shadow: 0 0 0 1px color-mix(in srgb, var(--bg-panel) 70%, transparent);
+  pointer-events: none;
+}
+
+.ribbon-item.has-stale:not(.is-active) .ribbon-short {
+  color: var(--wood-text);
 }
 
 .explain-mode {

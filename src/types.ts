@@ -61,6 +61,11 @@ export interface Cell {
   consoleLines?: string[]
   /** Markdown purpose doc (focus auditing). Seeded with section template when empty. */
   explanation: string
+  /**
+   * Fingerprint of cell `code` last linked to the explanation (write / audit / re-sync).
+   * When current code hashes differently, the explanation is stale.
+   */
+  explanationCodeHash?: string
   /** Comments / feedback on the explanation; persist with the workspace. */
   comments: ExplanationComment[]
 }

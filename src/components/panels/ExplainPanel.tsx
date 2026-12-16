@@ -1,5 +1,9 @@
 import { useState } from 'react'
-import { DEFAULT_EXPLAIN_MODE, renderExplanationHtml } from '../../lib/explanation'
+import {
+  DEFAULT_EXPLAIN_MODE,
+  isExplanationStale,
+  renderExplanationHtml,
+} from '../../lib/explanation'
 import { formatPanelTimestamp } from '../../lib/formatTimestamp'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import type { ExplanationComment } from '../../types'
@@ -9,16 +13,19 @@ interface ExplainPanelProps {
 }
 
 export function ExplainPanel({ api }: ExplainPanelProps) {
-  const { activeCell, updateExplanation, addExplanationComment } = api
+  const { activeCell, updateExplanation, syncExplanationToCode, addExplanationComment } = api
   // Remount per cell so mode + draft comment reset without an effect.
   return (
     <ExplainPanelBody
       key={activeCell.id}
       cellId={activeCell.id}
       cellName={activeCell.name}
+      code={activeCell.code}
       explanation={activeCell.explanation}
+      explanationCodeHash={activeCell.explanationCodeHash}
       comments={activeCell.comments ?? []}
       updateExplanation={updateExplanation}
+      syncExplanationToCode={syncExplanationToCode}
       addExplanationComment={addExplanationComment}
     />
   )
@@ -27,20 +34,27 @@ export function ExplainPanel({ api }: ExplainPanelProps) {
 function ExplainPanelBody({
   cellId,
   cellName,
+  code,
   explanation,
+  explanationCodeHash,
   comments,
   updateExplanation,
+  syncExplanationToCode,
   addExplanationComment,
 }: {
   cellId: string
   cellName: string
+  code: string
   explanation: string
+  explanationCodeHash?: string
   comments: ExplanationComment[]
   updateExplanation: WorkspaceApi['updateExplanation']
+  syncExplanationToCode: WorkspaceApi['syncExplanationToCode']
   addExplanationComment: WorkspaceApi['addExplanationComment']
 }) {
   const [mode, setMode] = useState<'edit' | 'preview'>(DEFAULT_EXPLAIN_MODE)
   const [draftComment, setDraftComment] = useState('')
+  const stale = isExplanationStale({ code, explanation, explanationCodeHash })
 
   const submitComment = () => {
     const body = draftComment.trim()
@@ -70,6 +84,24 @@ function ExplainPanelBody({
             Preview
           </button>
         </div>
+        {stale ? (
+          <div className="explain-stale" role="status">
+            <span
+              className="explain-stale-mark"
+              title="Cell code changed after this explanation was last updated"
+            >
+              Stale
+            </span>
+            <button
+              type="button"
+              className="explain-stale-sync"
+              onClick={() => syncExplanationToCode(cellId)}
+              title="Mark explanation as current for this source"
+            >
+              Mark current
+            </button>
+          </div>
+        ) : null}
         <span className="muted small explain-cell-label" title={cellName}>
           {cellName}
         </span>

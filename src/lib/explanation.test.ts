@@ -2,9 +2,13 @@ import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
   DEFAULT_EXPLAIN_MODE,
+  EXPLANATION_CODE_HASH_PREFIX,
   emptyExplanationTemplate,
   ensureExplanation,
+  hashCellCode,
   isBlankExplanation,
+  isExplanationStale,
+  linkedExplanationCodeHash,
   renderExplanationHtml,
   EXPLANATION_SECTIONS,
 } from './explanation.ts'
@@ -35,6 +39,65 @@ describe('explanation template', () => {
 describe('DEFAULT_EXPLAIN_MODE', () => {
   it('opens Explain in Preview (not Edit)', () => {
     assert.equal(DEFAULT_EXPLAIN_MODE, 'preview')
+  })
+})
+
+describe('explanationCodeHash / stale marker', () => {
+  it('hashes code stably with a version prefix', () => {
+    const a = hashCellCode('x <- 1\n')
+    const b = hashCellCode('x <- 1\n')
+    const c = hashCellCode('x <- 2\n')
+    assert.match(a, new RegExp(`^${EXPLANATION_CODE_HASH_PREFIX}[0-9a-f]{8}$`))
+    assert.equal(a, b)
+    assert.notEqual(a, c)
+  })
+
+  it('links hash only for filled explanations', () => {
+    assert.equal(linkedExplanationCodeHash('x <- 1', ''), undefined)
+    assert.equal(linkedExplanationCodeHash('x <- 1', emptyExplanationTemplate()), undefined)
+    assert.equal(
+      linkedExplanationCodeHash('x <- 1', '## Purpose\n\nLoad\n'),
+      hashCellCode('x <- 1'),
+    )
+  })
+
+  it('marks stale when linked hash drifts from current code', () => {
+    const explanation = '## Purpose\n\nLoad sales.\n'
+    const linked = hashCellCode('x <- 1')
+    assert.equal(
+      isExplanationStale({
+        code: 'x <- 1',
+        explanation,
+        explanationCodeHash: linked,
+      }),
+      false,
+    )
+    assert.equal(
+      isExplanationStale({
+        code: 'x <- 2',
+        explanation,
+        explanationCodeHash: linked,
+      }),
+      true,
+    )
+  })
+
+  it('does not mark blank docs or unlinked cells as stale', () => {
+    assert.equal(
+      isExplanationStale({
+        code: 'x <- 2',
+        explanation: emptyExplanationTemplate(),
+        explanationCodeHash: hashCellCode('x <- 1'),
+      }),
+      false,
+    )
+    assert.equal(
+      isExplanationStale({
+        code: 'x <- 2',
+        explanation: '## Purpose\n\nLoad\n',
+      }),
+      false,
+    )
   })
 })
 

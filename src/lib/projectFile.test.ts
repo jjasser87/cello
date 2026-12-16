@@ -6,6 +6,7 @@ import {
   addFileChild,
   defaultProjectFiles,
   deleteFileNode,
+  hydratePersistedCell,
   parseProject,
   pathFromRoot,
   projectFileName,
@@ -13,6 +14,7 @@ import {
   serializeProject,
   stringifyProject,
 } from './projectFile.ts'
+import { hashCellCode, isExplanationStale } from './explanation.ts'
 
 describe('cello-project v1', () => {
   it('round-trips serialize → parse', () => {
@@ -25,6 +27,7 @@ describe('cello-project v1', () => {
           code: 'x <- 1',
           status: 'idle',
           explanation: '## Purpose\n\nLoad\n',
+          explanationCodeHash: 'c1:deadbeef',
           comments: [
             { id: 'c1', body: 'ok', createdAt: 1, author: 'user' },
           ],
@@ -43,6 +46,7 @@ describe('cello-project v1', () => {
     assert.equal(doc.meta.name, 'demo')
     assert.equal(doc.meta.updatedAt, 99)
     assert.equal(doc.cells[0].comments?.[0]?.body, 'ok')
+    assert.equal(doc.cells[0].explanationCodeHash, 'c1:deadbeef')
 
     const parsed = parseProject(stringifyProject(doc))
     assert.equal(parsed.ok, true)
@@ -50,6 +54,7 @@ describe('cello-project v1', () => {
     assert.equal(parsed.project.meta.name, 'demo')
     assert.equal(parsed.project.files[0]?.name, 'demo')
     assert.equal(parsed.project.cells[0].code, 'x <- 1')
+    assert.equal(parsed.project.cells[0].explanationCodeHash, 'c1:deadbeef')
     assert.equal(parsed.project.activePanel, 'files')
   })
 
@@ -307,6 +312,38 @@ describe('cello-project v1', () => {
     assert.equal(parsed.project.cells[0].kind, 'group')
     assert.equal(parsed.project.cells[1].parentId, 'g1')
     assert.equal(parsed.project.cells[2].name, 'Fill dates')
+  })
+})
+
+describe('explanationCodeHash hydrate', () => {
+  it('seeds missing hash from current code for filled explanations', () => {
+    const live = hydratePersistedCell({
+      id: 'cell_a',
+      name: 'Load',
+      code: 'x <- 1',
+      explanation: '## Purpose\n\nLoad\n',
+      comments: [],
+    })
+    assert.equal(live.explanationCodeHash, hashCellCode('x <- 1'))
+    assert.equal(isExplanationStale(live), false)
+    assert.equal(
+      isExplanationStale({ ...live, code: 'x <- 2' }),
+      true,
+    )
+  })
+
+  it('preserves an explicit linked hash (including stale ones)', () => {
+    const linked = hashCellCode('x <- 1')
+    const live = hydratePersistedCell({
+      id: 'cell_a',
+      name: 'Load',
+      code: 'x <- 2',
+      explanation: '## Purpose\n\nLoad\n',
+      explanationCodeHash: linked,
+      comments: [],
+    })
+    assert.equal(live.explanationCodeHash, linked)
+    assert.equal(isExplanationStale(live), true)
   })
 })
 
