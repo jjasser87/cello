@@ -184,14 +184,11 @@ describe('stopProcessGracefully', () => {
   })
 
   it('escalates to SIGKILL when SIGTERM is ignored', async () => {
-    // Ignore SIGTERM; stay alive until hard-killed. Handshake on stdout so we
-    // do not signal before the handler is registered.
+    // Stub SIGTERM as a no-op: on Windows a real Node child cannot ignore
+    // SIGTERM, so we simulate a stubborn worker and only forward SIGKILL.
     const child = spawn(
       process.execPath,
-      [
-        '-e',
-        'process.on("SIGTERM", () => {}); process.stdout.write("ready"); setInterval(() => {}, 1000)',
-      ],
+      ['-e', 'process.stdout.write("ready"); setInterval(() => {}, 1000)'],
       { stdio: ['ignore', 'pipe', 'ignore'] },
     )
     await new Promise<void>((resolve, reject) => {
@@ -210,6 +207,7 @@ describe('stopProcessGracefully', () => {
     const origKill = child.kill.bind(child)
     child.kill = ((signal?: NodeJS.Signals | number) => {
       if (typeof signal === 'string') signals.push(signal)
+      if (signal === 'SIGTERM') return true
       return origKill(signal)
     }) as typeof child.kill
 
