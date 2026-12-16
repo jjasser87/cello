@@ -45,6 +45,7 @@ export type CommandId =
   | 'toggle-language'
   | 'toggle-cell-language'
   | 'new-project'
+  | 'load-sample'
   | 'save-project'
   | 'open-project'
   | 'open-folder'
@@ -144,6 +145,12 @@ function buildCommands(language: KernelLanguage): CommandItem[] {
       id: 'open-folder',
       label: 'Open folder…',
       hint: 'cello.json',
+      group: 'Project',
+    },
+    {
+      id: 'load-sample',
+      label: 'Load sample project',
+      hint: 'Demo cells (sales)',
       group: 'Project',
     },
     {

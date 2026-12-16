@@ -68,6 +68,21 @@ export type CelloDesktopApi = {
       }
     | { ok: false; error: string; cancelled?: boolean }
   >
+  /**
+   * Reopen a previously authorized folder path without a picker (startup restore).
+   * Fails if the path is missing or not a directory — does not invent a location.
+   */
+  openFolderPath?: (
+    root: string,
+  ) => Promise<
+    | {
+        ok: true
+        root: string
+        manifestText: string | null
+        created: boolean
+      }
+    | { ok: false; error: string; cancelled?: boolean }
+  >
   /** Pick a parent directory only (no project write). */
   pickDirectory?: () => Promise<
     { ok: true; path: string } | { ok: false; error: string; cancelled?: boolean }

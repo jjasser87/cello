@@ -81,6 +81,26 @@ export function defaultProjectName(): string {
   return 'project'
 }
 
+/** Lean virtual tree for empty / new in-memory projects (no sample data). */
+export function emptyProjectFiles(
+  name = defaultProjectName(),
+  language: KernelLanguage = 'r',
+): ProjectFile[] {
+  const script = defaultScriptPath(language)
+  return [
+    {
+      id: createId('folder'),
+      name: name.trim() || defaultProjectName(),
+      kind: 'folder',
+      children: [{ id: createId('file'), name: script, kind: 'file' }],
+    },
+  ]
+}
+
+/**
+ * Sample/mockup virtual tree (sales.csv, multi-language scripts).
+ * Used only by the explicit “Load sample project” action — not on boot.
+ */
 export function defaultProjectFiles(
   name = defaultProjectName(),
   language: KernelLanguage = 'r',
@@ -325,7 +345,7 @@ export function parseProject(
   const filesRaw = Array.isArray(data.files) ? data.files : []
   let files = filesRaw.map(normalizeFileNode).filter((n): n is ProjectFile => n !== null)
   if (files.length === 0) {
-    files = defaultProjectFiles(
+    files = emptyProjectFiles(
       typeof data.meta === 'object' &&
         data.meta !== null &&
         'name' in data.meta &&
@@ -391,7 +411,7 @@ function migrateLegacyPayload(data: Record<string, unknown>): CelloProjectV1 {
             comments: [],
           },
         ]
-  const files = defaultProjectFiles(defaultProjectName(), language)
+  const files = emptyProjectFiles(defaultProjectName(), language)
   const now = Date.now()
   return {
     format: PROJECT_FORMAT,
@@ -429,7 +449,7 @@ export function serializeProject(
       ? [{ ...state.files[0], name: meta.name }, ...state.files.slice(1)]
       : state.files.length > 0
         ? state.files
-        : defaultProjectFiles(meta.name, state.language)
+        : emptyProjectFiles(meta.name, state.language)
 
   return {
     format: PROJECT_FORMAT,

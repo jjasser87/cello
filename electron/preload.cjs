@@ -60,6 +60,9 @@ contextBridge.exposeInMainWorld('celloDesktop', {
   openFolder() {
     return ipcRenderer.invoke('cello:open-folder')
   },
+  openFolderPath(root) {
+    return ipcRenderer.invoke('cello:open-folder-path', { root })
+  },
   pickDirectory() {
     return ipcRenderer.invoke('cello:pick-directory')
   },

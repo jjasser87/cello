@@ -34,6 +34,7 @@ import {
   defaultProjectFiles,
   defaultProjectName,
   deleteFileNode,
+  emptyProjectFiles,
   hydratePersistedCell,
   parseProject,
   pathFromRoot,
@@ -64,6 +65,7 @@ import {
   joinProjectPath,
   listProjectFolder,
   openProjectFolder,
+  openProjectFolderAt,
   readProjectText,
   setKernelProjectCwd,
   writeProjectText,
@@ -73,11 +75,13 @@ import {
   createId,
   cellsToScript,
   defaultScriptPath,
+  emptyScript,
   languageLabel,
   resolveCellLanguage,
   scriptToCells,
   starterScript,
 } from '../lib/script'
+import { resolveStartupMode } from '../lib/startup'
 import {
   emptyEnvByLanguage,
   envForLanguage,
@@ -113,7 +117,7 @@ import {
   sourceCodeForTable,
 } from '../lib/panelRestore'
 import { historyCodeDiffFromRestore } from '../lib/historyDiff'
-import { loadWorkspace, loadWorkspaceUi, saveWorkspace } from '../lib/storage'
+import { loadWorkspaceUi, saveWorkspace } from '../lib/storage'
 import type {
   Cell,
   HistoryEntry,
@@ -158,7 +162,7 @@ function buildFromProject(
     env: [],
     envByLanguage: emptyEnvByLanguage(),
     consoleLines: extras?.consoleLines ?? ['Ready. Run a cell with ⌘/Ctrl+Enter.'],
-    files: project.files.length > 0 ? project.files : defaultProjectFiles(project.meta.name, project.language),
+    files: project.files.length > 0 ? project.files : emptyProjectFiles(project.meta.name, project.language),
     meta: project.meta,
     scriptPath: project.scriptPath,
     projectRoot: null,
@@ -170,7 +174,57 @@ function buildFromProject(
   }
 }
 
-function buildFresh(language: KernelLanguage = 'r', name = defaultProjectName()): WorkspaceState {
+/** Empty / welcome workspace — one blank cell, no sales sample mockup. */
+function buildEmpty(language: KernelLanguage = 'r', name = defaultProjectName()): WorkspaceState {
+  const cells = scriptToCells(emptyScript(language))
+  const now = Date.now()
+  return {
+    cells,
+    activeCellId: cells[0].id,
+    activePanel: 'cells',
+    sidePanelOpen: false,
+    helperDock: loadSettings().helperDock,
+    rLintEnabled: loadSettings().rLintEnabled,
+    theme: loadSettings().theme,
+    language,
+    kernelStatus: {
+      available: false,
+      version: null,
+      message: 'Checking kernel…',
+      rscriptPath: null,
+      rscriptOverride: loadSettings().rscriptPath,
+      pythonPath: null,
+      pythonOverride: loadSettings().pythonPath,
+      juliaPath: null,
+      juliaOverride: loadSettings().juliaPath,
+    },
+    history: [],
+    historyIndex: -1,
+    plots: [],
+    activePlotId: null,
+    tables: [],
+    activeTableId: null,
+    consoleEntries: [],
+    activeConsoleId: null,
+    env: [],
+    envByLanguage: emptyEnvByLanguage(),
+    consoleLines: [
+      'Welcome. Open a folder (⌘/Ctrl+Shift+P → Open folder…) or start a New project.',
+    ],
+    files: emptyProjectFiles(name, language),
+    meta: { name, createdAt: now, updatedAt: now },
+    scriptPath: defaultScriptPath(language),
+    projectRoot: null,
+    filesSource: 'virtual',
+    saveOutputs: false,
+    hideSidecar: true,
+    flowMermaid: null,
+    historyCodeDiff: null,
+  }
+}
+
+/** Explicit sample/mockup (sales starter) — never used on automatic boot. */
+function buildSample(language: KernelLanguage = 'r', name = defaultProjectName()): WorkspaceState {
   const cells = scriptToCells(starterScript(language))
   const now = Date.now()
   return {
@@ -203,7 +257,7 @@ function buildFresh(language: KernelLanguage = 'r', name = defaultProjectName())
     activeConsoleId: null,
     env: [],
     envByLanguage: emptyEnvByLanguage(),
-    consoleLines: ['Ready. Run a cell with ⌘/Ctrl+Enter.'],
+    consoleLines: ['Loaded sample project. Run a cell with ⌘/Ctrl+Enter.'],
     files: defaultProjectFiles(name, language),
     meta: { name, createdAt: now, updatedAt: now },
     scriptPath: defaultScriptPath(language),
@@ -217,12 +271,17 @@ function buildFresh(language: KernelLanguage = 'r', name = defaultProjectName())
 }
 
 function buildInitial(): WorkspaceState {
-  const saved = loadWorkspace()
+  // Never auto-load the sample/mockup. Last folder is restored after mount.
   const ui = loadWorkspaceUi()
-  if (saved) {
-    return { ...buildFromProject(saved), flowMermaid: ui.flowMermaid }
+  return { ...buildEmpty('r'), flowMermaid: ui.flowMermaid }
+}
+
+function rememberLastProjectFolder(root: string | null): void {
+  if (!root || root.startsWith('web:')) {
+    saveSettings({ lastProjectFolder: null })
+    return
   }
-  return buildFresh('r')
+  saveSettings({ lastProjectFolder: root })
 }
 
 function kernelStatusFromHost(
@@ -419,7 +478,7 @@ export function useWorkspace() {
       // localStorage stays memory-mode; never persist a live disk listing.
       files:
         state.filesSource === 'disk'
-          ? defaultProjectFiles(state.meta.name, state.language)
+          ? emptyProjectFiles(state.meta.name, state.language)
           : state.files,
       meta: state.meta,
       projectRoot: null,
@@ -824,22 +883,19 @@ export function useWorkspace() {
     setState((prev) => {
       if (prev.language === language) return prev
       sharedRef.current = createSharedBag()
-      const cells = scriptToCells(starterScript(language))
+      const cells = scriptToCells(emptyScript(language))
       const scriptPath = defaultScriptPath(language)
-      const switchNote =
-        language === 'r'
-          ? 'Switched project primary to R. Loaded the R starter script.'
-          : language === 'python'
-            ? 'Switched project primary to Python. Loaded the Python starter script.'
-            : language === 'julia'
-              ? 'Switched project primary to Julia. Loaded the Julia starter script.'
-              : 'Switched project primary to in-browser JavaScript. Loaded the JS starter script.'
+      const switchNote = `Switched project primary to ${languageLabel(language)}. Cells reset to a blank Untitled cell.`
       return {
         ...prev,
         language,
         cells,
         activeCellId: cells[0].id,
         scriptPath,
+        files:
+          prev.filesSource === 'disk'
+            ? prev.files
+            : emptyProjectFiles(prev.meta.name, language),
         history: [],
         historyIndex: -1,
         plots: [],
@@ -952,9 +1008,10 @@ export function useWorkspace() {
     sharedRef.current = createSharedBag()
     const lang = language ?? stateRef.current.language
     void setKernelProjectCwd(null)
+    // In-memory new project does not clear lastProjectFolder — next boot
+    // still prefers the most recently opened disk folder.
     setState((prev) => {
-      // Distinct name so the Files panel clearly shows a fresh project.
-      const fresh = buildFresh(lang, name.trim() || 'untitled')
+      const fresh = buildEmpty(lang, name.trim() || 'untitled')
       return {
         ...fresh,
         kernelStatus: prev.kernelStatus,
@@ -1017,6 +1074,41 @@ export function useWorkspace() {
         })
     }
     return { ok: true }
+  }, [])
+
+  const loadSampleProject = useCallback((language?: KernelLanguage) => {
+    sharedRef.current = createSharedBag()
+    const lang = language ?? stateRef.current.language
+    void setKernelProjectCwd(null)
+    setState((prev) => {
+      const sample = buildSample(lang, 'sample')
+      return {
+        ...sample,
+        kernelStatus: prev.kernelStatus,
+        consoleLines: [
+          `Loaded sample project (${languageLabel(lang)}). Open a folder anytime for a real project.`,
+        ],
+        activePanel: 'cells',
+        sidePanelOpen: false,
+      }
+    })
+    if (isProcessLanguage(lang)) {
+      void syncProcessKernel(lang)
+        .then(async (status) => {
+          if (status) {
+            setState((prev) => ({
+              ...prev,
+              kernelStatus: kernelStatusFromHost(status, prev.kernelStatus),
+            }))
+          }
+          await resetProcessKernel().catch(() => {
+            /* ignore */
+          })
+        })
+        .catch(() => {
+          /* ignore */
+        })
+    }
   }, [])
 
   const refreshDiskFiles = useCallback(async () => {
@@ -1166,6 +1258,8 @@ export function useWorkspace() {
       }
     })
 
+    rememberLastProjectFolder(isWebRoot ? null : picked.root)
+
     if (isProcessLanguage(parsed.project.language)) {
       void syncProcessKernel(parsed.project.language)
         .then(async (status) => {
@@ -1198,6 +1292,46 @@ export function useWorkspace() {
       }
     }
     return applyOpenedFolder(picked)
+  }, [applyOpenedFolder])
+
+  // Startup: reopen last folder when remembered; otherwise stay empty (no sample).
+  useEffect(() => {
+    let cancelled = false
+    const settings = loadSettings()
+    if (resolveStartupMode(settings) !== 'folder') return
+    const folder = settings.lastProjectFolder
+    if (!folder) return
+
+    void openProjectFolderAt(folder).then(async (picked) => {
+      if (cancelled) return
+      if (!picked.ok) {
+        rememberLastProjectFolder(null)
+        setState((prev) => ({
+          ...prev,
+          consoleLines: [
+            ...prev.consoleLines,
+            `Could not reopen last folder (${folder}): ${picked.error}. Starting empty.`,
+          ].slice(-200),
+        }))
+        return
+      }
+      const result = await applyOpenedFolder(picked)
+      if (cancelled) return
+      if (!result.ok) {
+        rememberLastProjectFolder(null)
+        setState((prev) => ({
+          ...prev,
+          consoleLines: [
+            ...prev.consoleLines,
+            `Could not restore last folder: ${result.error}. Starting empty.`,
+          ].slice(-200),
+        }))
+      }
+    })
+
+    return () => {
+      cancelled = true
+    }
   }, [applyOpenedFolder])
 
   const createFolderProject = useCallback(async (
@@ -2516,6 +2650,7 @@ export function useWorkspace() {
     setRLintEnabled,
     setTheme,
     newProject,
+    loadSampleProject,
     openProjectJson,
     openFolder,
     createFolderProject,

@@ -286,6 +286,11 @@ export function starterScript(language: KernelLanguage): string {
   return STARTER_SCRIPT_JS
 }
 
+/** One blank Untitled cell — used for empty/welcome and New project (not the sample). */
+export function emptyScript(language: KernelLanguage): string {
+  return `${cellMarker(language, 'Untitled')}\n`
+}
+
 export function defaultScriptPath(language: KernelLanguage): string {
   if (language === 'r') return 'analysis.R'
   if (language === 'python') return 'analysis.py'
