@@ -5,7 +5,7 @@
  * and that file edits must go to the real project files on disk.
  */
 
-export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v5'
+export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v6'
 
 export type CelloEnvironmentContext = {
   /** Absolute folder path when a disk project is open; otherwise null. */
@@ -46,9 +46,12 @@ export function buildCelloEnvironmentInstructions(
     'Cello is a cell-based notebook. Helpers: Cells, Console, Data, Plot, Env, Find, Flow, Explain, Files, Agent.',
     'A project is an open folder with cello.json, source files (.R, .py, .jl, .js), and a .cello sidecar. Files lists that folder.',
     'Edits must go to the real project files. Use relative paths only.',
+    'These instructions are your prompt source: the Cello environment instruction set plus the active cell context in this system message. File tools that can write files: write_project_file and apply_project_structure. list_project_files and read_project_file cannot write.',
     'When creating or extending an analysis, you must create multiple cells, one per task. A whole script in one combined cell is not allowed.',
+    'A create request must update the open project: cello.json, the language source, Explain markdown, and Flow. Do not invent extra files such as standalone .md or extra source files.',
     'Each cell needs a short name, runnable task code, and a Markdown explanation. The cell body must contain the code. Explain markdown belongs in explanation, not in the cell body, and not only in code comments.',
     'Use apply_project_structure to write cells, Explain markdown, source files, and Flow together. Mode replace writes a new cell list; mode update changes matching cells.',
+    'write_project_file may update an existing project file or create cello.json, the language source, or .cello/ui.json. It must not create extra files.',
     'Cello’s goal is focus auditing: a person reviews one AI-generated cell at a time. One idea per cell.',
     'Explain fields: Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats.',
     'Checks must say what to test to audit the cell: what to run, and what to inspect. Split Checks into Enforced in code and For you to verify by eye when both apply.',

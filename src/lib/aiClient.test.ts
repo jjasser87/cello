@@ -88,7 +88,7 @@ describe('aiClient', () => {
     })
     assert.match(prompt, /…\(truncated\)/)
     assert.equal(prompt.includes('y <- 2\n'.repeat(400)), false)
-    assert.ok(prompt.length < 4500)
+    assert.ok(prompt.length < 5200)
   })
 
   it('completeAiChatWithKey calls OpenAI-shaped endpoint', async () => {

@@ -39,6 +39,9 @@ describe('Cello environment instructions', () => {
     assert.match(text, /not only in code comments/)
     assert.match(text, /cell body must contain the code/)
     assert.match(text, /Explain markdown belongs in explanation/)
+    assert.match(text, /Do not invent extra files/)
+    assert.match(text, /cello\.json, the language source, Explain markdown, and Flow/)
+    assert.match(text, /write_project_file and apply_project_structure/)
   })
 
   it('forbids inventing files when no folder is open', () => {
@@ -68,5 +71,6 @@ describe('Cello environment instructions', () => {
     assert.match(prompt, /must become multiple cells/)
     assert.match(prompt, /apply_project_structure/)
     assert.match(prompt, /Checks the user can run or inspect/)
+    assert.match(prompt, /Do not invent extra files/)
   })
 })

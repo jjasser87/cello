@@ -41,7 +41,8 @@ export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
   },
   {
     name: 'write_project_file',
-    description: 'Write a project file. Prefer apply_project_structure for cells.',
+    description:
+      'Update an existing project file, or create cello.json / the language source / .cello/ui.json. Do not invent extra files. Prefer apply_project_structure for cells, Explain markdown, and Flow.',
     parameters: {
       type: 'object',
       properties: {

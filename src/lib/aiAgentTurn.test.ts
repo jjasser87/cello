@@ -412,6 +412,148 @@ describe('completeAiAgentTurn file tools', () => {
     }
   })
 
+  it('refuses extra explanation files, then updates the open project', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    const { emptyManifestText } = await import('./aiProjectStructure.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-extra-files-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
+    await mkdir(path.join(root, '.cello'), { recursive: true })
+    await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: { role?: string; content?: string }[]
+      }
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_md',
+                      type: 'function',
+                      function: {
+                        name: 'write_project_file',
+                        arguments: JSON.stringify({
+                          path: 't_test_explanation.md',
+                          contents: '# T-test Explanation\n\nA T-test compares two groups.\n',
+                        }),
+                      },
+                    },
+                    {
+                      id: 'call_r',
+                      type: 'function',
+                      function: {
+                        name: 'write_project_file',
+                        arguments: JSON.stringify({
+                          path: 't_test_explanation.R',
+                          contents:
+                            '# T-test Explanation\n\n## Purpose\nThis script explains the T-test.\n',
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      const toolText = (body.messages ?? [])
+        .filter((message) => message.role === 'tool')
+        .map((message) => message.content ?? '')
+        .join('\n')
+      assert.match(toolText, /invent extra files|task code/)
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_apply',
+                    type: 'function',
+                    function: {
+                      name: 'apply_project_structure',
+                      arguments: JSON.stringify({
+                        mode: 'replace',
+                        language: 'r',
+                        cells: [
+                          {
+                            name: 'Libraries',
+                            code: 'library(stats)',
+                            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                          {
+                            name: 'Data',
+                            code: 'x <- rnorm(8)',
+                            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                          {
+                            name: 'Test',
+                            code: 't.test(x)',
+                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    try {
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          { role: 'user', content: 'Create a T-test project' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        fs: nodeFs(),
+      })
+      assert.equal(result.ok, true)
+      if (result.ok) {
+        assert.equal(result.text, 'Updated the project.')
+        assert.ok(result.writes.includes('cello.json'))
+        assert.ok(result.writes.includes('analysis.R'))
+        assert.ok(result.writes.includes('.cello/ui.json'))
+      }
+      assert.equal(calls, 2)
+      await assert.rejects(() => readFile(path.join(root, 't_test_explanation.md'), 'utf8'))
+      await assert.rejects(() => readFile(path.join(root, 't_test_explanation.R'), 'utf8'))
+      const manifest = JSON.parse(await readFile(path.join(root, 'cello.json'), 'utf8')) as {
+        cells: { name: string; code: string; explanation?: string }[]
+      }
+      assert.deepEqual(
+        manifest.cells.map((cell) => cell.name),
+        ['Libraries', 'Data', 'Test'],
+      )
+      const ui = JSON.parse(await readFile(path.join(root, '.cello', 'ui.json'), 'utf8')) as {
+        flowMermaid?: string
+      }
+      assert.equal(typeof ui.flowMermaid, 'string')
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it('stops with a clear error after the file-tool round limit', async () => {
     const { setAiKey } = await import('./aiSecrets.ts')
     const { completeAiAgentTurn, AI_AGENT_MAX_TOOL_ROUNDS } = await import('./aiClient.ts')

@@ -13,7 +13,15 @@ import {
   cellHasRunnableCode,
   repairGeneratedCellBody,
 } from './aiNormalizeProjectCells.ts'
-import { parseFolderManifest, stringifyFolderManifest } from './folderProject.ts'
+import {
+  MANIFEST_NAME,
+  SIDECAR_DIR,
+  defaultScriptPath,
+  kernelLanguageFromSourcePath,
+  parseFolderManifest,
+  stringifyFolderManifest,
+} from './folderProject.ts'
+import { UI_FILE } from './folderSidecar.ts'
 
 export type DiskEntry = {
   name: string
@@ -24,6 +32,18 @@ export type DiskEntry = {
 
 export const NO_PROJECT_FILES_MESSAGE =
   'No project folder is open. Open a folder with cello.json before the Agent can read or edit files.'
+
+export const AGENT_CHAT_FILE = 'agent.json'
+
+export const INVENTED_FILE_MESSAGE =
+  'Refusing to invent extra files. A create request must update the open project with apply_project_structure: cello.json, the language source, Explain markdown, and Flow.'
+
+const CANONICAL_SOURCE_FILES = [
+  defaultScriptPath('r'),
+  defaultScriptPath('python'),
+  defaultScriptPath('julia'),
+  defaultScriptPath('javascript'),
+]
 
 export const MAX_AGENT_FILE_CHARS = 6_000
 
@@ -88,6 +108,35 @@ function closedError(): AiFileToolResult {
 function projectRootOrNull(ctx: CelloEnvironmentContext): string | null {
   if (!celloProjectFilesOpen(ctx)) return null
   return ctx.projectRoot!.trim()
+}
+
+async function projectFileExists(
+  fs: AiProjectFs,
+  root: string,
+  relative: string,
+): Promise<boolean> {
+  const read = await fs.read(joinProjectPath(root, relative))
+  return read.ok
+}
+
+function isAgentChatPath(relative: string): boolean {
+  return relative.replace(/\\/g, '/').toLowerCase() === `${SIDECAR_DIR}/${AGENT_CHAT_FILE}`
+}
+
+async function canonicalCreatePath(
+  fs: AiProjectFs,
+  root: string,
+  relative: string,
+): Promise<boolean> {
+  if (relative === MANIFEST_NAME) return true
+  if (CANONICAL_SOURCE_FILES.includes(relative)) return true
+  if (relative === `${SIDECAR_DIR}/${UI_FILE}`) return true
+  const manifest = await fs.read(joinProjectPath(root, MANIFEST_NAME))
+  if (!manifest.ok) return false
+  const parsed = parseFolderManifest(manifest.text)
+  if (!parsed.ok) return false
+  const scriptPath = parsed.project.scriptPath.replace(/\\/g, '/')
+  return scriptPath === relative && kernelLanguageFromSourcePath(scriptPath) !== null
 }
 
 /**
@@ -177,6 +226,24 @@ export async function writeAgentProjectFile(
     return {
       ok: false,
       error: `Refusing to write more than ${MAX_AGENT_FILE_CHARS} characters.`,
+    }
+  }
+  if (isAgentChatPath(rel)) {
+    return {
+      ok: false,
+      error: 'Agent chat history is saved by Cello. Do not write .cello/agent.json.',
+    }
+  }
+  const exists = await projectFileExists(fs, root, rel)
+  const canonical = await canonicalCreatePath(fs, root, rel)
+  if (!canonical && (!exists || kernelLanguageFromSourcePath(rel) !== null || rel.toLowerCase().endsWith('.md'))) {
+    return { ok: false, error: `${INVENTED_FILE_MESSAGE} Refused path: ${rel}.` }
+  }
+  if (kernelLanguageFromSourcePath(rel) && !cellHasRunnableCode(contents)) {
+    return {
+      ok: false,
+      error:
+        'Each generated cell must contain the task code. Put Explain markdown in explanation, not in a new or markdown-only source file. Use apply_project_structure.',
     }
   }
   let nextContents = contents

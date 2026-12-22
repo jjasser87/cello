@@ -36,10 +36,24 @@ import { useOverflowFade } from '../../hooks/useOverflowFade'
 import type { WorkspaceApi } from '../../hooks/useWorkspace'
 import type { DataTable, EnvBinding, EnvDetail, PanelId, PlotSpec } from '../../types'
 import { StructuredPlot } from '../plots/PlotCharts'
+import { ConfirmDialog } from '../ConfirmDialog'
 import { ExplainPanel } from './ExplainPanel'
 import { FilesPanel } from './FilesPanel'
 import { FindPanel, type CodeRevealRequest } from './FindPanel'
 import { PanelHistorySelect } from './PanelHistorySelect'
+import {
+  agentChatTurns,
+  agentGreetingMessage,
+  createAgentChatMessage,
+  laterAgentChatTurnCount,
+  loadAgentChatThread,
+  recallAgentChatSession,
+  rememberAgentChatSession,
+  returnAgentChatToTurn,
+  saveAgentChatThread,
+  type AgentChatMessage,
+} from '../../lib/aiAgentChat.ts'
+import { defaultAiProjectFs } from '../../lib/aiProjectFiles.ts'
 
 /**
  * Ribbon order (2026-12-03):
@@ -860,14 +874,12 @@ function AiPanel({ api }: SidePanelProps) {
     return id ? aiProviderDef(id).label : null
   })
   const projectOpen = Boolean(state.projectRoot) && state.filesSource === 'disk'
-  const [thread, setThread] = useState<{ role: 'user' | 'agent'; text: string }[]>([
-    {
-      role: 'agent',
-      text: projectOpen
-        ? 'Ask about this project. I can read its files and write edits to the real folder.'
-        : 'Open a folder project so I can read and edit real files. Without a folder I will not invent or edit files.',
-    },
-  ])
+  const sessionRoot = projectOpen ? state.projectRoot : null
+  const [thread, setThread] = useState<AgentChatMessage[]>(
+    () => recallAgentChatSession(sessionRoot) ?? [agentGreetingMessage(projectOpen)],
+  )
+  const [historyRoot, setHistoryRoot] = useState<string | null>(null)
+  const [pendingTurnId, setPendingTurnId] = useState<string | null>(null)
 
   useEffect(() => {
     const refresh = () => {
@@ -882,9 +894,46 @@ function AiPanel({ api }: SidePanelProps) {
     return () => window.removeEventListener('focus', onFocus)
   }, [])
 
+  useEffect(() => {
+    let cancelled = false
+    const root = projectOpen ? state.projectRoot : null
+    setHistoryRoot(null)
+    void (async () => {
+      if (!root) {
+        if (!cancelled) {
+          setThread(recallAgentChatSession(null) ?? [agentGreetingMessage(false)])
+          setHistoryRoot(null)
+        }
+        return
+      }
+      const loaded = await loadAgentChatThread(root, defaultAiProjectFs())
+      if (cancelled) return
+      const session = recallAgentChatSession(root)
+      setThread(
+        loaded.length ? loaded : session?.length ? session : [agentGreetingMessage(true)],
+      )
+      setHistoryRoot(root)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [projectOpen, state.projectRoot])
+
+  useEffect(() => {
+    rememberAgentChatSession(sessionRoot, thread)
+    if (!projectOpen || !state.projectRoot || historyRoot !== state.projectRoot) return
+    void saveAgentChatThread(state.projectRoot, thread, defaultAiProjectFs())
+  }, [historyRoot, projectOpen, sessionRoot, state.projectRoot, thread])
+
   const cellLanguage = languageLabel(
     resolveEnvDisplayLanguage(activeCell, state.cells, state.language),
   )
+  const turns = agentChatTurns(thread)
+  const latestTurnId = turns[turns.length - 1]?.id ?? ''
+
+  const applyThread = (next: AgentChatMessage[]) => {
+    setThread(next)
+  }
 
   const runPrompt = async (question: string) => {
     const trimmed = question.trim()
@@ -892,13 +941,14 @@ function AiPanel({ api }: SidePanelProps) {
 
     setBusy(true)
     setWorking({ phase: 'sent' })
-    setThread((prev) => [...prev, { role: 'user', text: trimmed }])
+    const userMessage = createAgentChatMessage('user', trimmed)
+    setThread((prev) => [...prev, userMessage])
     setDraft('')
 
     try {
       if (!listAiKeyStatus().some((s) => s.configured)) {
         setKeyReady(false)
-        setThread((prev) => [...prev, { role: 'agent', text: NO_KEY_MESSAGE }])
+        setThread((prev) => [...prev, createAgentChatMessage('agent', NO_KEY_MESSAGE)])
         return
       }
 
@@ -950,7 +1000,7 @@ function AiPanel({ api }: SidePanelProps) {
             await refreshDiskFiles()
           }
         }
-        setThread((prev) => [...prev, { role: 'agent', text: result.error }])
+        setThread((prev) => [...prev, createAgentChatMessage('agent', result.error)])
         return
       }
 
@@ -974,19 +1024,29 @@ function AiPanel({ api }: SidePanelProps) {
       const writeNote = result.writes.length
         ? `\n\nWrote: ${result.writes.join(', ')}`
         : ''
-      setThread((prev) => [...prev, { role: 'agent', text: `${result.text}${writeNote}`.trim() }])
+      setThread((prev) => [
+        ...prev,
+        createAgentChatMessage('agent', `${result.text}${writeNote}`.trim()),
+      ])
     } catch (err) {
       setThread((prev) => [
         ...prev,
-        {
-          role: 'agent',
-          text: err instanceof Error ? err.message : String(err),
-        },
+        createAgentChatMessage('agent', err instanceof Error ? err.message : String(err)),
       ])
     } finally {
       setBusy(false)
       setWorking(null)
     }
+  }
+
+  const requestReturnToTurn = (turnId: string) => {
+    if (!turnId || turnId === latestTurnId) return
+    const discard = laterAgentChatTurnCount(thread, turnId)
+    if (discard > 0) {
+      setPendingTurnId(turnId)
+      return
+    }
+    applyThread(returnAgentChatToTurn(thread, turnId))
   }
 
   return (
@@ -1016,8 +1076,8 @@ function AiPanel({ api }: SidePanelProps) {
         </button>
       </div>
       <div className="ai-thread">
-        {thread.map((message, index) => (
-          <div key={index} className={`ai-bubble ai-${message.role}`}>
+        {thread.map((message) => (
+          <div key={message.id} className={`ai-bubble ai-${message.role}`}>
             {message.text}
           </div>
         ))}
@@ -1028,6 +1088,32 @@ function AiPanel({ api }: SidePanelProps) {
           </div>
         ) : null}
       </div>
+      {turns.length > 0 ? (
+        <div className="panel-history-bar" role="group" aria-label="Agent chat history">
+          <label className="panel-history-label">
+            <span className="panel-history-caption muted">History</span>
+            <select
+              className="panel-history-select"
+              aria-label="Agent chat history"
+              value={latestTurnId}
+              disabled={busy}
+              onChange={(event) => requestReturnToTurn(event.target.value)}
+            >
+              {turns
+                .map((turn, index) => ({
+                  id: turn.id,
+                  label: `#${index + 1}/${turns.length} · ${formatPanelTimestamp(turn.timestamp)} · ${turn.preview}`,
+                }))
+                .reverse()
+                .map((option) => (
+                  <option key={option.id} value={option.id}>
+                    {option.label}
+                  </option>
+                ))}
+            </select>
+          </label>
+        </div>
+      ) : null}
       <div className="ai-compose">
         <input
           value={draft}
@@ -1048,6 +1134,18 @@ function AiPanel({ api }: SidePanelProps) {
           ↑
         </button>
       </div>
+      {pendingTurnId ? (
+        <ConfirmDialog
+          title="Return to this Agent turn?"
+          message={`This keeps the conversation through that turn and removes ${laterAgentChatTurnCount(thread, pendingTurnId)} later ${laterAgentChatTurnCount(thread, pendingTurnId) === 1 ? 'turn' : 'turns'}.`}
+          confirmLabel="Return"
+          onConfirm={() => {
+            applyThread(returnAgentChatToTurn(thread, pendingTurnId))
+            setPendingTurnId(null)
+          }}
+          onCancel={() => setPendingTurnId(null)}
+        />
+      ) : null}
     </div>
   )
 }

@@ -145,4 +145,30 @@ describe('Agent project file access', () => {
     if (wrote.ok) assert.equal(wrote.wrote, 'analysis.R')
     assert.equal(await readFile(path.join(root, 'analysis.R'), 'utf8'), 'x <- 99\n')
   })
+
+  it('refuses invented extra files and keeps the open project unchanged', async () => {
+    const root = await makeProject()
+    const ctx = { projectRoot: root, filesSource: 'disk' as const }
+    const fs = nodeFs()
+    const beforeManifest = await readFile(path.join(root, 'cello.json'), 'utf8')
+    const explanation = await writeAgentProjectFile(
+      ctx,
+      't_test_explanation.md',
+      '# T-test Explanation\n\nA T-test compares two groups.\n',
+      fs,
+    )
+    const source = await writeAgentProjectFile(
+      ctx,
+      't_test_explanation.R',
+      '# T-test Explanation\n\n## Purpose\nThis script explains the T-test.\n',
+      fs,
+    )
+    assert.equal(explanation.ok, false)
+    assert.equal(source.ok, false)
+    if (!explanation.ok) assert.match(explanation.error, /invent extra files/)
+    if (!source.ok) assert.match(source.error, /invent extra files|task code/)
+    await assert.rejects(() => readFile(path.join(root, 't_test_explanation.md'), 'utf8'))
+    await assert.rejects(() => readFile(path.join(root, 't_test_explanation.R'), 'utf8'))
+    assert.equal(await readFile(path.join(root, 'cello.json'), 'utf8'), beforeManifest)
+  })
 })
