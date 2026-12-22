@@ -5,7 +5,7 @@
  * and that file edits must go to the real project files on disk.
  */
 
-export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v2'
+export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v3'
 
 export type CelloEnvironmentContext = {
   /** Absolute folder path when a disk project is open; otherwise null. */
@@ -60,11 +60,12 @@ export function buildCelloEnvironmentInstructions(
     '- After writing, say which files you changed.',
     '',
     'Building a project from a request',
-    '- When the user asks you to create or extend an analysis, split the work into multiple cells, one per task (for example libraries, data, transform, plot, model, checks). Do this for any topic; do not keep the whole script in one cell.',
-    '- Give each cell a short name, the code for that task, and Markdown explanation for that cell (purpose, inputs, outputs, and notes).',
-    '- Optional stage names group related cells. Flow should show how the cells connect: omit custom Mermaid to let Cello generate it, or pass Mermaid when a specific graph is needed.',
-    '- Prefer apply_project_structure to create or update cells, markdown, source files, and flow together. Use the file tools for other files in the folder.',
+    '- When the user asks you to create or extend an analysis, you must create multiple cells, one per task (for example libraries, data, transform, plot, model, checks). This applies to any topic. A whole script in one cell is not allowed.',
+    '- Give each cell a short name, the code for that task, and Markdown explanation for that cell (purpose, inputs, outputs, and notes). Do not paste the Markdown into the cell source.',
+    '- Optional stage names group related cells. Flow must show how the cells connect: omit custom Mermaid to let Cello generate it, or pass Mermaid when a specific graph is needed.',
+    '- You must use apply_project_structure to create or update cells, markdown, source files, and flow together. Do not write cello.json or a language source file as one combined cell.',
     '- apply_project_structure mode replace writes a new cell list; mode update changes matching cells by id or name and keeps the rest.',
+    '- If a write still lands as one overloaded cell, Cello splits it into task cells. Do not rely on that; emit the cells yourself.',
     '',
     'Session',
     ...session,

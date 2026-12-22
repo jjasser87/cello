@@ -31,6 +31,7 @@ import { parseSidecarUi, stringifySidecarDoc, UI_FILE } from './folderSidecar.ts
 import { buildFlowGraph } from './flowGraph.ts'
 import type { Cell, KernelLanguage } from '../types.ts'
 import type { PersistedCell } from './projectFile.ts'
+import { expandOverloadedCells } from './aiNormalizeProjectCells.ts'
 
 const LANGUAGES: readonly KernelLanguage[] = ['r', 'python', 'julia', 'javascript']
 
@@ -237,11 +238,27 @@ export async function applyProjectStructure(
   }
 
   const language = parsedInput.input.language ?? existing.language
-  const cells = buildCellsFromInput(
+  const built = buildCellsFromInput(
     parsedInput.input.cells,
     existing.cells,
     parsedInput.input.mode ?? 'replace',
   )
+  const expanded = expandOverloadedCells(
+    built.map((cell) => ({
+      id: cell.id,
+      name: cell.name,
+      code: cell.code,
+      kind: cell.kind,
+      parentId: cell.parentId,
+      collapsed: cell.collapsed,
+      language: cell.language,
+      explanation: cell.explanation,
+      explanationCodeHash: cell.explanationCodeHash,
+      comments: cell.comments,
+    })),
+    language,
+  )
+  const cells = expanded.split ? expanded.cells : built
   const activeCellId =
     cells.find((cell) => cell.kind !== 'group')?.id ?? cells[0]?.id ?? existing.activeCellId
 

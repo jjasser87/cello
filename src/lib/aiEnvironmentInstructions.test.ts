@@ -26,6 +26,8 @@ describe('Cello environment instructions', () => {
     assert.match(text, /Markdown explanation/)
     assert.match(text, /apply_project_structure/)
     assert.match(text, /Flow/)
+    assert.match(text, /must create multiple cells/)
+    assert.match(text, /one combined cell/)
   })
 
   it('forbids inventing files when no folder is open', () => {
@@ -52,7 +54,7 @@ describe('Cello environment instructions', () => {
     assert.match(prompt, /Cello environment instructions/)
     assert.match(prompt, /cello\.json/)
     assert.match(prompt, /\.R/)
-    assert.match(prompt, /Split multi-step work into cells/)
+    assert.match(prompt, /must become multiple cells/)
     assert.match(prompt, /apply_project_structure/)
   })
 })

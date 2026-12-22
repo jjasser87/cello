@@ -49,7 +49,7 @@
     "test:ai-providers": "node --experimental-strip-types --test src/lib/aiProviders.test.ts",
     "test:ai-secrets": "node --experimental-strip-types --test src/lib/aiSecrets.test.ts",
     "test:ai-client": "node --experimental-strip-types --test src/lib/aiClient.test.ts",
-    "test:ai-files": "node --experimental-strip-types --test src/lib/aiEnvironmentInstructions.test.ts src/lib/aiProjectFiles.test.ts src/lib/aiAgentTurn.test.ts src/lib/aiProjectStructure.test.ts",
+    "test:ai-files": "node --experimental-strip-types --test src/lib/aiEnvironmentInstructions.test.ts src/lib/aiProjectFiles.test.ts src/lib/aiAgentTurn.test.ts src/lib/aiProjectStructure.test.ts src/lib/aiOneCellDump.test.ts",
     "test:overflow": "node --experimental-strip-types --test src/lib/overflow.test.ts",
     "test:data-table-layout": "node --experimental-strip-types --test src/lib/dataTableLayout.test.ts",
     "test:editor-scroll-layout": "node --experimental-strip-types --test src/lib/editorScrollLayout.test.ts",

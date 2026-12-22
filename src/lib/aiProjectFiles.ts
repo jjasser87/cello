@@ -8,6 +8,7 @@
 
 import { getDesktopApi } from './desktop.ts'
 import { celloProjectFilesOpen, type CelloEnvironmentContext } from './aiEnvironmentInstructions.ts'
+import { normalizeProjectCellsAfterWrite } from './aiNormalizeProjectCells.ts'
 
 export type DiskEntry = {
   name: string
@@ -175,5 +176,14 @@ export async function writeAgentProjectFile(
   }
   const written = await fs.write(joinProjectPath(root, rel), contents)
   if (!written.ok) return { ok: false, error: written.error }
+  const extra = await normalizeProjectCellsAfterWrite(ctx, rel, fs)
+  if (extra.length) {
+    return {
+      ok: true,
+      output: `Wrote ${rel} (${contents.length} characters). Split into ${extra.join(', ')}.`,
+      wrote: rel,
+      wroteFiles: [...new Set([rel, ...extra])],
+    }
+  }
   return { ok: true, output: `Wrote ${rel} (${contents.length} characters).`, wrote: rel }
 }

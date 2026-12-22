@@ -37,6 +37,7 @@ import {
 } from './aiEnvironmentInstructions.ts'
 import { AI_FILE_TOOLS, executeAiFileTool, formatFileToolResult } from './aiFileTools.ts'
 import { defaultAiProjectFs, type AiProjectFs } from './aiProjectFiles.ts'
+import { normalizeOpenProjectStructure } from './aiNormalizeProjectCells.ts'
 
 export type { AiChatMessage, AiChatResult, AiToolCall }
 
@@ -87,7 +88,7 @@ export function buildCellAssistSystemPrompt(input: {
     '',
     'You are Cello’s Agent helper inside a cell-based notebook IDE.',
     celloProjectFilesOpen(project)
-      ? 'When the user asks for a change, write it to the real project files. Split multi-step work into cells with apply_project_structure.'
+      ? 'When the user asks for a change, write it to the real project files. A multi-step request must become multiple cells via apply_project_structure, never one combined cell.'
       : 'No project folder is open — do not invent or edit files.',
     'Keep answers concise and practical.',
     '',
@@ -189,12 +190,14 @@ export async function completeAiAgentTurn(input: {
 
     const toolCalls = result.toolCalls ?? []
     if (!toolCalls.length) {
+      const extra = await normalizeOpenProjectStructure(input.project, fs)
+      if (extra.length) writes.push(...extra)
       return {
         ok: true,
         text: result.text,
         provider: result.provider,
         model: result.model,
-        writes,
+        writes: [...new Set(writes)],
       }
     }
 
@@ -219,6 +222,7 @@ export async function completeAiAgentTurn(input: {
     }
   }
 
+  await normalizeOpenProjectStructure(input.project, fs)
   return {
     ok: false,
     error: 'Agent stopped after too many file-tool rounds',
