@@ -8,7 +8,12 @@
 
 import { getDesktopApi } from './desktop.ts'
 import { celloProjectFilesOpen, type CelloEnvironmentContext } from './aiEnvironmentInstructions.ts'
-import { normalizeProjectCellsAfterWrite } from './aiNormalizeProjectCells.ts'
+import {
+  normalizeProjectCellsAfterWrite,
+  cellHasRunnableCode,
+  repairGeneratedCellBody,
+} from './aiNormalizeProjectCells.ts'
+import { parseFolderManifest, stringifyFolderManifest } from './folderProject.ts'
 
 export type DiskEntry = {
   name: string
@@ -174,7 +179,31 @@ export async function writeAgentProjectFile(
       error: `Refusing to write more than ${MAX_AGENT_FILE_CHARS} characters.`,
     }
   }
-  const written = await fs.write(joinProjectPath(root, rel), contents)
+  let nextContents = contents
+  if (rel.toLowerCase() === 'cello.json') {
+    const parsed = parseFolderManifest(contents)
+    if (parsed.ok) {
+      const repairedCells = parsed.project.cells.map((cell) => {
+        if (cell.kind === 'group') return cell
+        const repaired = repairGeneratedCellBody(cell.code, cell.explanation ?? '')
+        return { ...cell, code: repaired.code, explanation: repaired.explanation }
+      })
+      const missing = repairedCells.filter(
+        (cell) =>
+          cell.kind !== 'group' &&
+          !cellHasRunnableCode(cell.code),
+      )
+      if (missing.length) {
+        return {
+          ok: false,
+          error:
+            'Each generated cell must contain the task code. Put Explain markdown in explanation, not in the cell body.',
+        }
+      }
+      nextContents = stringifyFolderManifest({ ...parsed.project, cells: repairedCells })
+    }
+  }
+  const written = await fs.write(joinProjectPath(root, rel), nextContents)
   if (!written.ok) return { ok: false, error: written.error }
   const extra = await normalizeProjectCellsAfterWrite(ctx, rel, fs)
   if (extra.length) {

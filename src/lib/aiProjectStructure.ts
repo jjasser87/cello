@@ -31,7 +31,11 @@ import { parseSidecarUi, stringifySidecarDoc, UI_FILE } from './folderSidecar.ts
 import { buildFlowGraph } from './flowGraph.ts'
 import type { Cell, KernelLanguage } from '../types.ts'
 import type { PersistedCell } from './projectFile.ts'
-import { expandOverloadedCells } from './aiNormalizeProjectCells.ts'
+import {
+  cellHasRunnableCode,
+  expandOverloadedCells,
+  repairGeneratedCellBody,
+} from './aiNormalizeProjectCells.ts'
 import { completeAuditExplanation } from './aiAuditExplanation.ts'
 
 const LANGUAGES: readonly KernelLanguage[] = ['r', 'python', 'julia', 'javascript']
@@ -239,7 +243,10 @@ export async function applyProjectStructure(
 
   const language = parsedInput.input.language ?? existing.language
   const built = buildCellsFromInput(
-    parsedInput.input.cells,
+    parsedInput.input.cells.map((cell) => {
+      const repaired = repairGeneratedCellBody(cell.code, cell.explanation ?? '')
+      return { ...cell, code: repaired.code, explanation: repaired.explanation }
+    }),
     existing.cells,
     parsedInput.input.mode ?? 'replace',
   )
@@ -258,7 +265,15 @@ export async function applyProjectStructure(
     })),
     language,
   )
-  const cells = expanded.split ? expanded.cells : built
+  const cells = expanded.split || expanded.changed ? expanded.cells : built
+  const missingCode = cells.filter((cell) => cell.kind !== 'group' && !cellHasRunnableCode(cell.code))
+  if (missingCode.length) {
+    return {
+      ok: false,
+      error:
+        'Each generated cell must contain the task code. Put Explain markdown in explanation, not in the cell body.',
+    }
+  }
   const activeCellId =
     cells.find((cell) => cell.kind !== 'group')?.id ?? cells[0]?.id ?? existing.activeCellId
 

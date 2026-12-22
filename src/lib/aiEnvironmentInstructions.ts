@@ -61,7 +61,7 @@ export function buildCelloEnvironmentInstructions(
     '',
     'Building a project from a request',
     '- When the user asks you to create or extend an analysis, you must create multiple cells, one per task (for example libraries, data, transform, plot, model, checks). This applies to any topic. A whole script in one cell is not allowed.',
-    '- Give each cell a short name, the code for that task, and Markdown explanation for that cell. Do not paste the Markdown into the cell source, and do not put the explanation only in code comments.',
+    '- Give each cell a short name, the runnable task code, and Markdown explanation for that cell. The cell body must contain the code. Explain markdown belongs in explanation, not in the cell body, and not only in code comments.',
     '- Optional stage names group related cells. Flow must show how the cells connect: omit custom Mermaid to let Cello generate it, or pass Mermaid when a specific graph is needed.',
     '- You must use apply_project_structure to create or update cells, markdown, source files, and flow together. Do not write cello.json or a language source file as one combined cell.',
     '- apply_project_structure mode replace writes a new cell list; mode update changes matching cells by id or name and keeps the rest.',

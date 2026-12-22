@@ -36,7 +36,9 @@ describe('Cello environment instructions', () => {
     assert.match(text, /Enforced in code/)
     assert.match(text, /verify by eye/)
     assert.match(text, /not proof the code is correct/)
-    assert.match(text, /do not put the explanation only in code comments/)
+    assert.match(text, /not only in code comments/)
+    assert.match(text, /cell body must contain the code/)
+    assert.match(text, /Explain markdown belongs in explanation/)
   })
 
   it('forbids inventing files when no folder is open', () => {

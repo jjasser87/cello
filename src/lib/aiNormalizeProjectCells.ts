@@ -112,11 +112,106 @@ function cellExplanation(name: string, overview: string, first: boolean): string
   return completeAuditExplanation(name, seed)
 }
 
+function isRunnableCodeLine(line: string): boolean {
+  const trimmed = line.trim()
+  if (!trimmed) return false
+  if (trimmed.startsWith('#') || trimmed.startsWith('//')) return false
+  if (/^#{1,6}\s+\S/.test(trimmed)) return false
+  if (/^[-*]\s+/.test(trimmed)) return false
+  if (/^\|/.test(trimmed)) return false
+  if (/[.!?]$/.test(trimmed) && !/[()=]|<-/.test(trimmed)) return false
+  if (/<-|:=/.test(trimmed)) return true
+  if (/^(?:library|require|import|from|print|cat|message|show|return|def|class|function|const|let|var|if|for|while)\b/.test(trimmed)) {
+    return true
+  }
+  if (/[A-Za-z_][\w.]*\s*\(/.test(trimmed)) return true
+  if (/=/.test(trimmed) && !/\|/.test(trimmed)) return true
+  return false
+}
+
+export function cellHasRunnableCode(code: string): boolean {
+  return code.split('\n').some((line) => isRunnableCodeLine(line))
+}
+
+function hasRunnableCode(code: string): boolean {
+  return cellHasRunnableCode(code)
+}
+
 function hasExecutableCode(code: string): boolean {
-  return code.split('\n').some((line) => {
-    const trimmed = line.trim()
-    return Boolean(trimmed) && !trimmed.startsWith('#') && !trimmed.startsWith('//')
-  })
+  return hasRunnableCode(code)
+}
+
+function extractFencedCode(text: string): string {
+  const blocks: string[] = []
+  const lines = text.replace(/\r\n/g, '\n').split('\n')
+  let fence: string[] | null = null
+  for (const line of lines) {
+    if (/^```/.test(line.trim())) {
+      if (fence) {
+        blocks.push(fence.join('\n'))
+        fence = null
+      } else {
+        fence = []
+      }
+      continue
+    }
+    if (fence) fence.push(line)
+  }
+  return blocks.filter((block) => hasRunnableCode(block)).join('\n\n')
+}
+
+function recoverRunnableCode(...sources: string[]): string {
+  for (const source of sources) {
+    if (!source.trim()) continue
+    const fenced = extractFencedCode(source)
+    if (hasRunnableCode(fenced)) return fenced
+    const runnable = source
+      .split('\n')
+      .filter((line) => isRunnableCodeLine(line) || isStepComment(line))
+      .join('\n')
+      .trim()
+    if (hasRunnableCode(runnable)) return runnable
+  }
+  return ''
+}
+
+/** Move Explain markdown out of a cell body and keep only runnable task code. */
+export function repairGeneratedCellBody(
+  code: string,
+  explanation = '',
+): { code: string; explanation: string } {
+  const markdown: string[] = []
+  const kept: string[] = []
+  let inFence = false
+  for (const line of code.replace(/\r\n/g, '\n').split('\n')) {
+    if (/^```/.test(line.trim())) {
+      inFence = !inFence
+      continue
+    }
+    if (inFence || isRunnableCodeLine(line) || isStepComment(line)) {
+      kept.push(line)
+      continue
+    }
+    if (!line.trim()) {
+      if (kept.length) kept.push(line)
+      else markdown.push(line)
+      continue
+    }
+    markdown.push(line)
+  }
+  let nextCode = kept.join('\n').replace(/^\n+/, '').replace(/\n+$/, '')
+  let nextExplanation = explanation
+  const moved = markdown.join('\n').trim()
+  if (moved) {
+    nextExplanation = nextExplanation.trim()
+      ? `${nextExplanation.trim()}\n\n${moved}`
+      : moved
+  }
+  if (!hasRunnableCode(nextCode)) {
+    const recovered = recoverRunnableCode(explanation, code)
+    if (recovered) nextCode = recovered
+  }
+  return { code: nextCode, explanation: nextExplanation }
 }
 
 function executableTaskName(line: string): string | null {
@@ -194,9 +289,9 @@ export function isOverloadedSingleCellScript(code: string): boolean {
   const stepComments = code.split('\n').filter((line) => isStepComment(line)).length
   const markers = code.split('\n').filter((line) => /^(?:\/\/|#)\s*%%/.test(line.trim())).length
   if (markers >= 2) return true
-  if (markdownHeadings >= 2 && hasExecutableCode(code)) return true
-  if (stepComments >= 2 && hasExecutableCode(code)) return true
-  if (countStepSignals(code) >= 2 && hasExecutableCode(code)) return true
+  if (markdownHeadings >= 2 && hasRunnableCode(code)) return true
+  if (stepComments >= 2 && hasRunnableCode(code)) return true
+  if (countStepSignals(code) >= 2 && hasRunnableCode(code)) return true
   return false
 }
 
@@ -249,7 +344,11 @@ export function splitOverloadedScript(
       ensureStep(stripCommentPrefix(line).trim().replace(/:$/, ''))
       continue
     }
-    if (line.trim() && !line.trim().startsWith('#') && !line.trim().startsWith('//')) seenCode = true
+    if (!isRunnableCodeLine(line) && line.trim() && !line.trim().startsWith('#') && !line.trim().startsWith('//')) {
+      markdown.push(line)
+      continue
+    }
+    if (isRunnableCodeLine(line)) seenCode = true
     if (!current) current = { name: 'Setup', lines: [] }
     current.lines.push(line)
   }
@@ -260,7 +359,7 @@ export function splitOverloadedScript(
       name: step.name,
       code: step.lines.join('\n').replace(/^\n+/, '').replace(/\n+$/, ''),
     }))
-    .filter((step) => step.code.trim())
+    .filter((step) => step.code.trim() && hasRunnableCode(step.code))
 
   if (usable.length < 2) {
     usable = splitExecutableByTask(code)
@@ -330,20 +429,42 @@ function liveFromPersisted(cell: PersistedCell, language: KernelLanguage): Cell 
 export function expandOverloadedCells(
   cells: PersistedCell[],
   language: KernelLanguage,
-): { cells: Cell[]; split: boolean } {
+): { cells: Cell[]; split: boolean; changed: boolean } {
   const out: Cell[] = []
   let split = false
+  let changed = false
   for (const cell of cells) {
     if (cell.kind === 'group') {
       out.push(liveFromPersisted(cell, language))
       continue
     }
-    const parts = splitOverloadedScript(cell.code, cell.name)
+    const repaired = repairGeneratedCellBody(cell.code, cell.explanation ?? '')
+    const codeForSplit = hasRunnableCode(repaired.code) ? repaired.code : cell.code
+    const parts = splitOverloadedScript(codeForSplit, cell.name)
     if (parts && parts.length >= 2) {
       split = true
+      changed = true
       for (const draft of parts) {
         out.push(liveFromDraft(draft, cell.language ?? language, cell.parentId ?? null))
       }
+      continue
+    }
+    const nextCode = hasRunnableCode(repaired.code) ? repaired.code : cell.code
+    const movedMarkdown =
+      nextCode !== cell.code ||
+      (repaired.explanation && repaired.explanation !== (cell.explanation ?? ''))
+    if (movedMarkdown && hasRunnableCode(nextCode)) {
+      changed = true
+      out.push(
+        liveFromPersisted(
+          {
+            ...cell,
+            code: nextCode,
+            explanation: completeAuditExplanation(cell.name, repaired.explanation || cell.explanation),
+          },
+          language,
+        ),
+      )
       continue
     }
     out.push(liveFromPersisted(cell, language))
@@ -351,6 +472,7 @@ export function expandOverloadedCells(
   return {
     cells: normalizeCellHierarchy(out),
     split,
+    changed,
   }
 }
 
@@ -452,7 +574,22 @@ export async function normalizeOpenProjectStructure(
   const sourceText = await readOptional(fs, joinProjectPath(root, sourcePath))
   const originalCount = codeCells(cells)
 
-  if (originalCount <= 1) {
+  cells = cells.map((cell) => {
+    if (cell.kind === 'group') return cell
+    const repaired = repairGeneratedCellBody(cell.code, cell.explanation ?? '')
+    if (!hasRunnableCode(repaired.code) && sourceText) {
+      const recovered = repairGeneratedCellBody(sourceText, repaired.explanation)
+      if (hasRunnableCode(recovered.code)) {
+        return { ...cell, code: recovered.code, explanation: recovered.explanation }
+      }
+    }
+    if (repaired.code !== cell.code || repaired.explanation !== (cell.explanation ?? '')) {
+      return { ...cell, code: repaired.code || cell.code, explanation: repaired.explanation }
+    }
+    return cell
+  })
+
+  if (codeCells(cells) <= 1) {
     const best = bestSplitFromDumps(
       [cells[0]?.code ?? '', sourceText ?? ''],
       cells[0]?.name ?? 'Untitled',
@@ -462,6 +599,13 @@ export async function normalizeOpenProjectStructure(
 
   const expanded = expandOverloadedCells(cells, language)
   const nextCount = codeCells(expanded.cells)
+  if (
+    expanded.changed &&
+    expanded.cells.some((cell) => cell.kind !== 'group' && hasRunnableCode(cell.code)) &&
+    (nextCount >= 2 || expanded.cells.some((cell, index) => cell.code !== (project?.cells[index]?.code ?? '')))
+  ) {
+    return writeSplitProject(fs, root, project, expanded.cells, language)
+  }
   if (nextCount >= 2 && (expanded.split || nextCount > originalCount || codeCells(cells) > originalCount)) {
     return writeSplitProject(fs, root, project, expanded.cells, language)
   }

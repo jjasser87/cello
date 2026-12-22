@@ -262,4 +262,99 @@ describe('one-cell Agent dump cannot survive', () => {
     assert.match(script, /read\.csv/)
     assert.match(script, /ggplot/)
   })
+
+  it('live apply_project_structure refuses a markdown-only cell with no task code', async () => {
+    const root = await writeDumpProject()
+    const before = await readFile(path.join(root, 'cello.json'), 'utf8')
+    const result = await applyProjectStructure(
+      { projectRoot: root, filesSource: 'disk' },
+      {
+        mode: 'replace',
+        language: 'r',
+        cells: [
+          {
+            name: 't_test_explanation',
+            code: '## Purpose\n\nExplain the T-test.\n\n## Checks\n\nLook at the p-value.\n',
+            explanation: 'Markdown only.',
+          },
+        ],
+      },
+      nodeFs(),
+    )
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.error, /task code/)
+    assert.equal(await readFile(path.join(root, 'cello.json'), 'utf8'), before)
+  })
+
+  it('live write_project_file moves markdown out of the cell body and keeps the task code', async () => {
+    const root = await writeDumpProject()
+    const mixed = {
+      format: 'cello-project',
+      version: 2,
+      meta: { name: 'AITest', createdAt: 1, updatedAt: 2 },
+      language: 'r',
+      scriptPath: 'analysis.R',
+      activeCellId: 'cell_md',
+      activePanel: 'explain',
+      cells: [
+        {
+          id: 'cell_md',
+          name: 't_test_explanation',
+          code: '## Purpose\n\nExplain the T-test for two groups.\n\n## Inputs\n\nTwo numeric vectors.\n\nset.seed(123)\n\n# Generate sample data\ngroup1 <- rnorm(30, mean = 5, sd = 1)\ngroup2 <- rnorm(30, mean = 6, sd = 1)\n\n# Perform T-Test\nresult <- t.test(group1, group2)\n\n# Print results\nprint(result)\n',
+          explanation: '',
+          comments: [],
+        },
+      ],
+      artifactsDir: '.cello',
+    }
+    const result = await writeAgentProjectFile(
+      { projectRoot: root, filesSource: 'disk' },
+      'cello.json',
+      `${JSON.stringify(mixed, null, 2)}\n`,
+      nodeFs(),
+    )
+    assert.equal(result.ok, true)
+    await assertMultiCellProject(root)
+    const manifest = parseFolderManifest(await readFile(path.join(root, 'cello.json'), 'utf8'))
+    assert.equal(manifest.ok, true)
+    if (!manifest.ok) return
+    for (const cell of manifest.project.cells) {
+      if (cell.kind === 'group') continue
+      assert.equal(cell.code.includes('Explain the T-test'), false)
+      assert.match(cell.code, /<-|t\.test|print\(|set\.seed/)
+    }
+  })
+
+  it('live write_project_file refuses cello.json whose only cell is markdown', async () => {
+    const root = await writeDumpProject()
+    const before = await readFile(path.join(root, 'cello.json'), 'utf8')
+    const markdownOnly = `{
+  "format": "cello-project",
+  "version": 2,
+  "meta": { "name": "AITest", "createdAt": 1, "updatedAt": 2 },
+  "language": "r",
+  "scriptPath": "analysis.R",
+  "activeCellId": "cell_md",
+  "activePanel": "explain",
+  "cells": [
+    {
+      "id": "cell_md",
+      "name": "t_test_explanation",
+      "code": "## Purpose\\n\\nExplain the T-test.\\n\\n## Checks\\n\\nInspect the result.\\n",
+      "explanation": "Markdown only.",
+      "comments": []
+    }
+  ],
+  "artifactsDir": ".cello"
+}
+`
+    const result = await writeAgentProjectFile(
+      { projectRoot: root, filesSource: 'disk' },
+      'cello.json',
+      markdownOnly,
+      nodeFs(),
+    )
+    assert.equal(result.ok, false)
+    assert.equal(await readFile(path.join(root, 'cello.json'), 'utf8'), before)
+  })
 })
