@@ -60,9 +60,17 @@ export type AiAgentTurnResult =
       model: string
       writes: string[]
     }
-  | { ok: false; error: string; code?: 'no_key' | 'network' | 'provider' | 'unknown' }
+  | {
+      ok: false
+      error: string
+      code?: 'no_key' | 'network' | 'provider' | 'unknown'
+      writes?: string[]
+    }
 
-const MAX_TOOL_ROUNDS = 8
+/** Counted rounds for list, read, failed writes, and retries. */
+export const AI_AGENT_MAX_TOOL_ROUNDS = 24
+/** Absolute cap so successful structure writes cannot loop forever. */
+export const AI_AGENT_MAX_TOOL_ROUNDS_HARD = 40
 
 export function resolveActiveAiProvider(preferred?: AiProviderId | null): AiProviderId | null {
   const configured = configuredAiProviders()
@@ -190,7 +198,28 @@ export async function completeAiAgentTurn(input: {
 
   report({ phase: 'sent' })
 
-  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+  const finishTurn = async (
+    text: string,
+    provider: AiProviderId,
+    model: string,
+  ): Promise<AiAgentTurnResult> => {
+    const extra = await normalizeOpenProjectStructure(input.project, fs)
+    if (extra.length) writes.push(...extra)
+    return {
+      ok: true,
+      text,
+      provider,
+      model,
+      writes: [...new Set(writes)],
+    }
+  }
+
+  let countedRounds = 0
+  let totalRounds = 0
+  while (
+    countedRounds < AI_AGENT_MAX_TOOL_ROUNDS &&
+    totalRounds < AI_AGENT_MAX_TOOL_ROUNDS_HARD
+  ) {
     report({ phase: 'thinking' })
     const result = await completeAiChatRound({
       provider: input.provider,
@@ -201,15 +230,7 @@ export async function completeAiAgentTurn(input: {
 
     const toolCalls = result.toolCalls ?? []
     if (!toolCalls.length) {
-      const extra = await normalizeOpenProjectStructure(input.project, fs)
-      if (extra.length) writes.push(...extra)
-      return {
-        ok: true,
-        text: result.text,
-        provider: result.provider,
-        model: result.model,
-        writes: [...new Set(writes)],
-      }
+      return finishTurn(result.text, result.provider, result.model)
     }
 
     messages.push({
@@ -223,11 +244,21 @@ export async function completeAiAgentTurn(input: {
       toolNames: toolCalls.map((call) => call.name),
     })
 
+    let allOk = true
+    let structureWrite = false
     for (const call of toolCalls) {
       const executed = await executeAiFileTool(call, input.project, fs)
       if (executed.ok) {
         if (executed.wroteFiles?.length) writes.push(...executed.wroteFiles)
         else if (executed.wrote) writes.push(executed.wrote)
+        if (
+          call.name === 'apply_project_structure' &&
+          (executed.wroteFiles?.length || executed.wrote)
+        ) {
+          structureWrite = true
+        }
+      } else {
+        allOk = false
       }
       messages.push({
         role: 'tool',
@@ -236,13 +267,33 @@ export async function completeAiAgentTurn(input: {
         content: formatFileToolResult(executed),
       })
     }
+
+    totalRounds += 1
+    // A successful multi-cell write is progress, not a wasted round.
+    if (!(allOk && structureWrite)) countedRounds += 1
   }
 
-  await normalizeOpenProjectStructure(input.project, fs)
+  // After the last allowed tool round, let the model reply in text.
+  report({ phase: 'thinking' })
+  const finish = await completeAiChatRound({
+    provider: input.provider,
+    messages,
+    tools,
+  })
+  if (!finish.ok) return finish
+  if (!(finish.toolCalls ?? []).length) {
+    return finishTurn(finish.text, finish.provider, finish.model)
+  }
+
+  const extra = await normalizeOpenProjectStructure(input.project, fs)
+  if (extra.length) writes.push(...extra)
+  const wrote = [...new Set(writes)]
+  const wroteNote = wrote.length ? ` Files already written: ${wrote.join(', ')}.` : ''
   return {
     ok: false,
-    error: 'Agent stopped after too many file-tool rounds',
+    error: `Agent stopped after ${AI_AGENT_MAX_TOOL_ROUNDS} file-tool rounds.${wroteNote}`,
     code: 'unknown',
+    ...(wrote.length ? { writes: wrote } : {}),
   }
 }
 

@@ -935,6 +935,20 @@ function AiPanel({ api }: SidePanelProps) {
 
       if (!result.ok) {
         if (result.code === 'no_key') setKeyReady(false)
+        if (result.writes?.length) {
+          if (
+            result.writes.some(
+              (path) =>
+                path === 'cello.json' ||
+                path.endsWith('/cello.json') ||
+                path === '.cello/ui.json',
+            )
+          ) {
+            await reloadFolderProjectFromDisk()
+          } else {
+            await refreshDiskFiles()
+          }
+        }
         setThread((prev) => [...prev, { role: 'agent', text: result.error }])
         return
       }
