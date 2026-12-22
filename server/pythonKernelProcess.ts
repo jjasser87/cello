@@ -1,4 +1,5 @@
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process'
+import { resolveSpawnCwd } from './spawnCwd.ts'
 import { createInterface } from 'node:readline'
 import { access } from 'node:fs/promises'
 import path from 'node:path'
@@ -221,7 +222,7 @@ export class PythonKernelProcess implements ProcessKernel {
 
     this.ready = new Promise<void>((resolve, reject) => {
       const child = spawn(python, ['-u', this.paths.worker], {
-        cwd: this.paths.root,
+        cwd: resolveSpawnCwd(this.paths.root),
         env: {
           ...process.env,
           PYTHONUNBUFFERED: '1',

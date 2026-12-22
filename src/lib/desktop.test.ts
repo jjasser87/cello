@@ -117,6 +117,9 @@ describe('desktop module contract', () => {
     const main = readFileSync(join(here, '../../electron/main.ts'), 'utf8')
     assert.match(main, /cello:open-folder-path/)
     assert.match(main, /Folder no longer exists/)
+    assert.match(main, /process\.resourcesPath/)
+    assert.match(main, /kernelSpawnRoot/)
+    assert.doesNotMatch(main, /root: appRoot\(\)/)
 
     const desktop = readFileSync(join(here, 'desktop.ts'), 'utf8')
     assert.match(desktop, /openFolderPath\?:/)

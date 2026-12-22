@@ -6,7 +6,10 @@ import {
   resolveKernelPaths,
   resolvePythonKernelPaths,
   resolveJuliaKernelPaths,
+  resolveSpawnCwd,
 } from './rKernelHost.ts'
+import { mkdtemp, writeFile } from 'node:fs/promises'
+import os from 'node:os'
 
 const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 
@@ -26,6 +29,14 @@ describe('resolveKernelPaths', () => {
     assert.equal(paths.root, root)
     assert.equal(paths.worker, worker)
     assert.equal(paths.libDir, libDir)
+  })
+
+  it('resolveSpawnCwd walks off a packaged asar file onto a real directory', async () => {
+    const dir = await mkdtemp(path.join(os.tmpdir(), 'cello-spawn-cwd-'))
+    const asar = path.join(dir, 'app.asar')
+    await writeFile(asar, 'not-a-directory')
+    assert.equal(resolveSpawnCwd(dir), dir)
+    assert.equal(resolveSpawnCwd(asar), dir)
   })
 })
 

@@ -95,11 +95,19 @@ function preloadScript(): string {
  * Packaged installs keep process workers in `resources/kernel/{r,python,julia}`
  * (outside asar so interpreters can read them) and install R packages under
  * userData (Program Files is not writable).
+ *
+ * Spawn cwd must be a real directory. `app.getAppPath()` is the asar *file*
+ * when packaged; using it as cwd makes `spawn(Rscript)` fail with ENOTDIR
+ * (macOS) or ENOENT naming Rscript.exe (Windows) even when R is installed.
  */
+function kernelSpawnRoot(): string {
+  return app.isPackaged ? process.resourcesPath : MODULE_ROOT
+}
+
 function kernelSessionOptions() {
   if (!app.isPackaged) return {}
   return {
-    root: appRoot(),
+    root: kernelSpawnRoot(),
     workerPath: path.join(process.resourcesPath, 'kernel', 'r', 'worker.R'),
     libDir: path.join(app.getPath('userData'), 'r-lib'),
     pythonWorkerPath: path.join(process.resourcesPath, 'kernel', 'python', 'worker.py'),
