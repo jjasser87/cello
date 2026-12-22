@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
-"""Build the macOS squircle app icon from the square Cello master.
+"""Build the macOS app icon from the square Cello master.
 
-macOS Dock / Finder expect a 1024 canvas with an 824×824 continuous-corner
-body and transparent margins. A full-bleed opaque square shows as a hard
-tile next to other Mac apps.
+The Dock tile is filled: the black background and cello mark cover the full
+1024 canvas, with a continuous-corner mask so only the corner cutouts are
+transparent. An inset 824 body left a light margin around a smaller squircle.
 
 Usage (from repo root, needs Pillow):
   python3 scripts/make-mac-icon.py
@@ -23,15 +23,16 @@ PNG_OUT = ROOT / "build" / "icon-mac.png"
 ICNS_OUT = ROOT / "build" / "icon.icns"
 
 CANVAS = 1024
-# Apple macOS icon grid: 824 body centered with 100 px padding.
-BODY = 824
-INSET = (CANVAS - BODY) // 2
 # 4× mask, then downscale, for antialiased corners.
 MASK_SCALE = 4
+# Previous Apple production-template body; used only to scale that path
+# out to the full canvas so the tile has no transparent margin.
+TEMPLATE_INSET = 100.0
+TEMPLATE_BODY = 824.0
 
-# Continuous-corner squircle approximating Apple's macOS production template
-# (straight sides + 60% corner smoothing). Coordinates are on the 1024 canvas.
-SQUIRCLE_PATH = [
+# Continuous-corner squircle approximating Apple's macOS template
+# (straight sides + 60% corner smoothing), originally on the 824 body.
+TEMPLATE_SQUIRCLE_PATH = [
     ("M", 512.0, 100.0),
     ("C", 640.4, 100.0, 704.6, 100.0, 763.8, 124.6),
     ("C", 823.0, 149.2, 874.8, 201.0, 899.4, 260.2),
@@ -62,6 +63,11 @@ ICNS_PNG_TYPES = (
 )
 
 
+def fill_canvas(value: float) -> float:
+    """Map a template coordinate onto the full 1024 canvas."""
+    return (value - TEMPLATE_INSET) * (CANVAS / TEMPLATE_BODY)
+
+
 def cubic(p0, p1, p2, p3, steps: int = 24):
     pts = []
     for i in range(steps + 1):
@@ -76,14 +82,14 @@ def cubic(p0, p1, p2, p3, steps: int = 24):
 def squircle_polygon(scale: float):
     points = []
     cursor = (0.0, 0.0)
-    for cmd in SQUIRCLE_PATH:
+    for cmd in TEMPLATE_SQUIRCLE_PATH:
         if cmd[0] == "M":
-            cursor = (cmd[1] * scale, cmd[2] * scale)
+            cursor = (fill_canvas(cmd[1]) * scale, fill_canvas(cmd[2]) * scale)
             points.append(cursor)
         elif cmd[0] == "C":
-            p1 = (cmd[1] * scale, cmd[2] * scale)
-            p2 = (cmd[3] * scale, cmd[4] * scale)
-            p3 = (cmd[5] * scale, cmd[6] * scale)
+            p1 = (fill_canvas(cmd[1]) * scale, fill_canvas(cmd[2]) * scale)
+            p2 = (fill_canvas(cmd[3]) * scale, fill_canvas(cmd[4]) * scale)
+            p3 = (fill_canvas(cmd[5]) * scale, fill_canvas(cmd[6]) * scale)
             sampled = cubic(cursor, p1, p2, p3)
             points.extend(sampled[1:])
             cursor = p3
@@ -101,11 +107,8 @@ def build_mac_png() -> Image.Image:
     source = Image.open(SOURCE).convert("RGBA")
     if source.size != (CANVAS, CANVAS):
         source = source.resize((CANVAS, CANVAS), Image.Resampling.LANCZOS)
-    body = source.resize((BODY, BODY), Image.Resampling.LANCZOS)
-    canvas = Image.new("RGBA", (CANVAS, CANVAS), (0, 0, 0, 0))
-    canvas.paste(body, (INSET, INSET))
-    canvas.putalpha(macos_mask())
-    return canvas
+    source.putalpha(macos_mask())
+    return source
 
 
 def png_bytes(image: Image.Image) -> bytes:
