@@ -17,8 +17,7 @@ import type { AiToolCall, AiToolDefinition } from './aiChatHttp.ts'
 export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
   {
     name: 'list_project_files',
-    description:
-      'List files in the open Cello project folder. Paths are relative to the project root. Fails if no folder is open.',
+    description: 'List files in the open project folder. Fails if no folder is open.',
     parameters: {
       type: 'object',
       properties: {},
@@ -27,8 +26,7 @@ export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
   },
   {
     name: 'read_project_file',
-    description:
-      'Read a text file from the open Cello project. Use a relative path such as cello.json or analysis.R. Fails if no folder is open or the path leaves the project.',
+    description: 'Read a project file by relative path. Fails if no folder is open.',
     parameters: {
       type: 'object',
       properties: {
@@ -43,8 +41,7 @@ export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
   },
   {
     name: 'write_project_file',
-    description:
-      'Write text to a file in the open Cello project, creating parent folders as needed. Edits must go to the real project files. Fails if no folder is open or the path leaves the project.',
+    description: 'Write a project file. Prefer apply_project_structure for cells.',
     parameters: {
       type: 'object',
       properties: {
@@ -64,7 +61,7 @@ export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
   {
     name: 'apply_project_structure',
     description:
-      'Create or update the open Cello project as multiple cells. Each cell needs a name, code, and Explain markdown with Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, and Caveats. Checks must say what the user should run or inspect. Writes cello.json, language source files, and Flow. Use mode replace to create a new cell list, or update to change cells by id or name. Fails if no folder is open.',
+      'Write a multi-cell project. Each cell needs name, code, and Explain markdown with Checks. Writes cello.json, sources, and Flow.',
     parameters: {
       type: 'object',
       properties: {
@@ -88,8 +85,7 @@ export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
               code: { type: 'string' },
               explanation: {
                 type: 'string',
-                description:
-                  'Explain markdown for this cell: Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats. Checks tell the user what to run or inspect.',
+                description: 'Explain markdown with Purpose through Caveats, including Checks.',
               },
               language: { type: 'string' },
               stage: { type: 'string', description: 'Optional group/stage name' },
@@ -121,9 +117,12 @@ function parseToolArgs(raw: string): Record<string, unknown> {
   return {}
 }
 
+const MAX_TOOL_RESULT_CHARS = 4_000
+
 export function formatFileToolResult(result: AiFileToolResult): string {
-  if (result.ok) return result.output
-  return `Error: ${result.error}`
+  const text = result.ok ? result.output : `Error: ${result.error}`
+  if (text.length <= MAX_TOOL_RESULT_CHARS) return text
+  return `${text.slice(0, MAX_TOOL_RESULT_CHARS)}\n…(truncated)`
 }
 
 export async function executeAiFileTool(

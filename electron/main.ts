@@ -534,6 +534,7 @@ function registerDesktopStoreIpc() {
     }
     const messages = normalizeAiChatMessages(body.messages)
     const tools = normalizeAiToolDefinitions(body.tools)
+    const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
     const apiKey = readDecryptedAiKey(provider)
     if (!apiKey) {
       return {
@@ -543,7 +544,7 @@ function registerDesktopStoreIpc() {
         code: 'no_key',
       }
     }
-    return completeAiChatWithKey(provider, apiKey, messages, { tools })
+    return completeAiChatWithKey(provider, apiKey, messages, { tools, timeoutMs })
   })
 }
 

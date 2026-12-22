@@ -9,6 +9,7 @@
  */
 
 import {
+  AI_CHAT_TIMEOUT_MESSAGE,
   completeAiChatWithKey,
   noAiKeyError,
   NO_KEY_MESSAGE,
@@ -50,6 +51,8 @@ export type AiChatRequest = {
   provider?: AiProviderId | null
   messages: AiChatMessage[]
   tools?: AiChatOptions['tools']
+  timeoutMs?: number
+  signal?: AbortSignal
 }
 
 export type AiAgentTurnResult =
@@ -67,10 +70,15 @@ export type AiAgentTurnResult =
       writes?: string[]
     }
 
-/** Counted rounds for list, read, failed writes, and retries. */
-export const AI_AGENT_MAX_TOOL_ROUNDS = 24
-/** Absolute cap so successful structure writes cannot loop forever. */
-export const AI_AGENT_MAX_TOOL_ROUNDS_HARD = 40
+/** List, read, failed writes, and retries. A successful write ends the turn. */
+export const AI_AGENT_MAX_TOOL_ROUNDS = 8
+/** Whole Agent turn, including every model call. */
+export const AI_AGENT_TURN_TIMEOUT_MS = 90_000
+export const AI_AGENT_TIMEOUT_MESSAGE = AI_CHAT_TIMEOUT_MESSAGE
+
+const CELL_CODE_PROMPT_CHARS = 800
+const CELL_EXPLAIN_PROMPT_CHARS = 400
+const HISTORY_PROMPT_CHARS = 500
 
 export function resolveActiveAiProvider(preferred?: AiProviderId | null): AiProviderId | null {
   const configured = configuredAiProviders()
@@ -89,8 +97,15 @@ export function buildCellAssistSystemPrompt(input: {
   filesSource?: 'disk' | 'virtual'
 }): string {
   const env = input.envNames?.length ? input.envNames.join(', ') : '(empty)'
-  const explain = input.explanation?.trim() || '(none)'
-  const code = input.code.length > 6000 ? `${input.code.slice(0, 6000)}\n…(truncated)` : input.code
+  const explainRaw = input.explanation?.trim() || '(none)'
+  const explain =
+    explainRaw.length > CELL_EXPLAIN_PROMPT_CHARS
+      ? `${explainRaw.slice(0, CELL_EXPLAIN_PROMPT_CHARS)}\n…(truncated)`
+      : explainRaw
+  const code =
+    input.code.length > CELL_CODE_PROMPT_CHARS
+      ? `${input.code.slice(0, CELL_CODE_PROMPT_CHARS)}\n…(truncated)`
+      : input.code
   const project: CelloEnvironmentContext = {
     projectRoot: input.projectRoot ?? null,
     filesSource: input.filesSource ?? 'virtual',
@@ -102,7 +117,7 @@ export function buildCellAssistSystemPrompt(input: {
     celloProjectFilesOpen(project)
       ? 'When the user asks for a change, write it to the real project files. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs Explain markdown, including Checks the user can run or inspect.'
       : 'No project folder is open — do not invent or edit files.',
-    'Keep answers concise and practical.',
+    'Keep answers concise and practical. After a successful write, stop.',
     '',
     `Active cell: ${input.cellName}`,
     `Language: ${input.language}`,
@@ -117,6 +132,29 @@ export function buildCellAssistSystemPrompt(input: {
 
 export { completeAiChatWithKey, NO_KEY_MESSAGE }
 
+function timeoutChatResult(): AiChatResult {
+  return { ok: false, error: AI_AGENT_TIMEOUT_MESSAGE, code: 'network' }
+}
+
+async function raceChatTimeout(
+  pending: Promise<AiChatResult>,
+  timeoutMs?: number,
+): Promise<AiChatResult> {
+  if (typeof timeoutMs !== 'number') return pending
+  if (timeoutMs <= 0) return timeoutChatResult()
+  let timer: ReturnType<typeof setTimeout> | undefined
+  try {
+    return await Promise.race([
+      pending,
+      new Promise<AiChatResult>((resolve) => {
+        timer = setTimeout(() => resolve(timeoutChatResult()), timeoutMs)
+      }),
+    ])
+  } finally {
+    if (timer) clearTimeout(timer)
+  }
+}
+
 async function completeAiChatRound(request: AiChatRequest): Promise<AiChatResult> {
   if (!request.messages.length) {
     return { ok: false, error: 'No messages to send', code: 'unknown' }
@@ -128,37 +166,40 @@ async function completeAiChatRound(request: AiChatRequest): Promise<AiChatResult
   const desktop = getDesktopApi()
   if (desktop?.isDesktop && typeof desktop.aiChat === 'function') {
     try {
-      const result = await desktop.aiChat({
+      const pending: Promise<AiChatResult> = desktop.aiChat({
         provider,
         messages: request.messages,
         tools: request.tools ? [...request.tools] : undefined,
+        timeoutMs: request.timeoutMs,
+      }).then((result): AiChatResult => {
+        if (result && typeof result === 'object' && result.ok === true && typeof result.text === 'string') {
+          const toolCalls = Array.isArray(result.toolCalls) ? result.toolCalls : undefined
+          return {
+            ok: true as const,
+            text: result.text,
+            ...(toolCalls?.length ? { toolCalls } : {}),
+            provider: isAiProviderId(result.provider) ? result.provider : provider,
+            model:
+              typeof result.model === 'string'
+                ? result.model
+                : aiProviderDef(provider).defaultModel,
+          }
+        }
+        if (result && typeof result === 'object' && result.ok === false) {
+          return {
+            ok: false as const,
+            error: typeof result.error === 'string' ? result.error : 'AI request failed',
+            code:
+              result.code === 'no_key' ||
+              result.code === 'network' ||
+              result.code === 'provider'
+                ? result.code
+                : 'unknown',
+          }
+        }
+        return { ok: false as const, error: 'AI request failed', code: 'unknown' as const }
       })
-      if (result && typeof result === 'object' && result.ok === true && typeof result.text === 'string') {
-        const toolCalls = Array.isArray(result.toolCalls) ? result.toolCalls : undefined
-        return {
-          ok: true,
-          text: result.text,
-          ...(toolCalls?.length ? { toolCalls } : {}),
-          provider: isAiProviderId(result.provider) ? result.provider : provider,
-          model:
-            typeof result.model === 'string'
-              ? result.model
-              : aiProviderDef(provider).defaultModel,
-        }
-      }
-      if (result && typeof result === 'object' && result.ok === false) {
-        return {
-          ok: false,
-          error: typeof result.error === 'string' ? result.error : 'AI request failed',
-          code:
-            result.code === 'no_key' ||
-            result.code === 'network' ||
-            result.code === 'provider'
-              ? result.code
-              : 'unknown',
-        }
-      }
-      return { ok: false, error: 'AI request failed', code: 'unknown' }
+      return await raceChatTimeout(pending, request.timeoutMs)
     } catch (err) {
       return {
         ok: false,
@@ -170,7 +211,14 @@ async function completeAiChatRound(request: AiChatRequest): Promise<AiChatResult
 
   const apiKey = readWebAiKey(provider)
   if (!apiKey) return noAiKeyError()
-  return completeAiChatWithKey(provider, apiKey, request.messages, { tools: request.tools })
+  return raceChatTimeout(
+    completeAiChatWithKey(provider, apiKey, request.messages, {
+      tools: request.tools,
+      timeoutMs: request.timeoutMs,
+      signal: request.signal,
+    }),
+    request.timeoutMs,
+  )
 }
 
 export async function completeAiChat(request: AiChatRequest): Promise<AiChatResult> {
@@ -181,22 +229,45 @@ export async function completeAiChat(request: AiChatRequest): Promise<AiChatResu
  * One Agent user turn: environment instructions are already in the system
  * message. File tools run locally against the open project folder.
  */
+export function clipAgentHistoryText(text: string): string {
+  if (text.length <= HISTORY_PROMPT_CHARS) return text
+  return `${text.slice(0, HISTORY_PROMPT_CHARS)}\n…(truncated)`
+}
+
 export async function completeAiAgentTurn(input: {
   messages: AiChatMessage[]
   project: CelloEnvironmentContext
   fs?: AiProjectFs
   provider?: AiProviderId | null
+  timeoutMs?: number
   onProgress?: (progress: AiAgentProgress) => void
 }): Promise<AiAgentTurnResult> {
   const fs = input.fs ?? defaultAiProjectFs()
   const tools = AI_FILE_TOOLS
   const writes: string[] = []
   const messages: AiChatMessage[] = [...input.messages]
+  const timeoutMs = input.timeoutMs ?? AI_AGENT_TURN_TIMEOUT_MS
+  const deadline = Date.now() + timeoutMs
   const report = (progress: AiAgentProgress) => {
     input.onProgress?.(progress)
   }
 
   report({ phase: 'sent' })
+
+  const remainingMs = () => deadline - Date.now()
+
+  const timeoutTurn = async (): Promise<AiAgentTurnResult> => {
+    const extra = await normalizeOpenProjectStructure(input.project, fs)
+    if (extra.length) writes.push(...extra)
+    const wrote = [...new Set(writes)]
+    const wroteNote = wrote.length ? ` Files already written: ${wrote.join(', ')}.` : ''
+    return {
+      ok: false,
+      error: `${AI_AGENT_TIMEOUT_MESSAGE}${wroteNote}`,
+      code: 'network',
+      ...(wrote.length ? { writes: wrote } : {}),
+    }
+  }
 
   const finishTurn = async (
     text: string,
@@ -214,19 +285,26 @@ export async function completeAiAgentTurn(input: {
     }
   }
 
+  let lastProvider: AiProviderId | null = null
+  let lastModel = ''
   let countedRounds = 0
-  let totalRounds = 0
-  while (
-    countedRounds < AI_AGENT_MAX_TOOL_ROUNDS &&
-    totalRounds < AI_AGENT_MAX_TOOL_ROUNDS_HARD
-  ) {
+  while (countedRounds < AI_AGENT_MAX_TOOL_ROUNDS) {
+    const remaining = remainingMs()
+    if (remaining <= 0) return timeoutTurn()
+
     report({ phase: 'thinking' })
     const result = await completeAiChatRound({
       provider: input.provider,
       messages,
       tools,
+      timeoutMs: remaining,
     })
-    if (!result.ok) return result
+    if (!result.ok) {
+      if (result.error === AI_AGENT_TIMEOUT_MESSAGE) return timeoutTurn()
+      return result
+    }
+    lastProvider = result.provider
+    lastModel = result.model
 
     const toolCalls = result.toolCalls ?? []
     if (!toolCalls.length) {
@@ -235,7 +313,7 @@ export async function completeAiAgentTurn(input: {
 
     messages.push({
       role: 'assistant',
-      content: result.text,
+      content: clipAgentHistoryText(result.text),
       toolCalls,
     })
 
@@ -244,21 +322,17 @@ export async function completeAiAgentTurn(input: {
       toolNames: toolCalls.map((call) => call.name),
     })
 
-    let allOk = true
-    let structureWrite = false
+    let wroteThisRound = false
     for (const call of toolCalls) {
       const executed = await executeAiFileTool(call, input.project, fs)
       if (executed.ok) {
-        if (executed.wroteFiles?.length) writes.push(...executed.wroteFiles)
-        else if (executed.wrote) writes.push(executed.wrote)
-        if (
-          call.name === 'apply_project_structure' &&
-          (executed.wroteFiles?.length || executed.wrote)
-        ) {
-          structureWrite = true
+        if (executed.wroteFiles?.length) {
+          writes.push(...executed.wroteFiles)
+          wroteThisRound = true
+        } else if (executed.wrote) {
+          writes.push(executed.wrote)
+          wroteThisRound = true
         }
-      } else {
-        allOk = false
       }
       messages.push({
         role: 'tool',
@@ -268,21 +342,11 @@ export async function completeAiAgentTurn(input: {
       })
     }
 
-    totalRounds += 1
-    // A successful multi-cell write is progress, not a wasted round.
-    if (!(allOk && structureWrite)) countedRounds += 1
-  }
+    if (wroteThisRound && lastProvider) {
+      return finishTurn('Updated the project.', lastProvider, lastModel)
+    }
 
-  // After the last allowed tool round, let the model reply in text.
-  report({ phase: 'thinking' })
-  const finish = await completeAiChatRound({
-    provider: input.provider,
-    messages,
-    tools,
-  })
-  if (!finish.ok) return finish
-  if (!(finish.toolCalls ?? []).length) {
-    return finishTurn(finish.text, finish.provider, finish.model)
+    countedRounds += 1
   }
 
   const extra = await normalizeOpenProjectStructure(input.project, fs)

@@ -4,6 +4,7 @@ import { PanelExpandButton, PanelExpandOverlay } from '../PanelExpandOverlay'
 import {
   buildCellAssistSystemPrompt,
   agentWorkingLabel,
+  clipAgentHistoryText,
   completeAiAgentTurn,
   listAiKeyStatus,
   NO_KEY_MESSAGE,
@@ -916,8 +917,8 @@ function AiPanel({ api }: SidePanelProps) {
         .slice(1)
         .map((message) =>
           message.role === 'user'
-            ? { role: 'user' as const, content: message.text }
-            : { role: 'assistant' as const, content: message.text },
+            ? { role: 'user' as const, content: clipAgentHistoryText(message.text) }
+            : { role: 'assistant' as const, content: clipAgentHistoryText(message.text) },
         )
 
       const result = await completeAiAgentTurn({

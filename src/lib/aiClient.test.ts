@@ -78,6 +78,19 @@ describe('aiClient', () => {
     assert.match(prompt, /cello\.json/)
   })
 
+  it('truncates long cell context in the Agent system prompt', async () => {
+    const { buildCellAssistSystemPrompt } = await import('./aiClient.ts')
+    const prompt = buildCellAssistSystemPrompt({
+      cellName: 'Load',
+      language: 'R',
+      code: `x <- 1\n${'y <- 2\n'.repeat(400)}`,
+      explanation: `Purpose ${'detail '.repeat(200)}`,
+    })
+    assert.match(prompt, /…\(truncated\)/)
+    assert.equal(prompt.includes('y <- 2\n'.repeat(400)), false)
+    assert.ok(prompt.length < 4500)
+  })
+
   it('completeAiChatWithKey calls OpenAI-shaped endpoint', async () => {
     const { completeAiChatWithKey } = await import('./aiClient.ts')
     const originalFetch = globalThis.fetch

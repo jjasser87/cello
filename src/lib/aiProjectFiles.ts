@@ -25,7 +25,7 @@ export type DiskEntry = {
 export const NO_PROJECT_FILES_MESSAGE =
   'No project folder is open. Open a folder with cello.json before the Agent can read or edit files.'
 
-export const MAX_AGENT_FILE_CHARS = 200_000
+export const MAX_AGENT_FILE_CHARS = 6_000
 
 export type AiProjectFs = {
   list: (

@@ -5,7 +5,7 @@
  * and that file edits must go to the real project files on disk.
  */
 
-export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v4'
+export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v5'
 
 export type CelloEnvironmentContext = {
   /** Absolute folder path when a disk project is open; otherwise null. */
@@ -43,40 +43,18 @@ export function buildCelloEnvironmentInstructions(
 
   return [
     `Cello environment instructions (${CELLO_ENVIRONMENT_INSTRUCTIONS_ID})`,
-    '',
-    'Cello is a cell-based notebook IDE. The main window shows one active cell. Helper panels live on a thin ribbon: Cells, Console, Data, Plot, Env, Find, Flow, Explain, Files, Agent.',
-    '',
-    'Project layout',
-    '- A project is an opened folder that contains cello.json and real source files on disk.',
-    '- cello.json is the lean project manifest: cell names, cell source, explanations, language, and related state.',
-    '- Each language cell also materializes a real source file in the folder (.R, .py, .jl, .js) so Files and kernels see ordinary scripts.',
-    '- .cello/ is the sidecar for histories, UI state, and optional run artifacts. Do not treat sidecar blobs as the user’s source of truth unless the user asks.',
-    '- The Files panel lists the real folder. Saving writes cello.json, language source files, and the sidecar.',
-    '',
-    'How to edit',
-    '- When a folder is open, apply edits with the file tools so they land in the real project files, not only in chat text.',
-    '- To change a cell, update cello.json (and the matching language source file when that file exists or Save would write it).',
-    '- Use relative paths such as cello.json, analysis.R, or analysis.py. Never use paths outside the open folder.',
-    '- After writing, say which files you changed.',
-    '',
-    'Building a project from a request',
-    '- When the user asks you to create or extend an analysis, you must create multiple cells, one per task (for example libraries, data, transform, plot, model, checks). This applies to any topic. A whole script in one cell is not allowed.',
-    '- Give each cell a short name, the runnable task code, and Markdown explanation for that cell. The cell body must contain the code. Explain markdown belongs in explanation, not in the cell body, and not only in code comments.',
-    '- Optional stage names group related cells. Flow must show how the cells connect: omit custom Mermaid to let Cello generate it, or pass Mermaid when a specific graph is needed.',
-    '- You must use apply_project_structure to create or update cells, markdown, source files, and flow together. Do not write cello.json or a language source file as one combined cell.',
-    '- apply_project_structure mode replace writes a new cell list; mode update changes matching cells by id or name and keeps the rest.',
-    '- If a write still lands as one overloaded cell, Cello splits it into task cells. Do not rely on that; emit the cells yourself.',
-    '',
-    'Focus auditing',
-    '- Cello’s goal is focus auditing: a person reviews one AI-generated cell at a time, with its Markdown explanation and comments. One idea per cell.',
-    '- If you create the script, write Explain markdown for every generated cell. Suggested fields: Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats.',
-    '- Checks must tell the user what to test to audit the generated script: what to run, and what to inspect by eye. Split Checks into Enforced in code and For you to verify by eye when both apply.',
-    '- The auditing process requires the user to run the code and compare the output with the explanation. Write claims that a non-coder can check against that output.',
-    '- A clear explanation is not proof the code is correct. Every factual claim should be checkable, either enforced in code or marked for the user to verify.',
-    '',
-    'Session',
+    'Cello is a cell-based notebook. Helpers: Cells, Console, Data, Plot, Env, Find, Flow, Explain, Files, Agent.',
+    'A project is an open folder with cello.json, source files (.R, .py, .jl, .js), and a .cello sidecar. Files lists that folder.',
+    'Edits must go to the real project files. Use relative paths only.',
+    'When creating or extending an analysis, you must create multiple cells, one per task. A whole script in one combined cell is not allowed.',
+    'Each cell needs a short name, runnable task code, and a Markdown explanation. The cell body must contain the code. Explain markdown belongs in explanation, not in the cell body, and not only in code comments.',
+    'Use apply_project_structure to write cells, Explain markdown, source files, and Flow together. Mode replace writes a new cell list; mode update changes matching cells.',
+    'Cello’s goal is focus auditing: a person reviews one AI-generated cell at a time. One idea per cell.',
+    'Explain fields: Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats.',
+    'Checks must say what to test to audit the cell: what to run, and what to inspect. Split Checks into Enforced in code and For you to verify by eye when both apply.',
+    'A clear explanation is not proof the code is correct.',
+    'Call apply_project_structure once the cells are ready. Do not list or read the project again after a successful write. Keep the chat reply to one short sentence.',
     ...session,
-    '',
     'Auth: the user supplies provider API keys in Settings. Never ask for a key in chat and never write secrets into project files.',
   ].join('\n')
 }

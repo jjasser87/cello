@@ -35,7 +35,11 @@ export type AiChatResult =
 
 export type AiChatOptions = {
   tools?: readonly AiToolDefinition[]
+  timeoutMs?: number
+  signal?: AbortSignal
 }
+
+export const AI_CHAT_TIMEOUT_MESSAGE = 'Agent stopped: the turn timed out.'
 
 export const NO_KEY_MESSAGE =
   'No AI API key configured. Add an OpenAI or Anthropic key in Settings (Command Palette → Settings → AI providers).'
@@ -158,18 +162,54 @@ function parseOpenAiToolCalls(raw: unknown): AiToolCall[] {
   return out
 }
 
+function isAbortError(err: unknown): boolean {
+  return Boolean(err && typeof err === 'object' && 'name' in err && (err as { name?: string }).name === 'AbortError')
+}
+
+function timeoutChatResult(): AiChatResult {
+  return { ok: false, error: AI_CHAT_TIMEOUT_MESSAGE, code: 'network' }
+}
+
+function bindChatTimeout(
+  timeoutMs?: number,
+  signal?: AbortSignal,
+): { signal: AbortSignal; cancel: () => void } {
+  const controller = new AbortController()
+  const onAbort = () => controller.abort()
+  if (signal) {
+    if (signal.aborted) controller.abort()
+    else signal.addEventListener('abort', onAbort, { once: true })
+  }
+  const timer =
+    typeof timeoutMs === 'number' && timeoutMs > 0
+      ? setTimeout(() => controller.abort(), timeoutMs)
+      : null
+  if (typeof timeoutMs === 'number' && timeoutMs <= 0) controller.abort()
+  return {
+    signal: controller.signal,
+    cancel() {
+      if (timer) clearTimeout(timer)
+      signal?.removeEventListener('abort', onAbort)
+    },
+  }
+}
+
 async function chatOpenAi(
   apiKey: string,
   model: string,
   messages: AiChatMessage[],
   tools: readonly AiToolDefinition[],
+  timeoutMs?: number,
+  signal?: AbortSignal,
 ): Promise<AiChatResult> {
+  const bound = bindChatTimeout(timeoutMs, signal)
   let res: Response
   try {
     const body: Record<string, unknown> = {
       model,
       messages: openAiMessages(messages),
       temperature: 0.3,
+      max_tokens: tools.length ? 4096 : 1024,
     }
     if (tools.length) {
       body.tools = tools.map((tool) => ({
@@ -188,14 +228,18 @@ async function chatOpenAi(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: bound.signal,
     })
   } catch (err) {
+    bound.cancel()
+    if (isAbortError(err) || bound.signal.aborted) return timeoutChatResult()
     return {
       ok: false,
       error: `Network error calling OpenAI: ${err instanceof Error ? err.message : String(err)}`,
       code: 'network',
     }
   }
+  bound.cancel()
 
   const raw = (await res.json().catch(() => null)) as
     | {
@@ -296,8 +340,11 @@ async function chatAnthropic(
   model: string,
   messages: AiChatMessage[],
   tools: readonly AiToolDefinition[],
+  timeoutMs?: number,
+  signal?: AbortSignal,
 ): Promise<AiChatResult> {
   const { system, rest } = anthropicMessages(messages)
+  const bound = bindChatTimeout(timeoutMs, signal)
 
   let res: Response
   try {
@@ -322,14 +369,18 @@ async function chatAnthropic(
         'Content-Type': 'application/json',
       },
       body: JSON.stringify(body),
+      signal: bound.signal,
     })
   } catch (err) {
+    bound.cancel()
+    if (isAbortError(err) || bound.signal.aborted) return timeoutChatResult()
     return {
       ok: false,
       error: `Network error calling Anthropic: ${err instanceof Error ? err.message : String(err)}`,
       code: 'network',
     }
   }
+  bound.cancel()
 
   const raw = (await res.json().catch(() => null)) as
     | {
@@ -369,7 +420,11 @@ export async function completeAiChatWithKey(
   }
   const model = aiProviderDef(provider).defaultModel
   const tools = options?.tools ?? []
-  if (provider === 'openai') return chatOpenAi(apiKey, model, messages, tools)
-  if (provider === 'anthropic') return chatAnthropic(apiKey, model, messages, tools)
+  if (provider === 'openai') {
+    return chatOpenAi(apiKey, model, messages, tools, options?.timeoutMs, options?.signal)
+  }
+  if (provider === 'anthropic') {
+    return chatAnthropic(apiKey, model, messages, tools, options?.timeoutMs, options?.signal)
+  }
   return { ok: false, error: `Unsupported provider: ${provider}`, code: 'unknown' }
 }
