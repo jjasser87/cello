@@ -38,6 +38,10 @@ import {
 import { AI_FILE_TOOLS, executeAiFileTool, formatFileToolResult } from './aiFileTools.ts'
 import { defaultAiProjectFs, type AiProjectFs } from './aiProjectFiles.ts'
 import { normalizeOpenProjectStructure } from './aiNormalizeProjectCells.ts'
+import type { AiAgentProgress } from './aiAgentWorking.ts'
+
+export type { AiAgentProgress, AiAgentWorkingPhase } from './aiAgentWorking.ts'
+export { agentWorkingLabel } from './aiAgentWorking.ts'
 
 export type { AiChatMessage, AiChatResult, AiToolCall }
 
@@ -174,13 +178,20 @@ export async function completeAiAgentTurn(input: {
   project: CelloEnvironmentContext
   fs?: AiProjectFs
   provider?: AiProviderId | null
+  onProgress?: (progress: AiAgentProgress) => void
 }): Promise<AiAgentTurnResult> {
   const fs = input.fs ?? defaultAiProjectFs()
   const tools = AI_FILE_TOOLS
   const writes: string[] = []
   const messages: AiChatMessage[] = [...input.messages]
+  const report = (progress: AiAgentProgress) => {
+    input.onProgress?.(progress)
+  }
+
+  report({ phase: 'sent' })
 
   for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    report({ phase: 'thinking' })
     const result = await completeAiChatRound({
       provider: input.provider,
       messages,
@@ -205,6 +216,11 @@ export async function completeAiAgentTurn(input: {
       role: 'assistant',
       content: result.text,
       toolCalls,
+    })
+
+    report({
+      phase: 'tools',
+      toolNames: toolCalls.map((call) => call.name),
     })
 
     for (const call of toolCalls) {

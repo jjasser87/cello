@@ -183,6 +183,83 @@ describe('completeAiAgentTurn file tools', () => {
     }
   })
 
+  it('reports sent, thinking, and tools progress during a turn', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-progress-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'analysis.R'), 'x <- 1\n', 'utf8')
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async () => {
+      calls += 1
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_write',
+                      type: 'function',
+                      function: {
+                        name: 'write_project_file',
+                        arguments: JSON.stringify({
+                          path: 'analysis.R',
+                          contents: 'x <- 7\n',
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [{ message: { content: 'Wrote the file.' } }],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    const phases: string[] = []
+    try {
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          { role: 'user', content: 'Set analysis.R to x <- 7' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        fs: nodeFs(),
+        onProgress: (progress) => {
+          phases.push(
+            progress.phase === 'tools'
+              ? `tools:${(progress.toolNames ?? []).join(',')}`
+              : progress.phase,
+          )
+        },
+      })
+      assert.equal(result.ok, true)
+      assert.deepEqual(phases, [
+        'sent',
+        'thinking',
+        'tools:write_project_file',
+        'thinking',
+      ])
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it('refuses file writes from tools when no project folder is open', async () => {
     const { setAiKey } = await import('./aiSecrets.ts')
     const { completeAiAgentTurn } = await import('./aiClient.ts')

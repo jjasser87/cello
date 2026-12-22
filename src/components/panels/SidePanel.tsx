@@ -3,10 +3,12 @@ import { FlowGraphView } from '../FlowGraph'
 import { PanelExpandButton, PanelExpandOverlay } from '../PanelExpandOverlay'
 import {
   buildCellAssistSystemPrompt,
+  agentWorkingLabel,
   completeAiAgentTurn,
   listAiKeyStatus,
   NO_KEY_MESSAGE,
   resolveActiveAiProvider,
+  type AiAgentProgress,
   type AiChatMessage,
 } from '../../lib/aiClient.ts'
 import { aiProviderDef } from '../../lib/aiProviders.ts'
@@ -850,6 +852,7 @@ function AiPanel({ api }: SidePanelProps) {
   const { state, activeCell, refreshDiskFiles, reloadFolderProjectFromDisk } = api
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
+  const [working, setWorking] = useState<AiAgentProgress | null>(null)
   const [keyReady, setKeyReady] = useState(() => listAiKeyStatus().some((s) => s.configured))
   const [providerLabel, setProviderLabel] = useState<string | null>(() => {
     const id = resolveActiveAiProvider()
@@ -887,6 +890,7 @@ function AiPanel({ api }: SidePanelProps) {
     if (!trimmed || busy) return
 
     setBusy(true)
+    setWorking({ phase: 'sent' })
     setThread((prev) => [...prev, { role: 'user', text: trimmed }])
     setDraft('')
 
@@ -926,6 +930,7 @@ function AiPanel({ api }: SidePanelProps) {
           projectRoot: projectOpen ? state.projectRoot : null,
           filesSource: state.filesSource,
         },
+        onProgress: setWorking,
       })
 
       if (!result.ok) {
@@ -965,6 +970,7 @@ function AiPanel({ api }: SidePanelProps) {
       ])
     } finally {
       setBusy(false)
+      setWorking(null)
     }
   }
 
@@ -1000,6 +1006,12 @@ function AiPanel({ api }: SidePanelProps) {
             {message.text}
           </div>
         ))}
+        {busy && working ? (
+          <div className="ai-working" role="status" aria-live="polite">
+            <span className="status-dot status-running" aria-hidden="true" />
+            <span>{agentWorkingLabel(working)}</span>
+          </div>
+        ) : null}
       </div>
       <div className="ai-compose">
         <input
