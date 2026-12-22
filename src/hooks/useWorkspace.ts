@@ -1405,6 +1405,57 @@ export function useWorkspace() {
     return { ok: true }
   }, [refreshDiskFiles])
 
+  /**
+   * Re-read cello.json (and listing) after an Agent file edit so the editor
+   * matches disk. Keeps the current project root and kernel cwd.
+   */
+  const reloadFolderProjectFromDisk = useCallback(async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
+    const snapshot = stateRef.current
+    const root = snapshot.projectRoot
+    if (!root || snapshot.filesSource !== 'disk') {
+      return { ok: false, error: 'No folder project is open' }
+    }
+    const manifest = await readProjectText(joinProjectPath(root, MANIFEST_NAME))
+    if (!manifest.ok) {
+      return { ok: false, error: manifest.error }
+    }
+    const parsed = parseFolderManifest(manifest.text)
+    if (!parsed.ok) return parsed
+
+    const normalizedScriptPath = normalizeFolderScriptPath(
+      parsed.project.scriptPath,
+      parsed.project.language,
+    )
+    const asV1 = folderManifestAsV1({
+      ...parsed.project,
+      scriptPath: normalizedScriptPath,
+    })
+    const nextCells = buildFromProject(asV1, {
+      kernelStatus: snapshot.kernelStatus,
+      consoleLines: snapshot.consoleLines,
+      sidePanelOpen: snapshot.sidePanelOpen,
+    })
+    const activeCellId = nextCells.cells.some((cell) => cell.id === snapshot.activeCellId)
+      ? snapshot.activeCellId
+      : nextCells.activeCellId
+
+    setState((prev) => ({
+      ...prev,
+      cells: expandAncestors(nextCells.cells, activeCellId),
+      activeCellId,
+      language: parsed.project.language,
+      scriptPath: normalizedScriptPath,
+      meta: {
+        ...parsed.project.meta,
+        name: parsed.project.meta.name || prev.meta.name,
+      },
+    }))
+    await refreshDiskFiles()
+    return { ok: true }
+  }, [refreshDiskFiles])
+
   const setFlowMermaid = useCallback((flowMermaid: string | null) => {
     setState((prev) => (prev.flowMermaid === flowMermaid ? prev : { ...prev, flowMermaid }))
   }, [])
@@ -2656,6 +2707,7 @@ export function useWorkspace() {
     createFolderProject,
     saveFolderProject,
     refreshDiskFiles,
+    reloadFolderProjectFromDisk,
     setFlowMermaid,
     setHideSidecar,
     setSaveOutputs,

@@ -74,6 +74,8 @@ describe('aiClient', () => {
     assert.match(prompt, /read\.csv/)
     assert.match(prompt, /Load raw pay data/)
     assert.match(prompt, /\bdf\b/)
+    assert.match(prompt, /Cello environment instructions/)
+    assert.match(prompt, /cello\.json/)
   })
 
   it('completeAiChatWithKey calls OpenAI-shaped endpoint', async () => {

@@ -3,15 +3,19 @@
  */
 
 import type { AiProviderId } from './aiProviders.ts'
+import type { AiChatMessage, AiToolCall, AiToolDefinition } from './aiChatHttp.ts'
 import type { DiskEntry } from './projectFs.ts'
 
-export type DesktopAiChatMessage = {
-  role: 'system' | 'user' | 'assistant'
-  content: string
-}
+export type DesktopAiChatMessage = AiChatMessage
 
 export type DesktopAiChatResult =
-  | { ok: true; text: string; provider: AiProviderId; model: string }
+  | {
+      ok: true
+      text: string
+      toolCalls?: AiToolCall[]
+      provider: AiProviderId
+      model: string
+    }
   | {
       ok: false
       error: string
@@ -49,6 +53,7 @@ export type CelloDesktopApi = {
   aiChat?: (payload: {
     provider: string
     messages: DesktopAiChatMessage[]
+    tools?: AiToolDefinition[]
   }) => Promise<DesktopAiChatResult>
   minimize: () => Promise<unknown>
   maximizeToggle: () => Promise<unknown>

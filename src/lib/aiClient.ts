@@ -3,6 +3,9 @@
  *
  * Desktop: IPC to Electron main (safeStorage key + HTTPS from Node).
  * Web: localStorage key + fetch from the renderer (local-only; not for prod secrets).
+ *
+ * Agent turns include durable Cello environment instructions and, when a
+ * disk project folder is open, file tools that read and write real project files.
  */
 
 import {
@@ -10,7 +13,9 @@ import {
   noAiKeyError,
   NO_KEY_MESSAGE,
   type AiChatMessage,
+  type AiChatOptions,
   type AiChatResult,
+  type AiToolCall,
 } from './aiChatHttp.ts'
 import {
   aiProviderDef,
@@ -25,14 +30,34 @@ import {
 } from './aiSecrets.ts'
 import { getDesktopApi } from './desktop.ts'
 import { loadSettings } from './settings.ts'
+import {
+  buildCelloEnvironmentInstructions,
+  celloProjectFilesOpen,
+  type CelloEnvironmentContext,
+} from './aiEnvironmentInstructions.ts'
+import { AI_FILE_TOOLS, executeAiFileTool, formatFileToolResult } from './aiFileTools.ts'
+import { defaultAiProjectFs, type AiProjectFs } from './aiProjectFiles.ts'
 
-export type { AiChatMessage, AiChatResult }
+export type { AiChatMessage, AiChatResult, AiToolCall }
 
 export type AiChatRequest = {
   /** Override preferred provider; otherwise settings + first configured. */
   provider?: AiProviderId | null
   messages: AiChatMessage[]
+  tools?: AiChatOptions['tools']
 }
+
+export type AiAgentTurnResult =
+  | {
+      ok: true
+      text: string
+      provider: AiProviderId
+      model: string
+      writes: string[]
+    }
+  | { ok: false; error: string; code?: 'no_key' | 'network' | 'provider' | 'unknown' }
+
+const MAX_TOOL_ROUNDS = 8
 
 export function resolveActiveAiProvider(preferred?: AiProviderId | null): AiProviderId | null {
   const configured = configuredAiProviders()
@@ -47,13 +72,23 @@ export function buildCellAssistSystemPrompt(input: {
   code: string
   explanation?: string
   envNames?: string[]
+  projectRoot?: string | null
+  filesSource?: 'disk' | 'virtual'
 }): string {
   const env = input.envNames?.length ? input.envNames.join(', ') : '(empty)'
   const explain = input.explanation?.trim() || '(none)'
   const code = input.code.length > 6000 ? `${input.code.slice(0, 6000)}\n…(truncated)` : input.code
+  const project: CelloEnvironmentContext = {
+    projectRoot: input.projectRoot ?? null,
+    filesSource: input.filesSource ?? 'virtual',
+  }
   return [
+    buildCelloEnvironmentInstructions(project),
+    '',
     'You are Cello’s Agent helper inside a cell-based notebook IDE.',
-    'Suggest clearly; never claim you silently edited code.',
+    celloProjectFilesOpen(project)
+      ? 'When the user asks for a change, write it to the real project files with the file tools.'
+      : 'No project folder is open — do not invent or edit files.',
     'Keep answers concise and practical.',
     '',
     `Active cell: ${input.cellName}`,
@@ -69,7 +104,7 @@ export function buildCellAssistSystemPrompt(input: {
 
 export { completeAiChatWithKey, NO_KEY_MESSAGE }
 
-export async function completeAiChat(request: AiChatRequest): Promise<AiChatResult> {
+async function completeAiChatRound(request: AiChatRequest): Promise<AiChatResult> {
   if (!request.messages.length) {
     return { ok: false, error: 'No messages to send', code: 'unknown' }
   }
@@ -83,11 +118,14 @@ export async function completeAiChat(request: AiChatRequest): Promise<AiChatResu
       const result = await desktop.aiChat({
         provider,
         messages: request.messages,
+        tools: request.tools ? [...request.tools] : undefined,
       })
       if (result && typeof result === 'object' && result.ok === true && typeof result.text === 'string') {
+        const toolCalls = Array.isArray(result.toolCalls) ? result.toolCalls : undefined
         return {
           ok: true,
           text: result.text,
+          ...(toolCalls?.length ? { toolCalls } : {}),
           provider: isAiProviderId(result.provider) ? result.provider : provider,
           model:
             typeof result.model === 'string'
@@ -119,7 +157,70 @@ export async function completeAiChat(request: AiChatRequest): Promise<AiChatResu
 
   const apiKey = readWebAiKey(provider)
   if (!apiKey) return noAiKeyError()
-  return completeAiChatWithKey(provider, apiKey, request.messages)
+  return completeAiChatWithKey(provider, apiKey, request.messages, { tools: request.tools })
+}
+
+export async function completeAiChat(request: AiChatRequest): Promise<AiChatResult> {
+  return completeAiChatRound(request)
+}
+
+/**
+ * One Agent user turn: environment instructions are already in the system
+ * message. File tools run locally against the open project folder.
+ */
+export async function completeAiAgentTurn(input: {
+  messages: AiChatMessage[]
+  project: CelloEnvironmentContext
+  fs?: AiProjectFs
+  provider?: AiProviderId | null
+}): Promise<AiAgentTurnResult> {
+  const fs = input.fs ?? defaultAiProjectFs()
+  const tools = AI_FILE_TOOLS
+  const writes: string[] = []
+  const messages: AiChatMessage[] = [...input.messages]
+
+  for (let round = 0; round < MAX_TOOL_ROUNDS; round++) {
+    const result = await completeAiChatRound({
+      provider: input.provider,
+      messages,
+      tools,
+    })
+    if (!result.ok) return result
+
+    const toolCalls = result.toolCalls ?? []
+    if (!toolCalls.length) {
+      return {
+        ok: true,
+        text: result.text,
+        provider: result.provider,
+        model: result.model,
+        writes,
+      }
+    }
+
+    messages.push({
+      role: 'assistant',
+      content: result.text,
+      toolCalls,
+    })
+
+    for (const call of toolCalls) {
+      const executed = await executeAiFileTool(call, input.project, fs)
+      if (executed.ok && executed.wrote) writes.push(executed.wrote)
+      messages.push({
+        role: 'tool',
+        toolCallId: call.id,
+        name: call.name,
+        content: formatFileToolResult(executed),
+      })
+    }
+  }
+
+  return {
+    ok: false,
+    error: 'Agent stopped after too many file-tool rounds',
+    code: 'unknown',
+  }
 }
 
 export { listAiKeyStatus }

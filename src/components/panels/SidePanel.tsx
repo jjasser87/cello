@@ -3,10 +3,11 @@ import { FlowGraphView } from '../FlowGraph'
 import { PanelExpandButton, PanelExpandOverlay } from '../PanelExpandOverlay'
 import {
   buildCellAssistSystemPrompt,
-  completeAiChat,
+  completeAiAgentTurn,
   listAiKeyStatus,
   NO_KEY_MESSAGE,
   resolveActiveAiProvider,
+  type AiChatMessage,
 } from '../../lib/aiClient.ts'
 import { aiProviderDef } from '../../lib/aiProviders.ts'
 import {
@@ -181,7 +182,10 @@ function PanelHeader({
     structure: { title: 'Script flow', blurb: 'Mermaid graph of how cells connect — Edit to customize.' },
     console: { title: 'Console', blurb: 'Output for the selected cell — history at the bottom.' },
     find: { title: 'Find', blurb: 'Search names, code, and explanations across cells.' },
-    ai: { title: 'Agent', blurb: 'Suggests — never silent rewrites.' },
+    ai: {
+      title: 'Agent',
+      blurb: 'Reads and edits the open project folder. Needs a folder project.',
+    },
   }
   const copy = titles[panel]
   return (
@@ -843,7 +847,7 @@ function StructurePanel({ api }: SidePanelProps) {
 }
 
 function AiPanel({ api }: SidePanelProps) {
-  const { state, activeCell } = api
+  const { state, activeCell, refreshDiskFiles, reloadFolderProjectFromDisk } = api
   const [draft, setDraft] = useState('')
   const [busy, setBusy] = useState(false)
   const [keyReady, setKeyReady] = useState(() => listAiKeyStatus().some((s) => s.configured))
@@ -851,10 +855,13 @@ function AiPanel({ api }: SidePanelProps) {
     const id = resolveActiveAiProvider()
     return id ? aiProviderDef(id).label : null
   })
+  const projectOpen = Boolean(state.projectRoot) && state.filesSource === 'disk'
   const [thread, setThread] = useState<{ role: 'user' | 'agent'; text: string }[]>([
     {
       role: 'agent',
-      text: 'Ask about the active cell, or use Explain cell. Suggestions only — nothing is applied silently.',
+      text: projectOpen
+        ? 'Ask about this project. I can read its files and write edits to the real folder.'
+        : 'Open a folder project so I can read and edit real files. Without a folder I will not invent or edit files.',
     },
   ])
 
@@ -896,13 +903,29 @@ function AiPanel({ api }: SidePanelProps) {
         code: activeCell.code,
         explanation: activeCell.explanation,
         envNames: state.env.map((item) => item.name),
+        projectRoot: projectOpen ? state.projectRoot : null,
+        filesSource: state.filesSource,
       })
 
-      const result = await completeAiChat({
+      const history: AiChatMessage[] = thread
+        .filter((message) => message.role === 'user' || message.role === 'agent')
+        .slice(1)
+        .map((message) =>
+          message.role === 'user'
+            ? { role: 'user' as const, content: message.text }
+            : { role: 'assistant' as const, content: message.text },
+        )
+
+      const result = await completeAiAgentTurn({
         messages: [
           { role: 'system', content: system },
+          ...history,
           { role: 'user', content: trimmed },
         ],
+        project: {
+          projectRoot: projectOpen ? state.projectRoot : null,
+          filesSource: state.filesSource,
+        },
       })
 
       if (!result.ok) {
@@ -911,9 +934,20 @@ function AiPanel({ api }: SidePanelProps) {
         return
       }
 
+      if (result.writes.length) {
+        if (result.writes.some((path) => path === 'cello.json' || path.endsWith('/cello.json'))) {
+          await reloadFolderProjectFromDisk()
+        } else {
+          await refreshDiskFiles()
+        }
+      }
+
       setKeyReady(true)
       setProviderLabel(aiProviderDef(result.provider).label)
-      setThread((prev) => [...prev, { role: 'agent', text: result.text }])
+      const writeNote = result.writes.length
+        ? `\n\nWrote: ${result.writes.join(', ')}`
+        : ''
+      setThread((prev) => [...prev, { role: 'agent', text: `${result.text}${writeNote}`.trim() }])
     } catch (err) {
       setThread((prev) => [
         ...prev,
@@ -933,6 +967,11 @@ function AiPanel({ api }: SidePanelProps) {
         {keyReady
           ? `Using ${providerLabel ?? 'configured provider'} · Settings → AI providers`
           : 'No API key · open Settings (⌘/Ctrl+Shift+P) → AI providers'}
+      </p>
+      <p className={`muted small ai-key-status${projectOpen ? '' : ' is-warn'}`}>
+        {projectOpen
+          ? `Project folder open · Agent can read and edit files`
+          : 'No folder open · Agent cannot read or edit files'}
       </p>
       <div className="ai-quick">
         <button
