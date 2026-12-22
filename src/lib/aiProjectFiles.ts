@@ -33,7 +33,7 @@ export type AiProjectFs = {
 }
 
 export type AiFileToolResult =
-  | { ok: true; output: string; wrote?: string }
+  | { ok: true; output: string; wrote?: string; wroteFiles?: string[] }
   | { ok: false; error: string }
 
 function joinProjectPath(root: string, relative: string): string {

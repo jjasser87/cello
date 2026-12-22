@@ -22,6 +22,10 @@ describe('Cello environment instructions', () => {
     assert.match(text, /real project files/)
     assert.match(text, /\/tmp\/demo-project/)
     assert.match(text, /full access/)
+    assert.match(text, /one per task/)
+    assert.match(text, /Markdown explanation/)
+    assert.match(text, /apply_project_structure/)
+    assert.match(text, /Flow/)
   })
 
   it('forbids inventing files when no folder is open', () => {
@@ -48,6 +52,7 @@ describe('Cello environment instructions', () => {
     assert.match(prompt, /Cello environment instructions/)
     assert.match(prompt, /cello\.json/)
     assert.match(prompt, /\.R/)
-    assert.match(prompt, /write it to the real project files/)
+    assert.match(prompt, /Split multi-step work into cells/)
+    assert.match(prompt, /apply_project_structure/)
   })
 })

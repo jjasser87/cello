@@ -118,7 +118,7 @@ describe('completeAiAgentTurn file tools', () => {
         tools?: unknown[]
         messages?: { role?: string; content?: string }[]
       }
-      assert.ok(Array.isArray(body.tools) && body.tools.length >= 3)
+      assert.ok(Array.isArray(body.tools) && body.tools.length >= 4)
       const system = body.messages?.find((m) => m.role === 'system')?.content ?? ''
       assert.match(system, /Cello environment instructions/)
       if (calls === 1) {

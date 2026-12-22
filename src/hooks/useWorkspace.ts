@@ -1441,6 +1441,13 @@ export function useWorkspace() {
       ? snapshot.activeCellId
       : nextCells.activeCellId
 
+    const uiFile = await readProjectText(sidecarAbsolute(root, UI_FILE))
+    const sidecarUi = mergeParsedSidecar({
+      historyText: null,
+      uiText: uiFile.ok ? uiFile.text : null,
+      artifactsText: null,
+    }).ui
+
     setState((prev) => ({
       ...prev,
       cells: expandAncestors(nextCells.cells, activeCellId),
@@ -1451,6 +1458,8 @@ export function useWorkspace() {
         ...parsed.project.meta,
         name: parsed.project.meta.name || prev.meta.name,
       },
+      flowMermaid:
+        typeof sidecarUi.flowMermaid === 'string' ? sidecarUi.flowMermaid : prev.flowMermaid,
     }))
     await refreshDiskFiles()
     return { ok: true }

@@ -5,7 +5,7 @@
  * and that file edits must go to the real project files on disk.
  */
 
-export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v1'
+export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v2'
 
 export type CelloEnvironmentContext = {
   /** Absolute folder path when a disk project is open; otherwise null. */
@@ -58,6 +58,13 @@ export function buildCelloEnvironmentInstructions(
     '- To change a cell, update cello.json (and the matching language source file when that file exists or Save would write it).',
     '- Use relative paths such as cello.json, analysis.R, or analysis.py. Never use paths outside the open folder.',
     '- After writing, say which files you changed.',
+    '',
+    'Building a project from a request',
+    '- When the user asks you to create or extend an analysis, split the work into multiple cells, one per task (for example libraries, data, transform, plot, model, checks). Do this for any topic; do not keep the whole script in one cell.',
+    '- Give each cell a short name, the code for that task, and Markdown explanation for that cell (purpose, inputs, outputs, and notes).',
+    '- Optional stage names group related cells. Flow should show how the cells connect: omit custom Mermaid to let Cello generate it, or pass Mermaid when a specific graph is needed.',
+    '- Prefer apply_project_structure to create or update cells, markdown, source files, and flow together. Use the file tools for other files in the folder.',
+    '- apply_project_structure mode replace writes a new cell list; mode update changes matching cells by id or name and keeps the rest.',
     '',
     'Session',
     ...session,

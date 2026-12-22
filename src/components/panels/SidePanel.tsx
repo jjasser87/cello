@@ -935,7 +935,14 @@ function AiPanel({ api }: SidePanelProps) {
       }
 
       if (result.writes.length) {
-        if (result.writes.some((path) => path === 'cello.json' || path.endsWith('/cello.json'))) {
+        if (
+          result.writes.some(
+            (path) =>
+              path === 'cello.json' ||
+              path.endsWith('/cello.json') ||
+              path === '.cello/ui.json',
+          )
+        ) {
           await reloadFolderProjectFromDisk()
         } else {
           await refreshDiskFiles()

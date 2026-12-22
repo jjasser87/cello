@@ -87,7 +87,7 @@ export function buildCellAssistSystemPrompt(input: {
     '',
     'You are Cello’s Agent helper inside a cell-based notebook IDE.',
     celloProjectFilesOpen(project)
-      ? 'When the user asks for a change, write it to the real project files with the file tools.'
+      ? 'When the user asks for a change, write it to the real project files. Split multi-step work into cells with apply_project_structure.'
       : 'No project folder is open — do not invent or edit files.',
     'Keep answers concise and practical.',
     '',
@@ -206,7 +206,10 @@ export async function completeAiAgentTurn(input: {
 
     for (const call of toolCalls) {
       const executed = await executeAiFileTool(call, input.project, fs)
-      if (executed.ok && executed.wrote) writes.push(executed.wrote)
+      if (executed.ok) {
+        if (executed.wroteFiles?.length) writes.push(...executed.wroteFiles)
+        else if (executed.wrote) writes.push(executed.wrote)
+      }
       messages.push({
         role: 'tool',
         toolCallId: call.id,

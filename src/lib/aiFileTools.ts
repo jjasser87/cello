@@ -11,6 +11,7 @@ import {
   type AiProjectFs,
   defaultAiProjectFs,
 } from './aiProjectFiles.ts'
+import { applyProjectStructure } from './aiProjectStructure.ts'
 import type { AiToolCall, AiToolDefinition } from './aiChatHttp.ts'
 
 export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
@@ -60,6 +61,47 @@ export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
       additionalProperties: false,
     },
   },
+  {
+    name: 'apply_project_structure',
+    description:
+      'Create or update the open Cello project as multiple cells. Each cell needs a name, code, and Markdown explanation. Writes cello.json, language source files, and Flow. Use mode replace to create a new cell list, or update to change cells by id or name. Fails if no folder is open.',
+    parameters: {
+      type: 'object',
+      properties: {
+        mode: {
+          type: 'string',
+          enum: ['replace', 'update'],
+          description: 'replace writes a new cell list; update merges by id or name',
+        },
+        language: {
+          type: 'string',
+          enum: ['r', 'python', 'julia', 'javascript'],
+        },
+        cells: {
+          type: 'array',
+          description: 'One cell per task',
+          items: {
+            type: 'object',
+            properties: {
+              id: { type: 'string' },
+              name: { type: 'string' },
+              code: { type: 'string' },
+              explanation: { type: 'string', description: 'Markdown for this cell' },
+              language: { type: 'string' },
+              stage: { type: 'string', description: 'Optional group/stage name' },
+            },
+            required: ['name', 'code'],
+          },
+        },
+        flowMermaid: {
+          type: 'string',
+          description: 'Optional custom Flow Mermaid. Omit to auto-generate from the cells.',
+        },
+      },
+      required: ['cells'],
+      additionalProperties: false,
+    },
+  },
 ]
 
 function parseToolArgs(raw: string): Record<string, unknown> {
@@ -94,6 +136,9 @@ export async function executeAiFileTool(
   }
   if (call.name === 'write_project_file') {
     return writeAgentProjectFile(ctx, args.path, args.contents, fs)
+  }
+  if (call.name === 'apply_project_structure') {
+    return applyProjectStructure(ctx, args, fs)
   }
   return { ok: false, error: `Unknown tool: ${call.name}` }
 }
