@@ -1,5 +1,6 @@
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
+import { existsSync, statSync, unlinkSync } from 'node:fs'
 import { createInterface } from 'node:readline'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
@@ -91,7 +92,9 @@ describe('native R plot capture', () => {
     t.after(() => client.stop())
 
     await client.reset()
-    const result = await client.eval('plot(1:10, 1:10)\n42', 'cell_simple')
+    const pdfPath = path.join(ROOT, 'Rplots.pdf')
+    const pdfBefore = existsSync(pdfPath) ? statSync(pdfPath).mtimeMs : null
+    const result = await client.eval('plot(1:10)\n42', 'cell_simple')
     assert.equal(result.error, undefined)
     assert.ok(result.plot, 'expected native plot payload')
     assert.equal(result.plot?.kind, 'image')
@@ -100,6 +103,17 @@ describe('native R plot capture', () => {
       'expected PNG data URL',
     )
     assert.equal(result.plot?.cellId, 'cell_simple')
+    // Failed cairo PNG must not fall through to the default pdf device.
+    if (pdfBefore == null) {
+      assert.equal(existsSync(pdfPath), false, 'plot() must not write Rplots.pdf')
+    } else {
+      assert.equal(
+        statSync(pdfPath).mtimeMs,
+        pdfBefore,
+        'plot() must not refresh Rplots.pdf',
+      )
+    }
+    if (existsSync(pdfPath) && pdfBefore == null) unlinkSync(pdfPath)
   })
 
   it('captures multi-layer calibration-style plots (demo cell 5.1 shape)', async (t) => {

@@ -324,7 +324,7 @@ Open **Explain** from the ribbon (`Ex`), the ¶ toolbar icon, or the command pal
 - Browser / Electron UI talks to `/api/kernel/*` when language is R.
 - `server/rKernelHost.ts` owns one `Rscript` child running `kernel/r/worker.R` — Vite plugin in `npm run dev`, Electron main in `npm run desktop`.
 - The worker keeps a shared `.GlobalEnv`, streams printed output into Console, and returns Env / Plot / Data payloads as JSON.
-- During each eval the worker opens a temporary PNG device (cairo when available) and, if `plot.new` / `grid.newpage` fire, returns `kind: "image"` with a `data:image/png;base64,…` payload for the Plot panel.
+- During each eval the worker opens a temporary PNG device (cairo when it actually opens; otherwise the platform PNG device, such as quartz on macOS) and, if `plot.new` / `grid.newpage` fire, returns `kind: "image"` with a `data:image/png;base64,…` payload for the Plot panel.
 - After each eval, if `cello.table` was not called, the worker auto-captures a visible or newly assigned `data.frame` / tibble / `matrix` into the Data payload for that cell.
 
 See the project note at `docs/r-kernel-v1.md` in the Cello agent store for the v1 plan and deferred items.
