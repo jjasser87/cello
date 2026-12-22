@@ -10,6 +10,7 @@
 import { celloProjectFilesOpen, type CelloEnvironmentContext } from './aiEnvironmentInstructions.ts'
 import type { AiProjectFs } from './aiProjectFiles.ts'
 import { normalizeCellHierarchy, withCellKindDefaults } from './cellGroups.ts'
+import { completeAuditExplanation } from './aiAuditExplanation.ts'
 import { linkedExplanationCodeHash } from './explanation.ts'
 import {
   MANIFEST_NAME,
@@ -107,10 +108,8 @@ function markdownFromCollected(lines: string[], fallbackName: string): string {
 }
 
 function cellExplanation(name: string, overview: string, first: boolean): string {
-  if (first && overview.trim()) {
-    return `${overview.trim()}\n\n## This cell\n\n${name}\n`
-  }
-  return `## Purpose\n\n${name}\n`
+  const seed = first && overview.trim() ? `${overview.trim()}\n\n## This cell\n\n${name}` : ''
+  return completeAuditExplanation(name, seed)
 }
 
 function hasExecutableCode(code: string): boolean {

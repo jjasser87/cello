@@ -5,7 +5,7 @@
  * and that file edits must go to the real project files on disk.
  */
 
-export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v3'
+export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v4'
 
 export type CelloEnvironmentContext = {
   /** Absolute folder path when a disk project is open; otherwise null. */
@@ -61,11 +61,18 @@ export function buildCelloEnvironmentInstructions(
     '',
     'Building a project from a request',
     '- When the user asks you to create or extend an analysis, you must create multiple cells, one per task (for example libraries, data, transform, plot, model, checks). This applies to any topic. A whole script in one cell is not allowed.',
-    '- Give each cell a short name, the code for that task, and Markdown explanation for that cell (purpose, inputs, outputs, and notes). Do not paste the Markdown into the cell source.',
+    '- Give each cell a short name, the code for that task, and Markdown explanation for that cell. Do not paste the Markdown into the cell source, and do not put the explanation only in code comments.',
     '- Optional stage names group related cells. Flow must show how the cells connect: omit custom Mermaid to let Cello generate it, or pass Mermaid when a specific graph is needed.',
     '- You must use apply_project_structure to create or update cells, markdown, source files, and flow together. Do not write cello.json or a language source file as one combined cell.',
     '- apply_project_structure mode replace writes a new cell list; mode update changes matching cells by id or name and keeps the rest.',
     '- If a write still lands as one overloaded cell, Cello splits it into task cells. Do not rely on that; emit the cells yourself.',
+    '',
+    'Focus auditing',
+    '- Cello’s goal is focus auditing: a person reviews one AI-generated cell at a time, with its Markdown explanation and comments. One idea per cell.',
+    '- If you create the script, write Explain markdown for every generated cell. Suggested fields: Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats.',
+    '- Checks must tell the user what to test to audit the generated script: what to run, and what to inspect by eye. Split Checks into Enforced in code and For you to verify by eye when both apply.',
+    '- The auditing process requires the user to run the code and compare the output with the explanation. Write claims that a non-coder can check against that output.',
+    '- A clear explanation is not proof the code is correct. Every factual claim should be checkable, either enforced in code or marked for the user to verify.',
     '',
     'Session',
     ...session,

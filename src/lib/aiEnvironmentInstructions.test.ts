@@ -28,6 +28,15 @@ describe('Cello environment instructions', () => {
     assert.match(text, /Flow/)
     assert.match(text, /must create multiple cells/)
     assert.match(text, /one combined cell/)
+    assert.match(text, /focus auditing/)
+    assert.match(text, /one AI-generated cell at a time/)
+    assert.match(text, /One idea per cell/)
+    assert.match(text, /Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats/)
+    assert.match(text, /what to test to audit/)
+    assert.match(text, /Enforced in code/)
+    assert.match(text, /verify by eye/)
+    assert.match(text, /not proof the code is correct/)
+    assert.match(text, /do not put the explanation only in code comments/)
   })
 
   it('forbids inventing files when no folder is open', () => {
@@ -56,5 +65,6 @@ describe('Cello environment instructions', () => {
     assert.match(prompt, /\.R/)
     assert.match(prompt, /must become multiple cells/)
     assert.match(prompt, /apply_project_structure/)
+    assert.match(prompt, /Checks the user can run or inspect/)
   })
 })

@@ -141,8 +141,12 @@ async function assertMultiCellProject(root: string): Promise<void> {
     'the one-cell t_test_explanation dump must not survive',
   )
   for (const cell of cells) {
-    assert.match(cell.explanation ?? '', /## /)
+    const explanation = cell.explanation ?? ''
+    assert.match(explanation, /## Purpose/)
+    assert.match(explanation, /## Checks/)
+    assert.match(explanation, /Enforced in code|verify by eye|Run the cell|Run this cell/)
     assert.equal(cell.code.includes('## Purpose'), false)
+    assert.equal(cell.code.includes('## Checks'), false)
   }
   const script = await readFile(path.join(root, 'analysis.R'), 'utf8')
   assert.ok(sourceCellMarkerCount(script) >= 3, 'analysis.R must have one # %% marker per task cell')
@@ -247,6 +251,11 @@ describe('one-cell Agent dump cannot survive', () => {
     const names = manifest.project.cells.filter((cell) => cell.kind !== 'group').map((cell) => cell.name)
     assert.ok(names.length >= 3, `expected task cells, got ${names.join(', ')}`)
     assert.equal(names.includes('analysis'), false)
+    for (const cell of manifest.project.cells) {
+      if (cell.kind === 'group') continue
+      assert.match(cell.explanation ?? '', /## Checks/)
+      assert.match(cell.explanation ?? '', /Run this cell|Run the cell/)
+    }
     const script = await readFile(path.join(root, 'analysis.R'), 'utf8')
     assert.ok(sourceCellMarkerCount(script) >= 3)
     assert.match(script, /library\(ggplot2\)/)

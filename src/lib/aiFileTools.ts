@@ -64,7 +64,7 @@ export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
   {
     name: 'apply_project_structure',
     description:
-      'Create or update the open Cello project as multiple cells. Each cell needs a name, code, and Markdown explanation. Writes cello.json, language source files, and Flow. Use mode replace to create a new cell list, or update to change cells by id or name. Fails if no folder is open.',
+      'Create or update the open Cello project as multiple cells. Each cell needs a name, code, and Explain markdown with Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, and Caveats. Checks must say what the user should run or inspect. Writes cello.json, language source files, and Flow. Use mode replace to create a new cell list, or update to change cells by id or name. Fails if no folder is open.',
     parameters: {
       type: 'object',
       properties: {
@@ -86,7 +86,11 @@ export const AI_FILE_TOOLS: readonly AiToolDefinition[] = [
               id: { type: 'string' },
               name: { type: 'string' },
               code: { type: 'string' },
-              explanation: { type: 'string', description: 'Markdown for this cell' },
+              explanation: {
+                type: 'string',
+                description:
+                  'Explain markdown for this cell: Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats. Checks tell the user what to run or inspect.',
+              },
               language: { type: 'string' },
               stage: { type: 'string', description: 'Optional group/stage name' },
             },

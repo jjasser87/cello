@@ -88,7 +88,7 @@ export function buildCellAssistSystemPrompt(input: {
     '',
     'You are Cello’s Agent helper inside a cell-based notebook IDE.',
     celloProjectFilesOpen(project)
-      ? 'When the user asks for a change, write it to the real project files. A multi-step request must become multiple cells via apply_project_structure, never one combined cell.'
+      ? 'When the user asks for a change, write it to the real project files. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs Explain markdown, including Checks the user can run or inspect.'
       : 'No project folder is open — do not invent or edit files.',
     'Keep answers concise and practical.',
     '',

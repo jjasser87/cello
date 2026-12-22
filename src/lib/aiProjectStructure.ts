@@ -32,6 +32,7 @@ import { buildFlowGraph } from './flowGraph.ts'
 import type { Cell, KernelLanguage } from '../types.ts'
 import type { PersistedCell } from './projectFile.ts'
 import { expandOverloadedCells } from './aiNormalizeProjectCells.ts'
+import { completeAuditExplanation } from './aiAuditExplanation.ts'
 
 const LANGUAGES: readonly KernelLanguage[] = ['r', 'python', 'julia', 'javascript']
 
@@ -138,8 +139,7 @@ function liveCell(partial: {
 }
 
 function defaultExplanation(name: string, explanation?: string): string {
-  if (explanation && explanation.trim()) return explanation
-  return `## Purpose\n\n${name}\n`
+  return completeAuditExplanation(name, explanation)
 }
 
 function buildCellsFromInput(

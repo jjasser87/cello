@@ -106,6 +106,9 @@ describe('apply_project_structure', () => {
     for (const cell of manifest.project.cells) {
       if (cell.kind === 'group') continue
       assert.match(cell.explanation ?? '', /## Purpose/)
+      assert.match(cell.explanation ?? '', /## Checks/)
+      assert.match(cell.explanation ?? '', /## Caveats/)
+      assert.match(cell.explanation ?? '', /Run this cell|verify by eye/)
     }
 
     const script = await readFile(path.join(root, 'analysis.R'), 'utf8')
