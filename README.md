@@ -174,7 +174,7 @@ npm run desktop
 
 That builds the Vite UI into `dist/`, then launches Electron. `npm run desktop` (and `desktop:app`) first run `desktop:install`, which downloads Electron’s binary if `path.txt` / `dist/` are missing.
 
-**macOS Dock icon (dev):** `BrowserWindow({ icon })` is ignored on macOS. The main process calls `app.dock.setIcon` with `build/icon.icns` (Notion Cello mark) so `npm run desktop` / `desktop:app` show the logo in the Dock without packaging. Quit and relaunch after pulling this change — no icon-cache clear needed for the running Dock tile.
+**macOS Dock icon (dev):** `BrowserWindow({ icon })` is ignored on macOS. The main process calls `app.dock.setIcon` with `build/icon.icns` (Notion Cello mark in the standard macOS squircle) so `npm run desktop` / `desktop:app` show the rounded logo in the Dock without packaging. Quit and relaunch after pulling this change — no icon-cache clear needed for the running Dock tile.
 
 The Electron main process starts a **loopback-only** HTTP host that:
 
@@ -270,7 +270,7 @@ npx electron-builder --win zip --x64        # release/Cello-*.zip (unpacked dir)
 
 **Windows packaged app / installer icon:** `build/icon.ico` (multi-size 16–256, from the same Notion Cello mark as `build/icon.png`) is wired via `electron-builder.yml` → `win.icon` plus NSIS `installerIcon` / `uninstallerIcon` / `installerHeaderIcon`. Resource editing stays on (`signExecutable: false` only skips code signing) so the Cello logo lands on `Cello.exe`, Setup.exe, Start Menu / desktop shortcuts, and the taskbar. Unpackaged `npm run desktop` uses `BrowserWindow({ icon })` from `build/icon.ico`. Rebuild the Windows installer on a Windows machine (JJ-Acer / CI) after pulling — do not expect a Linux cloud VM to prove the `.exe` icon.
 
-**macOS packaged app / Finder icon:** `build/icon.icns` (and `build/icon.png`) are the official Cello mark from the Notion project page. `electron-builder.yml` → `mac.icon` embeds the `.icns` into the `.app` bundle. Package on a Mac with:
+**macOS packaged app / Finder icon:** `build/icon.icns` is the official Cello mark with the standard macOS squircle (curved corners, transparent margins) so the Dock tile matches other Mac apps. `build/icon.png` stays the square master used for Windows/Linux. `electron-builder.yml` → `mac.icon` embeds the `.icns` into the `.app` bundle. Packaged launches keep that bundle icon (runtime `dock.setIcon` is unpackaged-only). Rebuild `icon-mac.png` / `icon.icns` from the square master with `python3 scripts/make-mac-icon.py` (Pillow). Package on a Mac with:
 
 ```bash
 npm ci

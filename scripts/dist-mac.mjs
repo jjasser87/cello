@@ -6,8 +6,10 @@
  * Snapshot + restore package.json so a failed/partial run cannot leave a
  * dirty main field behind (same pattern as dist-win.mjs).
  *
- * Must run on macOS for native signing/notarization paths; icon.icns is
- * embedded into the .app from build/icon.icns (electron-builder.yml mac.icon).
+ * Must run on macOS for native signing/notarization paths; the squircle
+ * icon.icns is embedded into the .app from build/icon.icns
+ * (electron-builder.yml mac.icon). Regenerate that asset with
+ * `python3 scripts/make-mac-icon.py` after changing build/icon.png.
  *
  * Usage: node scripts/dist-mac.mjs [extra electron-builder args…]
  */

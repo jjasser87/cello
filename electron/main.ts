@@ -934,12 +934,13 @@ function registerProjectIpc() {
  * App / window icon candidates.
  *
  * - Dev (`npm run desktop`): prefer platform-native build icons (Notion mark).
- * - Packaged: `build/` is not shipped; fall back to `dist/cello-logo.png` (Vite copies
- *   `public/`). Packaged Windows/mac also get the mark from electron-builder
- *   `win.icon` / `mac.icon` baked into the exe / `.app` — runtime setIcon still helps
- *   unpackaged runs and window chrome.
+ *   macOS uses the squircle `icon.icns` / `icon-mac.png`, not the square master.
+ * - Packaged: `build/` is not shipped; Windows/Linux fall back to `dist/cello-logo.png`
+ *   (Vite copies `public/`). Packaged Windows/mac also get the mark from electron-builder
+ *   `win.icon` / `mac.icon` baked into the exe / `.app`.
  *
  * BrowserWindow `icon` is ignored on macOS; Dock needs `app.dock.setIcon`.
+ * Packaged macOS skips setIcon so the bundle `.icns` (squircle) stays on the Dock.
  * Load via buffer so asar-packaged `dist/` paths work with `nativeImage`.
  */
 async function resolveAppIconImage(): Promise<NativeImage | undefined> {
@@ -947,9 +948,7 @@ async function resolveAppIconImage(): Promise<NativeImage | undefined> {
     process.platform === 'darwin'
       ? [
           path.join(appRoot(), 'build', 'icon.icns'),
-          path.join(appRoot(), 'build', 'icon.png'),
-          path.join(distDir(), 'cello-logo.png'),
-          path.join(appRoot(), 'public', 'cello-logo.png'),
+          path.join(appRoot(), 'build', 'icon-mac.png'),
         ]
       : process.platform === 'win32'
         ? [
@@ -981,9 +980,14 @@ async function resolveAppIconImage(): Promise<NativeImage | undefined> {
   return undefined
 }
 
-/** macOS Dock: BrowserWindow `icon` does not apply; set explicitly when available. */
+/**
+ * macOS Dock: BrowserWindow `icon` does not apply; set explicitly when available.
+ * Packaged apps already carry the squircle `.icns` in the bundle — do not replace
+ * it with a runtime image (square `cello-logo.png` would show as a hard tile).
+ */
 function applyDockIcon(icon: NativeImage | undefined) {
   if (!icon || process.platform !== 'darwin' || !app.dock) return
+  if (app.isPackaged) return
   app.dock.setIcon(icon)
 }
 
