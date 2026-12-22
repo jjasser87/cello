@@ -48,7 +48,27 @@ class RWorkerClient {
       stdio: ['pipe', 'pipe', 'pipe'],
     })
     this.ready = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('R worker ready timeout')), 20_000)
+      let settled = false
+      let stderr = ''
+      const finish = (err?: Error) => {
+        if (settled) return
+        settled = true
+        clearTimeout(timer)
+        if (err) reject(err)
+        else resolve()
+      }
+      const timer = setTimeout(() => {
+        const detail = stderr.trim()
+        finish(
+          new Error(
+            detail ? `R worker ready timeout: ${detail}` : 'R worker ready timeout',
+          ),
+        )
+      }, 20_000)
+      this.child.stderr.on('data', (chunk: Buffer) => {
+        stderr += chunk.toString('utf8')
+        if (stderr.length > 4000) stderr = stderr.slice(-4000)
+      })
       const rl = createInterface({ input: this.child.stdout })
       rl.on('line', (line) => {
         let msg: Record<string, unknown>
@@ -58,8 +78,11 @@ class RWorkerClient {
           return
         }
         if (msg.type === 'ready') {
-          clearTimeout(timer)
-          resolve()
+          finish()
+          return
+        }
+        if (msg.type === 'fatal') {
+          finish(new Error(String(msg.error ?? 'R worker fatal')))
           return
         }
         const id = typeof msg.id === 'string' ? msg.id : null
@@ -70,14 +93,21 @@ class RWorkerClient {
         pending.resolve(msg)
       })
       this.child.on('error', (err) => {
-        clearTimeout(timer)
-        reject(err)
+        finish(err)
       })
-      this.child.on('exit', () => {
+      this.child.on('exit', (code) => {
         for (const [, pending] of this.pending) {
           pending.reject(new Error('R worker exited'))
         }
         this.pending.clear()
+        const detail = stderr.trim()
+        finish(
+          new Error(
+            detail
+              ? `R worker exited before ready (${code}): ${detail}`
+              : `R worker exited before ready (${code})`,
+          ),
+        )
       })
     })
   }
