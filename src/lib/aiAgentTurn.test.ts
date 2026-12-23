@@ -554,11 +554,144 @@ describe('completeAiAgentTurn file tools', () => {
     }
   })
 
+  it('lets a create list, read, and retry refused writes, then apply structure', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    const { emptyManifestText } = await import('./aiProjectStructure.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-create-rounds-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
+    await writeFile(path.join(root, 'analysis.R'), 'x <- 1\n', 'utf8')
+    await mkdir(path.join(root, '.cello'), { recursive: true })
+    await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+
+    const sequence = [
+      { name: 'list_project_files', arguments: '{}' },
+      { name: 'read_project_file', arguments: JSON.stringify({ path: 'cello.json' }) },
+      { name: 'read_project_file', arguments: JSON.stringify({ path: 'analysis.R' }) },
+      { name: 'read_project_file', arguments: JSON.stringify({ path: '.cello/ui.json' }) },
+      {
+        name: 'write_project_file',
+        arguments: JSON.stringify({
+          path: 't_test_explanation.md',
+          contents: '# T-test Explanation\n',
+        }),
+      },
+      {
+        name: 'write_project_file',
+        arguments: JSON.stringify({
+          path: 't_test_explanation.R',
+          contents: '# T-test Explanation\n\n## Purpose\nThis script explains the T-test.\n',
+        }),
+      },
+      {
+        name: 'write_project_file',
+        arguments: JSON.stringify({
+          path: 'analysis.R',
+          contents: '# T-test Explanation\n\n## Purpose\nThis script explains the T-test.\n',
+        }),
+      },
+      { name: 'list_project_files', arguments: '{}' },
+      {
+        name: 'apply_project_structure',
+        arguments: JSON.stringify({
+          mode: 'replace',
+          language: 'r',
+          cells: [
+            {
+              name: 'Libraries',
+              code: 'library(stats)',
+              explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+            },
+            {
+              name: 'Data',
+              code: 'x <- rnorm(8)',
+              explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+            },
+            {
+              name: 'Test',
+              code: 't.test(x)',
+              explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+            },
+          ],
+        }),
+      },
+    ]
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: { role?: string; content?: string }[]
+      }
+      if (calls === 0) {
+        const system = body.messages?.find((message) => message.role === 'system')?.content ?? ''
+        assert.match(system, /Open project files:/)
+        assert.match(system, /cello\.json/)
+      }
+      const step = sequence[calls]
+      calls += 1
+      if (!step) throw new Error('Create should stop after apply_project_structure')
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: `call_${calls}`,
+                    type: 'function',
+                    function: step,
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    try {
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          { role: 'user', content: 'Create a T-test project' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        fs: nodeFs(),
+      })
+      assert.equal(result.ok, true)
+      if (result.ok) {
+        assert.equal(result.text, 'Updated the project.')
+        assert.ok(result.writes.includes('cello.json'))
+        assert.ok(result.writes.includes('analysis.R'))
+        assert.ok(result.writes.includes('.cello/ui.json'))
+      }
+      assert.equal(calls, 9)
+      await assert.rejects(() => readFile(path.join(root, 't_test_explanation.md'), 'utf8'))
+      const manifest = JSON.parse(await readFile(path.join(root, 'cello.json'), 'utf8')) as {
+        cells: { name: string }[]
+      }
+      assert.deepEqual(
+        manifest.cells.map((cell) => cell.name),
+        ['Libraries', 'Data', 'Test'],
+      )
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it('stops with a clear error after the file-tool round limit', async () => {
     const { setAiKey } = await import('./aiSecrets.ts')
-    const { completeAiAgentTurn, AI_AGENT_MAX_TOOL_ROUNDS } = await import('./aiClient.ts')
+    const { completeAiAgentTurn, AI_AGENT_MAX_TOOL_ROUNDS, AI_AGENT_MAX_TOTAL_ROUNDS } =
+      await import('./aiClient.ts')
     setAiKey('openai', 'sk-web')
     assert.equal(AI_AGENT_MAX_TOOL_ROUNDS, 8)
+    assert.equal(AI_AGENT_MAX_TOTAL_ROUNDS, 16)
 
     const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-round-limit-'))
     dirs.push(root)
@@ -597,7 +730,7 @@ describe('completeAiAgentTurn file tools', () => {
       })
       assert.equal(result.ok, false)
       if (!result.ok) {
-        assert.match(result.error, new RegExp(`${AI_AGENT_MAX_TOOL_ROUNDS} file-tool rounds`))
+        assert.match(result.error, new RegExp(`${AI_AGENT_MAX_TOTAL_ROUNDS} file-tool rounds`))
       }
     } finally {
       globalThis.fetch = originalFetch

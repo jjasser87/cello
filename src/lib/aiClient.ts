@@ -37,7 +37,7 @@ import {
   type CelloEnvironmentContext,
 } from './aiEnvironmentInstructions.ts'
 import { AI_FILE_TOOLS, executeAiFileTool, formatFileToolResult } from './aiFileTools.ts'
-import { defaultAiProjectFs, type AiProjectFs } from './aiProjectFiles.ts'
+import { defaultAiProjectFs, listAgentProjectFiles, type AiProjectFs } from './aiProjectFiles.ts'
 import { normalizeOpenProjectStructure } from './aiNormalizeProjectCells.ts'
 import type { AiAgentProgress } from './aiAgentWorking.ts'
 
@@ -70,11 +70,26 @@ export type AiAgentTurnResult =
       writes?: string[]
     }
 
-/** List, read, failed writes, and retries. A successful write ends the turn. */
+/**
+ * Counted rounds still stop a turn that keeps calling unknown tools.
+ * List, read, refused extra-file writes, and retries do not count: those
+ * used to exhaust 8 before a create could call apply_project_structure.
+ */
 export const AI_AGENT_MAX_TOOL_ROUNDS = 8
+/**
+ * Hard stop on every tool round, including list, read, refused writes,
+ * and retries, so a turn cannot run forever. Below the old 24-round loop.
+ */
+export const AI_AGENT_MAX_TOTAL_ROUNDS = 16
 /** Whole Agent turn, including every model call. */
 export const AI_AGENT_TURN_TIMEOUT_MS = 90_000
 export const AI_AGENT_TIMEOUT_MESSAGE = AI_CHAT_TIMEOUT_MESSAGE
+
+const INSPECT_TOOLS = new Set(['list_project_files', 'read_project_file'])
+const WRITE_TOOLS = new Set(['write_project_file', 'apply_project_structure'])
+
+const CREATE_WRITE_NUDGE =
+  'The open project was not updated. Call apply_project_structure next to write cello.json, the language source, Explain markdown, and Flow. Do not list or read again unless a needed file is missing. Do not invent extra files or retry a refused write.'
 
 const CELL_CODE_PROMPT_CHARS = 800
 const CELL_EXPLAIN_PROMPT_CHARS = 400
@@ -115,7 +130,7 @@ export function buildCellAssistSystemPrompt(input: {
     '',
     'You are Cello’s Agent helper inside a cell-based notebook IDE.',
     celloProjectFilesOpen(project)
-      ? 'When the user asks for a change, write it to the real project files. A create request must update cello.json, the language source, Explain markdown, and Flow via apply_project_structure. Do not invent extra files. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs Explain markdown, including Checks the user can run or inspect.'
+      ? 'When the user asks for a change, write it to the real project files. A create request must update cello.json, the language source, Explain markdown, and Flow via apply_project_structure. Call apply_project_structure first. Do not list or read files before that write unless a needed file is missing. Do not invent extra files. If a write is refused, call apply_project_structure next. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs Explain markdown, including Checks the user can run or inspect.'
       : 'No project folder is open — do not invent or edit files.',
     'Keep answers concise and practical. After a successful write, stop.',
     '',
@@ -246,6 +261,15 @@ export async function completeAiAgentTurn(input: {
   const tools = AI_FILE_TOOLS
   const writes: string[] = []
   const messages: AiChatMessage[] = [...input.messages]
+  if (celloProjectFilesOpen(input.project)) {
+    const listed = await listAgentProjectFiles(input.project, fs)
+    if (listed.ok && messages[0]?.role === 'system') {
+      messages[0] = {
+        ...messages[0],
+        content: `${messages[0].content}\n\nOpen project files:\n${listed.output}`,
+      }
+    }
+  }
   const timeoutMs = input.timeoutMs ?? AI_AGENT_TURN_TIMEOUT_MS
   const deadline = Date.now() + timeoutMs
   const report = (progress: AiAgentProgress) => {
@@ -288,7 +312,11 @@ export async function completeAiAgentTurn(input: {
   let lastProvider: AiProviderId | null = null
   let lastModel = ''
   let countedRounds = 0
-  while (countedRounds < AI_AGENT_MAX_TOOL_ROUNDS) {
+  let totalRounds = 0
+  while (
+    countedRounds < AI_AGENT_MAX_TOOL_ROUNDS &&
+    totalRounds < AI_AGENT_MAX_TOTAL_ROUNDS
+  ) {
     const remaining = remainingMs()
     if (remaining <= 0) return timeoutTurn()
 
@@ -346,16 +374,29 @@ export async function completeAiAgentTurn(input: {
       return finishTurn('Updated the project.', lastProvider, lastModel)
     }
 
-    countedRounds += 1
+    const last = messages[messages.length - 1]
+    if (last?.role === 'tool' && !last.content.includes(CREATE_WRITE_NUDGE)) {
+      last.content = `${last.content}\n${CREATE_WRITE_NUDGE}`
+    }
+
+    totalRounds += 1
+    const inspectOnly = toolCalls.every((call) => INSPECT_TOOLS.has(call.name))
+    const failedWrite =
+      !wroteThisRound && toolCalls.some((call) => WRITE_TOOLS.has(call.name))
+    if (!inspectOnly && !failedWrite) countedRounds += 1
   }
 
   const extra = await normalizeOpenProjectStructure(input.project, fs)
   if (extra.length) writes.push(...extra)
   const wrote = [...new Set(writes)]
   const wroteNote = wrote.length ? ` Files already written: ${wrote.join(', ')}.` : ''
+  const limit =
+    totalRounds >= AI_AGENT_MAX_TOTAL_ROUNDS
+      ? AI_AGENT_MAX_TOTAL_ROUNDS
+      : AI_AGENT_MAX_TOOL_ROUNDS
   return {
     ok: false,
-    error: `Agent stopped after ${AI_AGENT_MAX_TOOL_ROUNDS} file-tool rounds.${wroteNote}`,
+    error: `Agent stopped after ${limit} file-tool rounds.${wroteNote}`,
     code: 'unknown',
     ...(wrote.length ? { writes: wrote } : {}),
   }

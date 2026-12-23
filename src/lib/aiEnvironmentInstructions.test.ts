@@ -42,6 +42,8 @@ describe('Cello environment instructions', () => {
     assert.match(text, /Do not invent extra files/)
     assert.match(text, /cello\.json, the language source, Explain markdown, and Flow/)
     assert.match(text, /write_project_file and apply_project_structure/)
+    assert.match(text, /call apply_project_structure first/)
+    assert.match(text, /Do not list or read files before that write/)
   })
 
   it('forbids inventing files when no folder is open', () => {
@@ -72,5 +74,6 @@ describe('Cello environment instructions', () => {
     assert.match(prompt, /apply_project_structure/)
     assert.match(prompt, /Checks the user can run or inspect/)
     assert.match(prompt, /Do not invent extra files/)
+    assert.match(prompt, /Call apply_project_structure first/)
   })
 })

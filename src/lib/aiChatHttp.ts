@@ -209,7 +209,7 @@ async function chatOpenAi(
       model,
       messages: openAiMessages(messages),
       temperature: 0.3,
-      max_tokens: tools.length ? 4096 : 1024,
+      max_tokens: tools.length ? 8192 : 1024,
     }
     if (tools.length) {
       body.tools = tools.map((tool) => ({
@@ -350,7 +350,7 @@ async function chatAnthropic(
   try {
     const body: Record<string, unknown> = {
       model,
-      max_tokens: tools.length ? 4096 : 1024,
+      max_tokens: tools.length ? 8192 : 1024,
       system: system || undefined,
       messages: rest,
     }
