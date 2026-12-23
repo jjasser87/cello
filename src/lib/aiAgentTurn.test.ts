@@ -333,8 +333,13 @@ describe('completeAiAgentTurn file tools', () => {
 
     const originalFetch = globalThis.fetch
     let calls = 0
-    globalThis.fetch = (async () => {
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       calls += 1
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        tools?: { function?: { name?: string }; name?: string }[]
+      }
+      const toolNames = (body.tools ?? []).map((tool) => tool.function?.name ?? tool.name)
+      assert.deepEqual(toolNames, ['apply_project_structure'])
       if (calls > 1) throw new Error('T-test create should not take another model turn after apply')
       return new Response(
         JSON.stringify({
@@ -474,7 +479,7 @@ describe('completeAiAgentTurn file tools', () => {
         .filter((message) => message.role === 'tool')
         .map((message) => message.content ?? '')
         .join('\n')
-      assert.match(toolText, /invent extra files|task code/)
+      assert.match(toolText, /apply_project_structure only|invent extra files|task code/)
       return new Response(
         JSON.stringify({
           choices: [
@@ -554,7 +559,7 @@ describe('completeAiAgentTurn file tools', () => {
     }
   })
 
-  it('lets a create list, read, and retry refused writes, then apply structure', async () => {
+  it('lets a create apply structure without listing, reading, or retrying refused writes', async () => {
     const { setAiKey } = await import('./aiSecrets.ts')
     const { completeAiAgentTurn } = await import('./aiClient.ts')
     const { emptyManifestText } = await import('./aiProjectStructure.ts')
@@ -567,73 +572,73 @@ describe('completeAiAgentTurn file tools', () => {
     await mkdir(path.join(root, '.cello'), { recursive: true })
     await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
 
-    const sequence = [
-      { name: 'list_project_files', arguments: '{}' },
-      { name: 'read_project_file', arguments: JSON.stringify({ path: 'cello.json' }) },
-      { name: 'read_project_file', arguments: JSON.stringify({ path: 'analysis.R' }) },
-      { name: 'read_project_file', arguments: JSON.stringify({ path: '.cello/ui.json' }) },
-      {
-        name: 'write_project_file',
-        arguments: JSON.stringify({
-          path: 't_test_explanation.md',
-          contents: '# T-test Explanation\n',
-        }),
-      },
-      {
-        name: 'write_project_file',
-        arguments: JSON.stringify({
-          path: 't_test_explanation.R',
-          contents: '# T-test Explanation\n\n## Purpose\nThis script explains the T-test.\n',
-        }),
-      },
-      {
-        name: 'write_project_file',
-        arguments: JSON.stringify({
-          path: 'analysis.R',
-          contents: '# T-test Explanation\n\n## Purpose\nThis script explains the T-test.\n',
-        }),
-      },
-      { name: 'list_project_files', arguments: '{}' },
-      {
-        name: 'apply_project_structure',
-        arguments: JSON.stringify({
-          mode: 'replace',
-          language: 'r',
-          cells: [
-            {
-              name: 'Libraries',
-              code: 'library(stats)',
-              explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
-            },
-            {
-              name: 'Data',
-              code: 'x <- rnorm(8)',
-              explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
-            },
-            {
-              name: 'Test',
-              code: 't.test(x)',
-              explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
-            },
-          ],
-        }),
-      },
-    ]
+    const applyStep = {
+      name: 'apply_project_structure',
+      arguments: JSON.stringify({
+        mode: 'replace',
+        language: 'r',
+        cells: [
+          {
+            name: 'Libraries',
+            code: 'library(stats)',
+            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+          },
+          {
+            name: 'Data',
+            code: 'x <- rnorm(8)',
+            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+          },
+          {
+            name: 'Test',
+            code: 't.test(x)',
+            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+          },
+        ],
+      }),
+    }
 
     const originalFetch = globalThis.fetch
     let calls = 0
     globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = JSON.parse(String(init?.body ?? '{}')) as {
+        tools?: { function?: { name?: string } }[]
         messages?: { role?: string; content?: string }[]
       }
+      const toolNames = (body.tools ?? []).map((tool) => tool.function?.name)
+      assert.deepEqual(toolNames, ['apply_project_structure'])
       if (calls === 0) {
         const system = body.messages?.find((message) => message.role === 'system')?.content ?? ''
         assert.match(system, /Open project files:/)
         assert.match(system, /cello\.json/)
       }
-      const step = sequence[calls]
       calls += 1
-      if (!step) throw new Error('Create should stop after apply_project_structure')
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_list',
+                      type: 'function',
+                      function: { name: 'list_project_files', arguments: '{}' },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      if (calls > 2) throw new Error('Create should stop after apply_project_structure')
+      const toolText = (body.messages ?? [])
+        .filter((message) => message.role === 'tool')
+        .map((message) => message.content ?? '')
+        .join('\n')
+      assert.match(toolText, /apply_project_structure only/)
       return new Response(
         JSON.stringify({
           choices: [
@@ -642,9 +647,9 @@ describe('completeAiAgentTurn file tools', () => {
                 content: null,
                 tool_calls: [
                   {
-                    id: `call_${calls}`,
+                    id: 'call_apply',
                     type: 'function',
-                    function: step,
+                    function: applyStep,
                   },
                 ],
               },
@@ -671,7 +676,7 @@ describe('completeAiAgentTurn file tools', () => {
         assert.ok(result.writes.includes('analysis.R'))
         assert.ok(result.writes.includes('.cello/ui.json'))
       }
-      assert.equal(calls, 9)
+      assert.equal(calls, 2)
       await assert.rejects(() => readFile(path.join(root, 't_test_explanation.md'), 'utf8'))
       const manifest = JSON.parse(await readFile(path.join(root, 'cello.json'), 'utf8')) as {
         cells: { name: string }[]
@@ -680,6 +685,98 @@ describe('completeAiAgentTurn file tools', () => {
         manifest.cells.map((cell) => cell.name),
         ['Libraries', 'Data', 'Test'],
       )
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('finishes a delayed create before the turn timeout', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    const { emptyManifestText } = await import('./aiProjectStructure.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-create-timeout-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
+    await writeFile(path.join(root, 'analysis.R'), 'x <- 1\n', 'utf8')
+    await mkdir(path.join(root, '.cello'), { recursive: true })
+    await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1
+      await new Promise((resolve) => setTimeout(resolve, 40))
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        tools?: { function?: { name?: string } }[]
+      }
+      const toolNames = (body.tools ?? []).map((tool) => tool.function?.name)
+      const inspecting = toolNames.includes('list_project_files')
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: `call_${calls}`,
+                    type: 'function',
+                    function: inspecting
+                      ? { name: 'list_project_files', arguments: '{}' }
+                      : {
+                          name: 'apply_project_structure',
+                          arguments: JSON.stringify({
+                            mode: 'replace',
+                            language: 'r',
+                            cells: [
+                              {
+                                name: 'Libraries',
+                                code: 'library(stats)',
+                                explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                              },
+                              {
+                                name: 'Data',
+                                code: 'x <- rnorm(8)',
+                                explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                              },
+                              {
+                                name: 'Test',
+                                code: 't.test(x)',
+                                explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                              },
+                            ],
+                          }),
+                        },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    try {
+      const started = Date.now()
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          { role: 'user', content: 'Create a T-test project' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        fs: nodeFs(),
+        timeoutMs: 120,
+      })
+      assert.equal(result.ok, true, result.ok ? '' : result.error)
+      if (result.ok) {
+        assert.equal(result.text, 'Updated the project.')
+        assert.ok(result.writes.includes('cello.json'))
+      }
+      assert.equal(calls, 1)
+      assert.ok(Date.now() - started < 120)
     } finally {
       globalThis.fetch = originalFetch
     }

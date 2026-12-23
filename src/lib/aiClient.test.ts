@@ -61,6 +61,20 @@ describe('aiClient', () => {
     }
   })
 
+  it('detects create requests and leaves explain-this-cell as chat', async () => {
+    const { isAgentCreateRequest } = await import('./aiClient.ts')
+    assert.equal(isAgentCreateRequest('Create a T-test project'), true)
+    assert.equal(isAgentCreateRequest('Explain a T-test'), true)
+    assert.equal(
+      isAgentCreateRequest(
+        'Explain what this cell does, note risks or missing steps, and suggest one focused improvement. Do not rewrite the whole cell unless asked.',
+      ),
+      false,
+    )
+    assert.equal(isAgentCreateRequest('Set analysis.R to x <- 42'), false)
+    assert.equal(isAgentCreateRequest('Keep listing files'), false)
+  })
+
   it('buildCellAssistSystemPrompt includes cell context', async () => {
     const { buildCellAssistSystemPrompt } = await import('./aiClient.ts')
     const prompt = buildCellAssistSystemPrompt({

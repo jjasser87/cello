@@ -5,7 +5,7 @@
  * and that file edits must go to the real project files on disk.
  */
 
-export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v7'
+export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v8'
 
 export type CelloEnvironmentContext = {
   /** Absolute folder path when a disk project is open; otherwise null. */
@@ -32,7 +32,7 @@ export function buildCelloEnvironmentInstructions(
     ? [
         `A project folder is open at: ${root}`,
         'You have full access to this project’s files: list them, read them, and write edits directly to disk.',
-        'For a create request, call apply_project_structure first. Do not list or read files before that write unless a needed file is missing.',
+        'For a create request, the open file list is already in this prompt. Call apply_project_structure once. Do not list, read, or retry refused writes.',
         'File tools operate only inside this folder. Paths are relative to the project root.',
       ]
     : [
@@ -57,7 +57,7 @@ export function buildCelloEnvironmentInstructions(
     'Explain fields: Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats.',
     'Checks must say what to test to audit the cell: what to run, and what to inspect. Split Checks into Enforced in code and For you to verify by eye when both apply.',
     'A clear explanation is not proof the code is correct.',
-    'Call apply_project_structure once the cells are ready. If a write is refused, call apply_project_structure next. Do not retry extra files. Do not list or read the project again after a successful write. Keep the chat reply to one short sentence.',
+    'Call apply_project_structure once the cells are ready. If a write is refused, call apply_project_structure next. Do not retry extra files. Do not list or read the project again after a successful write. A create must update the open project and stop. Keep the chat reply to one short sentence.',
     ...session,
     'Auth: the user supplies provider API keys in Settings. Never ask for a key in chat and never write secrets into project files.',
   ].join('\n')
