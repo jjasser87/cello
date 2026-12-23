@@ -44,6 +44,10 @@ import {
 import { defaultAiProjectFs, listAgentProjectFiles, type AiProjectFs } from './aiProjectFiles.ts'
 import { MANIFEST_NAME, parseFolderManifest } from './folderProject.ts'
 import { normalizeOpenProjectStructure } from './aiNormalizeProjectCells.ts'
+import {
+  isAddressCommentsRequest,
+  NO_EXPLAIN_COMMENTS_REPLY,
+} from './aiExplainComments.ts'
 import type { AiAgentProgress } from './aiAgentWorking.ts'
 
 export type { AiAgentProgress, AiAgentWorkingPhase } from './aiAgentWorking.ts'
@@ -111,7 +115,13 @@ const CREATE_TASK_CODE_NUDGE =
   'The last apply was refused: each cell body must contain runnable task code. Call apply_project_structure again. Put the T-test or other task code in code, for example t.test. Put Explain markdown in explanation, not in the cell body.'
 
 const CREATE_EXPLAIN_NUDGE =
-  'The last apply was refused: each cell needs cell-specific Explain markdown. Call apply_project_structure again. Write Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Expected output, Checks split into Enforced in code and For you to verify by eye, and Caveats for that cell. Do not use template defaults.'
+  'The last apply was refused: each cell needs cell-specific Explain markdown. Call apply_project_structure again. Write Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Expected output, Checks split into Enforced in code and For you to verify by eye, and Caveats for that cell. Name the objects that cell creates and say what the user should see. Do not use template defaults.'
+
+const COMMENT_WRITE_NUDGE =
+  'The comments were not applied. Update the open project files to address every Explain comment, then say what you changed.'
+
+const COMMENT_SUMMARY_NUDGE =
+  'The project was updated. Say what you changed for each Explain comment. Do not write files again.'
 
 const MISSING_TASK_CODE_REFUSAL = /must contain the task code/i
 const GENERIC_EXPLAIN_REFUSAL = /cell-specific Explain markdown/i
@@ -219,7 +229,7 @@ export function buildCellAssistSystemPrompt(input: {
     '',
     'You are Cello’s Agent helper inside a cell-based notebook IDE.',
     celloProjectFilesOpen(project)
-      ? 'When the user asks for a change, write it to the real project files. A create request must update cello.json, the language source, Explain markdown, and Flow via apply_project_structure. The open file list is already in this prompt. Call apply_project_structure with runnable task code. Do not list or read. Do not invent extra files. If a write is refused, call apply_project_structure next with task code. A chat explanation does not update the project. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs cell-specific Explain markdown, including expected output that can be proved wrong and Checks the user can run or inspect. Do not use template defaults.'
+      ? 'When the user asks for a change, write it to the real project files. A create request must update cello.json, the language source, Explain markdown, and Flow via apply_project_structure. The open file list is already in this prompt. Call apply_project_structure with runnable task code. Do not list or read. Do not invent extra files. If a write is refused, call apply_project_structure next with task code. A chat explanation does not update the project. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs cell-specific Explain markdown written by you, including the objects that cell creates, expected output that can be proved wrong, and Checks the user can run or inspect. Cello will not fill missing Explain. Do not use template defaults.'
       : 'No project folder is open — do not invent or edit files.',
     'Keep answers concise and practical. After a successful write, stop.',
     '',
@@ -359,6 +369,10 @@ export async function completeAiAgentTurn(input: {
     celloProjectFilesOpen(input.project) &&
     (isAgentCreateRequest(currentPrompt) ||
       (isAgentRetryRequest(currentPrompt) && isAgentCreateRequest(priorPrompt)))
+  const commentTurn =
+    celloProjectFilesOpen(input.project) &&
+    (isAddressCommentsRequest(currentPrompt) ||
+      (isAgentRetryRequest(currentPrompt) && isAddressCommentsRequest(priorPrompt)))
   const tools = createTurn ? CREATE_APPLY_TOOLS : AI_FILE_TOOLS
   if (celloProjectFilesOpen(input.project)) {
     const listed = await listAgentProjectFiles(input.project, fs)
@@ -431,6 +445,7 @@ export async function completeAiAgentTurn(input: {
   let totalRounds = 0
   let createRounds = 0
   let lastCreateFailure = ''
+  let awaitingCommentSummary = false
 
   const stopCreateWithoutWrite = async (): Promise<AiAgentTurnResult> => {
     const extra = await normalizeOpenProjectStructure(input.project, fs)
@@ -473,6 +488,32 @@ export async function completeAiAgentTurn(input: {
 
     const toolCalls = result.toolCalls ?? []
     if (!toolCalls.length) {
+      if (awaitingCommentSummary && lastProvider) {
+        return finishTurn(result.text.trim() || 'Updated the project.', lastProvider, lastModel)
+      }
+      if (commentTurn && writes.length === 0) {
+        createRounds += 1
+        totalRounds += 1
+        lastCreateFailure = 'The model replied without updating the project for the comments.'
+        messages.push({
+          role: 'assistant',
+          content: clipAgentHistoryText(result.text),
+        })
+        messages.push({
+          role: 'user',
+          content: COMMENT_WRITE_NUDGE,
+        })
+        if (createRounds >= AI_AGENT_MAX_CREATE_ROUNDS) {
+          return {
+            ok: true,
+            text: result.text.trim() || 'The comments were not applied.',
+            provider: result.provider,
+            model: result.model,
+            writes: [],
+          }
+        }
+        continue
+      }
       if (createTurn && writes.length === 0) {
         createRounds += 1
         totalRounds += 1
@@ -527,6 +568,16 @@ export async function completeAiAgentTurn(input: {
     }
 
     if (wroteThisRound && lastProvider) {
+      if (commentTurn) {
+        const said = result.text.trim()
+        if (said) return finishTurn(said, lastProvider, lastModel)
+        awaitingCommentSummary = true
+        messages.push({
+          role: 'user',
+          content: COMMENT_SUMMARY_NUDGE,
+        })
+        continue
+      }
       return finishTurn('Updated the project.', lastProvider, lastModel)
     }
 
@@ -564,4 +615,4 @@ export async function completeAiAgentTurn(input: {
   }
 }
 
-export { listAiKeyStatus }
+export { listAiKeyStatus, NO_EXPLAIN_COMMENTS_REPLY }

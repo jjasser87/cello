@@ -292,21 +292,6 @@ export function projectFilesEqual(
   return true
 }
 
-/** Keep a revert point for the project currently on disk when History has none. */
-export function ensureAgentHistoryBaseline(
-  entries: AgentHistoryEntry[],
-  files: Record<string, string>,
-  timestamp = Date.now(),
-): AgentHistoryEntry[] {
-  if (entries.length || !Object.keys(files).length) return entries
-  return appendAgentHistoryEntry(entries, {
-    timestamp,
-    prompt: 'Open project',
-    reply: 'Project files on disk.',
-    files,
-  })
-}
-
 /** A failed turn must not replace saved History with an empty list. */
 export function keepAgentHistoryEntries(
   nextEntries: AgentHistoryEntry[],
@@ -324,17 +309,32 @@ export function historyHasRunnableSnapshot(entries: AgentHistoryEntry[]): boolea
  * Opening a folder must keep a History snapshot that still has task code.
  * A blank Untitled project on disk must not replace that snapshot.
  */
+export function isOpenProjectHistorySeed(entry: AgentHistoryEntry): boolean {
+  return entry.prompt === 'Open project' && entry.reply === 'Project files on disk.'
+}
+
+/** Opening a folder must not keep an automatic Open project History seed. */
+export function withoutOpenProjectHistorySeed(
+  entries: AgentHistoryEntry[],
+): AgentHistoryEntry[] {
+  const kept = entries.filter((entry) => !isOpenProjectHistorySeed(entry))
+  return kept.length === entries.length ? entries : kept
+}
+
 export function keepAgentHistoryOnOpen(
   diskEntries: AgentHistoryEntry[],
   sessionEntries: AgentHistoryEntry[],
-  diskFiles: Record<string, string>,
-  timestamp = Date.now(),
+  _diskFiles: Record<string, string>,
+  _timestamp = Date.now(),
 ): AgentHistoryEntry[] {
-  if (historyHasRunnableSnapshot(diskEntries)) return diskEntries
-  if (historyHasRunnableSnapshot(sessionEntries)) return sessionEntries
-  if (diskEntries.length) return diskEntries
-  if (sessionEntries.length) return sessionEntries
-  return ensureAgentHistoryBaseline([], diskFiles, timestamp)
+  const chosen = historyHasRunnableSnapshot(diskEntries)
+    ? diskEntries
+    : historyHasRunnableSnapshot(sessionEntries)
+      ? sessionEntries
+      : diskEntries.length
+        ? diskEntries
+        : sessionEntries
+  return withoutOpenProjectHistorySeed(chosen)
 }
 
 export function appendAgentHistoryEntry(

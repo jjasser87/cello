@@ -7,9 +7,9 @@ import type { AiProjectFs, DiskEntry } from './aiProjectFiles.ts'
 import {
   appendAgentHistoryEntry,
   captureAgentProjectFiles,
-  ensureAgentHistoryBaseline,
   keepAgentHistoryEntries,
   keepAgentHistoryOnOpen,
+  withoutOpenProjectHistorySeed,
   laterAgentHistoryCount,
   loadAgentHistory,
   parseAgentHistory,
@@ -117,13 +117,20 @@ describe('Agent project History', () => {
     assert.equal(keepAgentHistoryEntries(prior, []).length, 1)
   })
 
-  it('seeds a History baseline from the project on disk when entries are empty', () => {
+  it('does not seed History when a folder opens with no Agent History', () => {
     const files = { 'cello.json': '{"cells":["t"]}', 'analysis.R': 't.test(x)\n' }
-    const seeded = ensureAgentHistoryBaseline([], files, 3)
-    assert.equal(seeded.length, 1)
-    assert.equal(seeded[0]?.files['analysis.R'], 't.test(x)\n')
-    assert.equal(ensureAgentHistoryBaseline(seeded, files, 4).length, 1)
-    assert.deepEqual(ensureAgentHistoryBaseline([], {}, 5), [])
+    assert.deepEqual(keepAgentHistoryOnOpen([], [], files, 3), [])
+    const seeded = [
+      {
+        id: 'h-open',
+        timestamp: 1,
+        prompt: 'Open project',
+        reply: 'Project files on disk.',
+        files,
+      },
+    ]
+    assert.deepEqual(withoutOpenProjectHistorySeed(seeded), [])
+    assert.deepEqual(keepAgentHistoryOnOpen(seeded, [], files, 4), [])
   })
 
   it('does not append History when the AI-created files are unchanged', () => {
@@ -293,8 +300,8 @@ describe('Agent project History', () => {
       {
         id: 'h-ttest',
         timestamp: 1,
-        prompt: 'Open project',
-        reply: 'Project files on disk.',
+        prompt: 'Create a T-test project',
+        reply: 'Updated the project.',
         files: tTestFiles,
       },
     ]
@@ -302,8 +309,8 @@ describe('Agent project History', () => {
       {
         id: 'h-untitled',
         timestamp: 2,
-        prompt: 'Open project',
-        reply: 'Project files on disk.',
+        prompt: 'Create a T-test project',
+        reply: 'Updated the project.',
         files: untitledFiles,
       },
     ]

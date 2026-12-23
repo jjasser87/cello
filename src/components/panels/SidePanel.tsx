@@ -6,10 +6,15 @@ import {
   agentWorkingLabel,
   completeAiAgentTurn,
   listAiKeyStatus,
+  NO_EXPLAIN_COMMENTS_REPLY,
   NO_KEY_MESSAGE,
   resolveActiveAiProvider,
   type AiAgentProgress,
 } from '../../lib/aiClient.ts'
+import {
+  buildAddressCommentsPrompt,
+  collectExplainComments,
+} from '../../lib/aiExplainComments.ts'
 import { aiProviderDef } from '../../lib/aiProviders.ts'
 import {
   detailFromPreview,
@@ -93,6 +98,7 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
   const bodyRef = useRef<HTMLDivElement>(null)
   const explainStale = isExplanationStale(activeCell)
   const agent = useAgentHistory(api)
+  const [addressCommentsTick, setAddressCommentsTick] = useState(0)
 
   const isFlow = open && state.activePanel === 'structure'
   const { moreBelow } = useOverflowFade(bodyRef)
@@ -128,7 +134,15 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
                 className={`side-panel-body${isFlow ? ' is-flow' : ''}`}
               >
                 {state.activePanel === 'cells' && <CellsPanel api={api} />}
-                {state.activePanel === 'explain' && <ExplainPanel api={api} />}
+                {state.activePanel === 'explain' && (
+                  <ExplainPanel
+                    api={api}
+                    onAddressComments={() => {
+                      api.setPanel('ai')
+                      setAddressCommentsTick((tick) => tick + 1)
+                    }}
+                  />
+                )}
                 {state.activePanel === 'plot' && <PlotPanel api={api} />}
                 {state.activePanel === 'files' && <FilesPanel api={api} />}
                 {state.activePanel === 'env' && <EnvPanel api={api} />}
@@ -139,7 +153,7 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
                   <FindPanel api={api} onRevealCode={onRevealCode} />
                 )}
                 <div hidden={state.activePanel !== 'ai'}>
-                  <AiPanel api={api} agent={agent} />
+                  <AiPanel api={api} agent={agent} addressCommentsTick={addressCommentsTick} />
                 </div>
               </div>
               <div className="side-panel-fade" aria-hidden="true" />
@@ -1014,10 +1028,7 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
         session?.entries ?? [],
         files,
       )
-      if (
-        nextEntries.length &&
-        (nextEntries !== loaded.entries || !loaded.entries.length)
-      ) {
+      if (nextEntries !== loaded.entries) {
         await saveAgentHistory(
           root,
           { lastTurn: nextLastTurn, entries: nextEntries },
@@ -1169,7 +1180,11 @@ function AgentHistoryBar({ agent }: { agent: AgentHistoryApi }) {
   )
 }
 
-function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
+function AiPanel({
+  api,
+  agent,
+  addressCommentsTick = 0,
+}: SidePanelProps & { agent: AgentHistoryApi; addressCommentsTick?: number }) {
   const { state, activeCell, refreshDiskFiles, reloadFolderProjectFromDisk } = api
   const [draft, setDraft] = useState('')
   const [keyReady, setKeyReady] = useState(() => listAiKeyStatus().some((s) => s.configured))
@@ -1181,6 +1196,7 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
   const busy = agent.busy
   const working = agent.working
   const setWorking = agent.setWorking
+  const handledCommentsTick = useRef(0)
 
   useEffect(() => {
     const refresh = () => {
@@ -1247,6 +1263,14 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
           ? await captureAgentProjectFiles(state.projectRoot, defaultAiProjectFs())
           : null
 
+      const comments = collectExplainComments(state.cells)
+      if (trimmed === 'Address every comment left in the Explain helper.' || trimmed.startsWith('Address every comment left in the Explain helper.')) {
+        if (!comments.length) {
+          await finish(NO_EXPLAIN_COMMENTS_REPLY)
+          return
+        }
+      }
+
       if (!listAiKeyStatus().some((s) => s.configured)) {
         setKeyReady(false)
         await finish(NO_KEY_MESSAGE)
@@ -1273,7 +1297,14 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
                 { role: 'assistant' as const, content: prior.reply },
               ]
             : []),
-          { role: 'user', content: trimmed },
+          {
+            role: 'user',
+            content:
+              trimmed.startsWith('Address every comment left in the Explain helper.') &&
+              comments.length
+                ? buildAddressCommentsPrompt(comments)
+                : trimmed,
+          },
         ],
         project: {
           projectRoot: projectOpen ? state.projectRoot : null,
@@ -1327,6 +1358,14 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
     }
   }
 
+  useEffect(() => {
+    if (!addressCommentsTick || addressCommentsTick === handledCommentsTick.current) return
+    handledCommentsTick.current = addressCommentsTick
+    void runPrompt('Address every comment left in the Explain helper.')
+    // The Explain button asks the Agent to address comments once per click.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addressCommentsTick])
+
   return (
     <div className="ai-panel">
       <p className={`muted small ai-key-status${keyReady ? '' : ' is-warn'}`}>
@@ -1359,6 +1398,14 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
           onClick={() => void agent.startNewChat()}
         >
           New Chat
+        </button>
+        <button
+          type="button"
+          className="ghost-block"
+          disabled={busy}
+          onClick={() => void runPrompt('Address every comment left in the Explain helper.')}
+        >
+          Address comments
         </button>
       </div>
       <div className="ai-thread">

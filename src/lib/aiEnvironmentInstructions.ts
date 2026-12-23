@@ -5,7 +5,7 @@
  * and that file edits must go to the real project files on disk.
  */
 
-export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v10'
+export const CELLO_ENVIRONMENT_INSTRUCTIONS_ID = 'cello-environment-v11'
 
 export type CelloEnvironmentContext = {
   /** Absolute folder path when a disk project is open; otherwise null. */
@@ -87,7 +87,8 @@ export function buildCelloEnvironmentInstructions(
     'When creating or extending an analysis, you must create multiple cells, one per task. A whole script in one combined cell is not allowed.',
     'A create request must update the open project: cello.json, the language source, Explain markdown, and Flow. A create writes the full project in one turn. Do not invent extra files such as standalone .md or extra source files.',
     'Each cell needs a short name, runnable task code, and a Markdown explanation. The cell body must contain the code. Explain markdown belongs in explanation, not in the cell body, and not only in code comments.',
-    'Fill Explain with cell-specific text for that cell. Do not use template defaults such as "See earlier cells and the data this step reads."',
+    'Write Explain yourself for each cell. Name the objects that cell creates and say what the user should see, specific enough to be proved wrong. Cello will not fill missing Explain. Do not use template defaults such as "This cell is the Setup step." or "See earlier cells and the data this step reads."',
+    'When the user asks to address Explain comments, update the project for every comment and say what changed. If there are no comments, say there are no comments and do not change the project.',
     'Use apply_project_structure to write cells, Explain markdown, source files, and Flow together. Mode replace writes a new cell list; mode update changes matching cells.',
     'write_project_file may update an existing project file or create cello.json, the language source, or .cello/ui.json. It must not create extra files.',
     'Cello’s goal is focus auditing: a person reviews one AI-generated cell at a time. One idea per cell.',

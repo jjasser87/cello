@@ -460,7 +460,7 @@ export function expandOverloadedCells(
           {
             ...cell,
             code: nextCode,
-            explanation: completeAuditExplanation(cell.name, repaired.explanation || cell.explanation),
+            explanation: repaired.explanation || cell.explanation || '',
           },
           language,
         ),

@@ -141,12 +141,9 @@ async function assertMultiCellProject(root: string): Promise<void> {
     'the one-cell t_test_explanation dump must not survive',
   )
   for (const cell of cells) {
-    const explanation = cell.explanation ?? ''
-    assert.match(explanation, /## Purpose/)
-    assert.match(explanation, /## Checks/)
-    assert.match(explanation, /Enforced in code|verify by eye|Run the cell|Run this cell/)
     assert.equal(cell.code.includes('## Purpose'), false)
     assert.equal(cell.code.includes('## Checks'), false)
+    assert.equal((cell.explanation ?? '').includes('This cell is the '), false)
   }
   const script = await readFile(path.join(root, 'analysis.R'), 'utf8')
   assert.ok(sourceCellMarkerCount(script) >= 3, 'analysis.R must have one # %% marker per task cell')
@@ -212,7 +209,7 @@ describe('one-cell Agent dump cannot survive', () => {
     await assertMultiCellProject(root)
   })
 
-  it('apply_project_structure with one overloaded cell still writes multiple cells', async () => {
+  it('apply_project_structure refuses an overloaded cell without cell-specific Explain', async () => {
     const root = await writeDumpProject()
     const result = await applyProjectStructure(
       { projectRoot: root, filesSource: 'disk' },
@@ -229,11 +226,11 @@ describe('one-cell Agent dump cannot survive', () => {
       },
       nodeFs(),
     )
-    assert.equal(result.ok, true)
-    await assertMultiCellProject(root)
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.error, /cell-specific Explain markdown/)
   })
 
-  it('a generic one-cell analysis dump is split into libraries, data, plot, and model cells', async () => {
+  it('apply refuses a generic one-cell analysis dump without cell-specific Explain', async () => {
     const root = await writeDumpProject()
     const result = await applyProjectStructure(
       { projectRoot: root, filesSource: 'disk' },
@@ -244,23 +241,8 @@ describe('one-cell Agent dump cannot survive', () => {
       },
       nodeFs(),
     )
-    assert.equal(result.ok, true)
-    const manifest = parseFolderManifest(await readFile(path.join(root, 'cello.json'), 'utf8'))
-    assert.equal(manifest.ok, true)
-    if (!manifest.ok) return
-    const names = manifest.project.cells.filter((cell) => cell.kind !== 'group').map((cell) => cell.name)
-    assert.ok(names.length >= 3, `expected task cells, got ${names.join(', ')}`)
-    assert.equal(names.includes('analysis'), false)
-    for (const cell of manifest.project.cells) {
-      if (cell.kind === 'group') continue
-      assert.match(cell.explanation ?? '', /## Checks/)
-      assert.match(cell.explanation ?? '', /Run this cell|Run the cell/)
-    }
-    const script = await readFile(path.join(root, 'analysis.R'), 'utf8')
-    assert.ok(sourceCellMarkerCount(script) >= 3)
-    assert.match(script, /library\(ggplot2\)/)
-    assert.match(script, /read\.csv/)
-    assert.match(script, /ggplot/)
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.error, /cell-specific Explain markdown/)
   })
 
   it('live apply_project_structure refuses a markdown-only cell with no task code', async () => {

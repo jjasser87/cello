@@ -51,26 +51,85 @@ async function makeProject(): Promise<string> {
   return root
 }
 
+function cellExplain(name: string, objects: string, expected: string): string {
+  return [
+    '## Purpose',
+    '',
+    `${name} prepares ${objects}.`,
+    '',
+    '## Inputs',
+    '',
+    `${name} reads ${objects}.`,
+    '',
+    '## Outputs',
+    '',
+    `${objects}.`,
+    '',
+    '## Expected output',
+    '',
+    expected,
+    '',
+    '## Dependencies',
+    '',
+    `Run the cells that create ${objects} before ${name}.`,
+    '',
+    '## Reasoning',
+    '',
+    `${name} does this one task so the result can be checked.`,
+    '',
+    '## Assumptions',
+    '',
+    `${objects} exist and match the analysis.`,
+    '',
+    '## Checks',
+    '',
+    `Run ${name} and inspect ${objects}.`,
+    '',
+    '### Enforced in code',
+    `- ${name} finishes and ${objects} exist.`,
+    '',
+    '### For you to verify by eye',
+    `- Compare Console or Plot output with the expected result for ${objects}.`,
+    '',
+    '## Caveats',
+    '',
+    `${name} can still be wrong if ${objects} are not the intended data.`,
+    '',
+  ].join('\n')
+}
+
 const GENERIC_CELLS = [
   {
     name: 'Libraries',
     code: 'library(stats)',
-    explanation: '## Purpose\n\nLoad packages for the analysis.\n',
+    explanation: cellExplain('Libraries', 'stats', 'The stats package is attached for later tests.'),
   },
   {
     name: 'Create data',
     code: 'set.seed(1)\ncontrol <- rnorm(20)\ntreatment <- rnorm(20, mean = 0.4)',
-    explanation: '## Purpose\n\nBuild two numeric samples.\n',
+    explanation: cellExplain(
+      'Create data',
+      'control and treatment',
+      'control and treatment each have 20 values, and treatment is shifted by about 0.4.',
+    ),
   },
   {
     name: 'Plot',
     code: 'boxplot(control, treatment)',
-    explanation: '## Purpose\n\nCompare the two samples visually.\n',
+    explanation: cellExplain(
+      'Plot',
+      'control and treatment',
+      'A boxplot shows control beside treatment.',
+    ),
   },
   {
     name: 'Compare groups',
     code: 't.test(control, treatment)',
-    explanation: '## Purpose\n\nRun the planned comparison.\n',
+    explanation: cellExplain(
+      'Compare groups',
+      'control and treatment',
+      'The T-test prints a p-value comparing control and treatment.',
+    ),
   },
 ]
 
@@ -108,7 +167,7 @@ describe('apply_project_structure', () => {
       assert.match(cell.explanation ?? '', /## Purpose/)
       assert.match(cell.explanation ?? '', /## Checks/)
       assert.match(cell.explanation ?? '', /## Caveats/)
-      assert.match(cell.explanation ?? '', /Run this cell|verify by eye/)
+      assert.match(cell.explanation ?? '', /Run |verify by eye/)
       assert.equal(
         (cell.explanation ?? '').includes('See earlier cells and the data this step reads.'),
         false,
@@ -144,7 +203,11 @@ describe('apply_project_structure', () => {
           {
             name: 'Plot',
             code: 'hist(control)',
-            explanation: '## Purpose\n\nShow the control sample.\n',
+            explanation: cellExplain(
+              'Plot',
+              'control',
+              'A histogram of control shows about 20 values.',
+            ),
           },
         ],
       },
@@ -161,6 +224,27 @@ describe('apply_project_structure', () => {
     assert.equal(plot?.code, 'hist(control)')
     const script = await readFile(path.join(root, 'analysis.R'), 'utf8')
     assert.match(script, /hist\(control\)/)
+  })
+
+  it('refuses apply when Explain is only Purpose and Checks', async () => {
+    const root = await makeProject()
+    const result = await applyProjectStructure(
+      { projectRoot: root, filesSource: 'disk' },
+      {
+        mode: 'replace',
+        language: 'r',
+        cells: [
+          {
+            name: 'Setup',
+            code: 'group1 <- rnorm(30)',
+            explanation: '## Purpose\n\nMake group1.\n\n## Checks\n\nRun this cell.\n',
+          },
+        ],
+      },
+      nodeFs(),
+    )
+    assert.equal(result.ok, false)
+    if (!result.ok) assert.match(result.error ?? '', /cell-specific Explain markdown/)
   })
 
   it('refuses apply when Explain still uses template defaults', async () => {

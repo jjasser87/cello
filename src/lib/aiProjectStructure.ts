@@ -37,8 +37,9 @@ import {
   repairGeneratedCellBody,
 } from './aiNormalizeProjectCells.ts'
 import {
+  CELL_SPECIFIC_EXPLAIN_ERROR,
   completeAuditExplanation,
-  explanationUsesTemplateDefaults,
+  explanationIsCellSpecific,
 } from './aiAuditExplanation.ts'
 
 const LANGUAGES: readonly KernelLanguage[] = ['r', 'python', 'julia', 'javascript']
@@ -278,13 +279,14 @@ export async function applyProjectStructure(
     }
   }
   const genericExplain = cells.filter(
-    (cell) => cell.kind !== 'group' && explanationUsesTemplateDefaults(cell.explanation),
+    (cell) =>
+      cell.kind !== 'group' &&
+      !explanationIsCellSpecific(cell.name, cell.code, cell.explanation),
   )
   if (genericExplain.length) {
     return {
       ok: false,
-      error:
-        'Each generated cell needs cell-specific Explain markdown, including expected output that can be proved wrong. Do not use template defaults.',
+      error: CELL_SPECIFIC_EXPLAIN_ERROR,
     }
   }
   const activeCellId =

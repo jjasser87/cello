@@ -6,6 +6,59 @@ import { afterEach, beforeEach, describe, it } from 'node:test'
 import type { AiProjectFs } from './aiProjectFiles.ts'
 import type { DiskEntry } from './aiProjectFiles.ts'
 
+function cellExplain(name: string, code: string, purpose: string): string {
+  const objects = [
+    ...code.matchAll(/(?:^|\n)\s*([A-Za-z.][A-Za-z0-9._]*)\s*(?:<-|=)(?!=)/g),
+  ]
+    .map((match) => match[1])
+    .filter((item): item is string => Boolean(item))
+  const named = objects.length ? objects.join(', ') : name
+  return [
+    '## Purpose',
+    '',
+    `${purpose} ${name} uses ${named}.`,
+    '',
+    '## Inputs',
+    '',
+    `${name} reads ${named}.`,
+    '',
+    '## Outputs',
+    '',
+    `${named}.`,
+    '',
+    '## Expected output',
+    '',
+    `${named} is visible after ${name} runs, with the values named in the code.`,
+    '',
+    '## Dependencies',
+    '',
+    `Run earlier cells that create ${named} before ${name}.`,
+    '',
+    '## Reasoning',
+    '',
+    `${name} keeps this one task separate so ${named} can be checked.`,
+    '',
+    '## Assumptions',
+    '',
+    `${named} exists and matches the analysis.`,
+    '',
+    '## Checks',
+    '',
+    `Run ${name} and inspect ${named}.`,
+    '',
+    '### Enforced in code',
+    `- ${name} finishes and ${named} exists.`,
+    '',
+    '### For you to verify by eye',
+    `- Compare the printed result with ${named}.`,
+    '',
+    '## Caveats',
+    '',
+    `${name} is not proof that ${named} answers the question.`,
+    '',
+  ].join('\n')
+}
+
 function installMemoryStorage() {
   const map = new Map<string, string>()
   Object.defineProperty(globalThis, 'localStorage', {
@@ -364,17 +417,17 @@ describe('completeAiAgentTurn file tools', () => {
                           {
                             name: 'Libraries',
                             code: 'library(stats)',
-                            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Libraries', 'library(stats)', 'Load stats.'),
                           },
                           {
                             name: 'Data',
                             code: 'x <- rnorm(8)',
-                            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Data', 'x <- rnorm(8)', 'Make data.'),
                           },
                           {
                             name: 'Test',
                             code: 't.test(x)',
-                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Test', 't.test(x)', 'Run the test.'),
                           },
                         ],
                       }),
@@ -503,17 +556,17 @@ describe('completeAiAgentTurn file tools', () => {
                           {
                             name: 'Libraries',
                             code: 'library(stats)',
-                            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Libraries', 'library(stats)', 'Load stats.'),
                           },
                           {
                             name: 'Data',
                             code: 'x <- rnorm(8)',
-                            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Data', 'x <- rnorm(8)', 'Make data.'),
                           },
                           {
                             name: 'Test',
                             code: 't.test(x)',
-                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Test', 't.test(x)', 'Run the test.'),
                           },
                         ],
                       }),
@@ -585,17 +638,17 @@ describe('completeAiAgentTurn file tools', () => {
           {
             name: 'Libraries',
             code: 'library(stats)',
-            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+            explanation: cellExplain('Libraries', 'library(stats)', 'Load stats.'),
           },
           {
             name: 'Data',
             code: 'x <- rnorm(8)',
-            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+            explanation: cellExplain('Data', 'x <- rnorm(8)', 'Make data.'),
           },
           {
             name: 'Test',
             code: 't.test(x)',
-            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+            explanation: cellExplain('Test', 't.test(x)', 'Run the test.'),
           },
         ],
       }),
@@ -738,17 +791,17 @@ describe('completeAiAgentTurn file tools', () => {
                               {
                                 name: 'Libraries',
                                 code: 'library(stats)',
-                                explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                                explanation: cellExplain('Libraries', 'library(stats)', 'Load stats.'),
                               },
                               {
                                 name: 'Data',
                                 code: 'x <- rnorm(8)',
-                                explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                                explanation: cellExplain('Data', 'x <- rnorm(8)', 'Make data.'),
                               },
                               {
                                 name: 'Test',
                                 code: 't.test(x)',
-                                explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                                explanation: cellExplain('Test', 't.test(x)', 'Run the test.'),
                               },
                             ],
                           }),
@@ -922,17 +975,17 @@ describe('completeAiAgentTurn file tools', () => {
                           {
                             name: 'Libraries',
                             code: 'library(stats)',
-                            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Libraries', 'library(stats)', 'Load stats.'),
                           },
                           {
                             name: 'Data',
                             code: 'x <- rnorm(8)',
-                            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Data', 'x <- rnorm(8)', 'Make data.'),
                           },
                           {
                             name: 'Test',
                             code: 't.test(x)',
-                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Test', 't.test(x)', 'Run the test.'),
                           },
                         ],
                       }),
@@ -1021,12 +1074,12 @@ describe('completeAiAgentTurn file tools', () => {
                           {
                             name: 'Data',
                             code: 'class1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)',
-                            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Data', 'class1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)', 'Make data.'),
                           },
                           {
                             name: 'Statistical test',
                             code: 't.test(class1_scores, class2_scores)',
-                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Statistical test', 't.test(class1_scores, class2_scores)', 'Run the test.'),
                           },
                         ],
                       }),
@@ -1146,12 +1199,12 @@ describe('completeAiAgentTurn file tools', () => {
                           {
                             name: 'Libraries',
                             code: 'library(stats)',
-                            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Libraries', 'library(stats)', 'Load stats.'),
                           },
                           {
                             name: 'Test',
                             code: 't.test(c(1, 2, 3), c(4, 5, 6))',
-                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Test', 't.test(c(1, 2, 3), c(4, 5, 6))', 'Run the test.'),
                           },
                         ],
                       }),
@@ -1269,14 +1322,12 @@ describe('completeAiAgentTurn file tools', () => {
                           {
                             name: 'Data',
                             code: 'class1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)',
-                            explanation:
-                              '## Purpose\n\nMake two score vectors.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Data', 'class1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)', 'Make two score vectors.'),
                           },
                           {
                             name: 'Statistical test',
                             code: 't.test(class1_scores, class2_scores)',
-                            explanation:
-                              '## Purpose\n\nRun the T-test.\n\n## Checks\n\nRun this cell.\n',
+                            explanation: cellExplain('Statistical test', 't.test(class1_scores, class2_scores)', 'Run the T-test.'),
                           },
                         ],
                       }),

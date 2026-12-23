@@ -10,9 +10,10 @@ import type { ExplanationComment } from '../../types'
 
 interface ExplainPanelProps {
   api: WorkspaceApi
+  onAddressComments?: () => void
 }
 
-export function ExplainPanel({ api }: ExplainPanelProps) {
+export function ExplainPanel({ api, onAddressComments }: ExplainPanelProps) {
   const { activeCell, updateExplanation, syncExplanationToCode, addExplanationComment } = api
   // Remount per cell so mode + draft comment reset without an effect.
   return (
@@ -27,6 +28,7 @@ export function ExplainPanel({ api }: ExplainPanelProps) {
       updateExplanation={updateExplanation}
       syncExplanationToCode={syncExplanationToCode}
       addExplanationComment={addExplanationComment}
+      onAddressComments={onAddressComments}
     />
   )
 }
@@ -41,6 +43,7 @@ function ExplainPanelBody({
   updateExplanation,
   syncExplanationToCode,
   addExplanationComment,
+  onAddressComments,
 }: {
   cellId: string
   cellName: string
@@ -51,6 +54,7 @@ function ExplainPanelBody({
   updateExplanation: WorkspaceApi['updateExplanation']
   syncExplanationToCode: WorkspaceApi['syncExplanationToCode']
   addExplanationComment: WorkspaceApi['addExplanationComment']
+  onAddressComments?: () => void
 }) {
   const [mode, setMode] = useState<'edit' | 'preview'>(DEFAULT_EXPLAIN_MODE)
   const [draftComment, setDraftComment] = useState('')
@@ -128,6 +132,15 @@ function ExplainPanelBody({
         <div className="explain-comments-header">
           <h3>Comments</h3>
           <span className="muted small">{comments.length}</span>
+          {onAddressComments ? (
+            <button
+              type="button"
+              className="ghost-block"
+              onClick={onAddressComments}
+            >
+              Address comments
+            </button>
+          ) : null}
         </div>
 
         {comments.length === 0 ? (
