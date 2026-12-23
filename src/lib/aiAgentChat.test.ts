@@ -7,6 +7,8 @@ import type { AiProjectFs, DiskEntry } from './aiProjectFiles.ts'
 import {
   appendAgentHistoryEntry,
   captureAgentProjectFiles,
+  ensureAgentHistoryBaseline,
+  keepAgentHistoryEntries,
   laterAgentHistoryCount,
   loadAgentHistory,
   parseAgentHistory,
@@ -93,6 +95,29 @@ describe('Agent project History', () => {
     )
     assert.equal(reverted[0]?.files['analysis.R'], 't.test(x)\n')
     assert.equal(laterAgentHistoryCount(reverted, 'h1'), 0)
+  })
+
+  it('keeps prior History when a failed turn would save an empty list', () => {
+    const prior = [
+      {
+        id: 'h1',
+        timestamp: 2,
+        prompt: 'Create a T-test project',
+        reply: 'Updated the project.',
+        files: { 'analysis.R': 't.test(x)\n' },
+      },
+    ]
+    assert.deepEqual(keepAgentHistoryEntries([], prior), prior)
+    assert.equal(keepAgentHistoryEntries(prior, []).length, 1)
+  })
+
+  it('seeds a History baseline from the project on disk when entries are empty', () => {
+    const files = { 'cello.json': '{"cells":["t"]}', 'analysis.R': 't.test(x)\n' }
+    const seeded = ensureAgentHistoryBaseline([], files, 3)
+    assert.equal(seeded.length, 1)
+    assert.equal(seeded[0]?.files['analysis.R'], 't.test(x)\n')
+    assert.equal(ensureAgentHistoryBaseline(seeded, files, 4).length, 1)
+    assert.deepEqual(ensureAgentHistoryBaseline([], {}, 5), [])
   })
 
   it('does not append History when the AI-created files are unchanged', () => {

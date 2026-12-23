@@ -230,6 +230,30 @@ export function projectFilesEqual(
   return true
 }
 
+/** Keep a revert point for the project currently on disk when History has none. */
+export function ensureAgentHistoryBaseline(
+  entries: AgentHistoryEntry[],
+  files: Record<string, string>,
+  timestamp = Date.now(),
+): AgentHistoryEntry[] {
+  if (entries.length || !Object.keys(files).length) return entries
+  return appendAgentHistoryEntry(entries, {
+    timestamp,
+    prompt: 'Open project',
+    reply: 'Project files on disk.',
+    files,
+  })
+}
+
+/** A failed turn must not replace saved History with an empty list. */
+export function keepAgentHistoryEntries(
+  nextEntries: AgentHistoryEntry[],
+  savedEntries: AgentHistoryEntry[],
+): AgentHistoryEntry[] {
+  if (nextEntries.length) return nextEntries
+  return savedEntries
+}
+
 export function appendAgentHistoryEntry(
   entries: AgentHistoryEntry[],
   next: Omit<AgentHistoryEntry, 'id'> & { id?: string },

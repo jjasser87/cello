@@ -42,6 +42,7 @@ import {
   formatFileToolResult,
 } from './aiFileTools.ts'
 import { defaultAiProjectFs, listAgentProjectFiles, type AiProjectFs } from './aiProjectFiles.ts'
+import { MANIFEST_NAME, parseFolderManifest } from './folderProject.ts'
 import { normalizeOpenProjectStructure } from './aiNormalizeProjectCells.ts'
 import type { AiAgentProgress } from './aiAgentWorking.ts'
 
@@ -55,6 +56,7 @@ export type AiChatRequest = {
   provider?: AiProviderId | null
   messages: AiChatMessage[]
   tools?: AiChatOptions['tools']
+  toolChoice?: AiChatOptions['toolChoice']
   timeoutMs?: number
   signal?: AbortSignal
 }
@@ -89,10 +91,12 @@ export const AI_AGENT_MAX_TOTAL_ROUNDS = 16
 export const AI_AGENT_TURN_TIMEOUT_MS = 90_000
 export const AI_AGENT_TIMEOUT_MESSAGE = AI_CHAT_TIMEOUT_MESSAGE
 /**
- * A create may retry apply_project_structure once after a refused or empty
- * round. Further list/read/retry loops used to spend the 90 second timeout.
+ * A create may retry apply_project_structure after a refused or empty
+ * round. Two rounds was enough for a model that applied immediately, and
+ * too few when the first reply was chat text or a refused explanation dump.
+ * Further list/read loops are still refused. The 90 second timeout stays.
  */
-export const AI_AGENT_MAX_CREATE_ROUNDS = 2
+export const AI_AGENT_MAX_CREATE_ROUNDS = 4
 export const AI_AGENT_CREATE_FAILED_MESSAGE =
   'Agent stopped: the create did not update the project.'
 
@@ -101,7 +105,7 @@ const WRITE_TOOLS = new Set(['write_project_file', 'apply_project_structure'])
 const CREATE_APPLY_TOOLS = AI_FILE_TOOLS.filter((tool) => tool.name === 'apply_project_structure')
 
 const CREATE_WRITE_NUDGE =
-  'The open project was not updated. Call apply_project_structure next to write cello.json, the language source, Explain markdown, and Flow. Do not list or read again. Do not invent extra files or retry a refused write.'
+  'The open project was not updated. Call apply_project_structure next to write cello.json, the language source, Explain markdown, and Flow. Each cell body needs runnable task code. Do not list or read again. Do not invent extra files. Do not reply with explanation text.'
 
 const CREATE_ONLY_APPLY_MESSAGE =
   'A create request updates the open project with apply_project_structure only. Do not list, read, or write extra files.'
@@ -184,7 +188,7 @@ export function buildCellAssistSystemPrompt(input: {
     '',
     'You are Cello’s Agent helper inside a cell-based notebook IDE.',
     celloProjectFilesOpen(project)
-      ? 'When the user asks for a change, write it to the real project files. A create request must update cello.json, the language source, Explain markdown, and Flow via apply_project_structure. The open file list is already in this prompt. Call apply_project_structure once. Do not list, read, or retry refused writes. Do not invent extra files. If a write is refused, call apply_project_structure next. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs Explain markdown, including Checks the user can run or inspect.'
+      ? 'When the user asks for a change, write it to the real project files. A create request must update cello.json, the language source, Explain markdown, and Flow via apply_project_structure. The open file list is already in this prompt. Call apply_project_structure with runnable task code. Do not list or read. Do not invent extra files. If a write is refused, call apply_project_structure next with task code. A chat explanation does not update the project. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs Explain markdown, including Checks the user can run or inspect.'
       : 'No project folder is open — do not invent or edit files.',
     'Keep answers concise and practical. After a successful write, stop.',
     '',
@@ -239,6 +243,7 @@ async function completeAiChatRound(request: AiChatRequest): Promise<AiChatResult
         provider,
         messages: request.messages,
         tools: request.tools ? [...request.tools] : undefined,
+        toolChoice: request.toolChoice,
         timeoutMs: request.timeoutMs,
       }).then((result): AiChatResult => {
         if (result && typeof result === 'object' && result.ok === true && typeof result.text === 'string') {
@@ -283,6 +288,7 @@ async function completeAiChatRound(request: AiChatRequest): Promise<AiChatResult
   return raceChatTimeout(
     completeAiChatWithKey(provider, apiKey, request.messages, {
       tools: request.tools,
+      toolChoice: request.toolChoice,
       timeoutMs: request.timeoutMs,
       signal: request.signal,
     }),
@@ -320,9 +326,26 @@ export async function completeAiAgentTurn(input: {
   if (celloProjectFilesOpen(input.project)) {
     const listed = await listAgentProjectFiles(input.project, fs)
     if (listed.ok && messages[0]?.role === 'system') {
+      let diskSummary = ''
+      const root = input.project.projectRoot?.trim() ?? ''
+      const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/'
+      const manifestRead = root
+        ? await fs.read(`${root.replace(/[/\\]+$/, '')}${sep}${MANIFEST_NAME}`)
+        : { ok: false as const, error: 'missing' }
+      if (manifestRead.ok) {
+        const parsed = parseFolderManifest(manifestRead.text)
+        if (parsed.ok) {
+          const names = parsed.project.cells
+            .filter((cell) => cell.kind !== 'group')
+            .map((cell) => cell.name)
+          diskSummary = names.length
+            ? `\nDisk project cells: ${names.join(', ')}. The editor active cell is not the full project. Update the disk project.`
+            : '\nThe disk project is open. Update those files. The editor active cell is not the full project.'
+        }
+      }
       messages[0] = {
         ...messages[0],
-        content: `${messages[0].content}\n\nOpen project files:\n${listed.output}`,
+        content: `${messages[0].content}\n\nOpen project files:\n${listed.output}${diskSummary}`,
       }
     }
   }
@@ -370,15 +393,17 @@ export async function completeAiAgentTurn(input: {
   let countedRounds = 0
   let totalRounds = 0
   let createRounds = 0
+  let lastCreateFailure = ''
 
   const stopCreateWithoutWrite = async (): Promise<AiAgentTurnResult> => {
     const extra = await normalizeOpenProjectStructure(input.project, fs)
     if (extra.length) writes.push(...extra)
     const wrote = [...new Set(writes)]
     const wroteNote = wrote.length ? ` Files already written: ${wrote.join(', ')}.` : ''
+    const detail = lastCreateFailure ? ` ${lastCreateFailure}` : ''
     return {
       ok: false,
-      error: `${AI_AGENT_CREATE_FAILED_MESSAGE}${wroteNote}`,
+      error: `${AI_AGENT_CREATE_FAILED_MESSAGE}${detail}${wroteNote}`,
       code: 'unknown',
       ...(wrote.length ? { writes: wrote } : {}),
     }
@@ -399,6 +424,7 @@ export async function completeAiAgentTurn(input: {
       provider: input.provider,
       messages,
       tools,
+      toolChoice: createTurn ? 'apply_project_structure' : undefined,
       timeoutMs: remaining,
     })
     if (!result.ok) {
@@ -413,6 +439,7 @@ export async function completeAiAgentTurn(input: {
       if (createTurn && writes.length === 0) {
         createRounds += 1
         totalRounds += 1
+        lastCreateFailure = 'The model replied without calling apply_project_structure.'
         messages.push({
           role: 'assistant',
           content: clipAgentHistoryText(result.text),
@@ -459,6 +486,7 @@ export async function completeAiAgentTurn(input: {
         name: call.name,
         content: formatFileToolResult(executed),
       })
+      if (!executed.ok) lastCreateFailure = executed.error
     }
 
     if (wroteThisRound && lastProvider) {

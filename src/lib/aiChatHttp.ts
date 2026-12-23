@@ -35,6 +35,8 @@ export type AiChatResult =
 
 export type AiChatOptions = {
   tools?: readonly AiToolDefinition[]
+  /** Force this tool. Used so a create cannot finish as chat text. */
+  toolChoice?: string
   timeoutMs?: number
   signal?: AbortSignal
 }
@@ -201,6 +203,7 @@ async function chatOpenAi(
   tools: readonly AiToolDefinition[],
   timeoutMs?: number,
   signal?: AbortSignal,
+  toolChoice?: string,
 ): Promise<AiChatResult> {
   const bound = bindChatTimeout(timeoutMs, signal)
   let res: Response
@@ -220,6 +223,9 @@ async function chatOpenAi(
           parameters: tool.parameters,
         },
       }))
+      if (toolChoice && tools.some((tool) => tool.name === toolChoice)) {
+        body.tool_choice = { type: 'function', function: { name: toolChoice } }
+      }
     }
     res = await fetch('https://api.openai.com/v1/chat/completions', {
       method: 'POST',
@@ -342,6 +348,7 @@ async function chatAnthropic(
   tools: readonly AiToolDefinition[],
   timeoutMs?: number,
   signal?: AbortSignal,
+  toolChoice?: string,
 ): Promise<AiChatResult> {
   const { system, rest } = anthropicMessages(messages)
   const bound = bindChatTimeout(timeoutMs, signal)
@@ -360,6 +367,9 @@ async function chatAnthropic(
         description: tool.description,
         input_schema: tool.parameters,
       }))
+      if (toolChoice && tools.some((tool) => tool.name === toolChoice)) {
+        body.tool_choice = { type: 'tool', name: toolChoice }
+      }
     }
     res = await fetch('https://api.anthropic.com/v1/messages', {
       method: 'POST',
@@ -421,10 +431,26 @@ export async function completeAiChatWithKey(
   const model = aiProviderDef(provider).defaultModel
   const tools = options?.tools ?? []
   if (provider === 'openai') {
-    return chatOpenAi(apiKey, model, messages, tools, options?.timeoutMs, options?.signal)
+    return chatOpenAi(
+      apiKey,
+      model,
+      messages,
+      tools,
+      options?.timeoutMs,
+      options?.signal,
+      options?.toolChoice,
+    )
   }
   if (provider === 'anthropic') {
-    return chatAnthropic(apiKey, model, messages, tools, options?.timeoutMs, options?.signal)
+    return chatAnthropic(
+      apiKey,
+      model,
+      messages,
+      tools,
+      options?.timeoutMs,
+      options?.signal,
+      options?.toolChoice,
+    )
   }
   return { ok: false, error: `Unsupported provider: ${provider}`, code: 'unknown' }
 }

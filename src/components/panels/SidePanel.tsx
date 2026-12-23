@@ -43,6 +43,8 @@ import {
   agentHistoryPreview,
   appendAgentHistoryEntry,
   captureAgentProjectFiles,
+  ensureAgentHistoryBaseline,
+  keepAgentHistoryEntries,
   laterAgentHistoryCount,
   loadAgentHistory,
   recallAgentChatSession,
@@ -904,13 +906,19 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
 
   const persist = useCallback(
     async (nextLastTurn: AgentLastTurn | null, nextEntries: AgentHistoryEntry[]) => {
-      rememberAgentChatSession(sessionRoot, { lastTurn: nextLastTurn, entries: nextEntries })
+      let entriesToSave = nextEntries
+      if (!entriesToSave.length && projectOpen && state.projectRoot) {
+        const loaded = await loadAgentHistory(state.projectRoot, defaultAiProjectFs())
+        entriesToSave = keepAgentHistoryEntries(entriesToSave, loaded.entries)
+      }
+      rememberAgentChatSession(sessionRoot, { lastTurn: nextLastTurn, entries: entriesToSave })
       if (!projectOpen || !state.projectRoot || historyRoot !== state.projectRoot) return
       await saveAgentHistory(
         state.projectRoot,
-        { lastTurn: nextLastTurn, entries: nextEntries },
+        { lastTurn: nextLastTurn, entries: entriesToSave },
         defaultAiProjectFs(),
       )
+      if (entriesToSave !== nextEntries) setEntries(entriesToSave)
     },
     [historyRoot, projectOpen, sessionRoot, state.projectRoot],
   )
@@ -952,7 +960,19 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
       if (cancelled) return
       const session = recallAgentChatSession(root)
       const nextLastTurn = loaded.lastTurn ?? session?.lastTurn ?? null
-      const nextEntries = loaded.entries.length ? loaded.entries : (session?.entries ?? [])
+      let nextEntries = loaded.entries.length ? loaded.entries : (session?.entries ?? [])
+      if (!nextEntries.length) {
+        const files = await captureAgentProjectFiles(root, defaultAiProjectFs())
+        if (cancelled) return
+        nextEntries = ensureAgentHistoryBaseline(nextEntries, files)
+        if (nextEntries.length) {
+          await saveAgentHistory(
+            root,
+            { lastTurn: nextLastTurn, entries: nextEntries },
+            defaultAiProjectFs(),
+          )
+        }
+      }
       setLastTurn(nextLastTurn)
       setEntries(nextEntries)
       setSelectedId(nextEntries[nextEntries.length - 1]?.id ?? null)
@@ -1151,6 +1171,10 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
 
     try {
       await agent.restoreLatestIfBrowsing()
+      const beforeFiles =
+        projectOpen && state.projectRoot
+          ? await captureAgentProjectFiles(state.projectRoot, defaultAiProjectFs())
+          : null
 
       if (!listAiKeyStatus().some((s) => s.configured)) {
         setKeyReady(false)
@@ -1182,7 +1206,11 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
 
       if (!result.ok) {
         if (result.code === 'no_key') setKeyReady(false)
-        await finish(result.error, result.writes ?? [])
+        if (beforeFiles && result.writes?.length && state.projectRoot) {
+          await restoreAgentProjectFiles(state.projectRoot, beforeFiles, defaultAiProjectFs())
+          await reloadFolderProjectFromDisk()
+        }
+        await finish(result.error, [])
         return
       }
 
@@ -1193,7 +1221,7 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
         : ''
       await finish(`${result.text}${writeNote}`.trim(), result.writes)
     } catch (err) {
-      await finish(err instanceof Error ? err.message : String(err))
+      await finish(err instanceof Error ? err.message : String(err), [])
     } finally {
       agent.setBusy(false)
       setWorking(null)

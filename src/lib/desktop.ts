@@ -54,6 +54,7 @@ export type CelloDesktopApi = {
     provider: string
     messages: DesktopAiChatMessage[]
     tools?: AiToolDefinition[]
+    toolChoice?: string
     timeoutMs?: number
   }) => Promise<DesktopAiChatResult>
   minimize: () => Promise<unknown>

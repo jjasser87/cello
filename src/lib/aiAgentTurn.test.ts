@@ -340,6 +340,10 @@ describe('completeAiAgentTurn file tools', () => {
       }
       const toolNames = (body.tools ?? []).map((tool) => tool.function?.name ?? tool.name)
       assert.deepEqual(toolNames, ['apply_project_structure'])
+      assert.deepEqual(
+        (body as { tool_choice?: { function?: { name?: string } } }).tool_choice,
+        { type: 'function', function: { name: 'apply_project_structure' } },
+      )
       if (calls > 1) throw new Error('T-test create should not take another model turn after apply')
       return new Response(
         JSON.stringify({
@@ -858,6 +862,231 @@ describe('completeAiAgentTurn file tools', () => {
       })
       assert.equal(result.ok, false)
       if (!result.ok) assert.match(result.error, new RegExp(AI_AGENT_TIMEOUT_MESSAGE))
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('finishes the Mac explain-script create after chat text instead of stopping', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    const { emptyManifestText } = await import('./aiProjectStructure.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-mac-create-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
+    await writeFile(path.join(root, 'analysis.R'), 'x <- 1\n', 'utf8')
+    await mkdir(path.join(root, '.cello'), { recursive: true })
+    await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        tools?: { function?: { name?: string } }[]
+        tool_choice?: { function?: { name?: string } }
+        messages?: { role?: string; content?: string }[]
+      }
+      const toolNames = (body.tools ?? []).map((tool) => tool.function?.name)
+      assert.deepEqual(toolNames, ['apply_project_structure'])
+      assert.equal(body.tool_choice?.function?.name, 'apply_project_structure')
+      if (calls === 1) {
+        const system = body.messages?.find((message) => message.role === 'system')?.content ?? ''
+        assert.match(system, /Open project files:/)
+        assert.match(system, /cello\.json/)
+        return new Response(
+          JSON.stringify({
+            choices: [{ message: { content: 'A T-test compares two group means.' } }],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_apply',
+                    type: 'function',
+                    function: {
+                      name: 'apply_project_structure',
+                      arguments: JSON.stringify({
+                        mode: 'replace',
+                        language: 'r',
+                        cells: [
+                          {
+                            name: 'Libraries',
+                            code: 'library(stats)',
+                            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                          {
+                            name: 'Data',
+                            code: 'x <- rnorm(8)',
+                            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                          {
+                            name: 'Test',
+                            code: 't.test(x)',
+                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    try {
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          { role: 'user', content: 'create a script that explains the T-test for me' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        fs: nodeFs(),
+      })
+      assert.equal(result.ok, true, result.ok ? '' : result.error)
+      if (result.ok) {
+        assert.equal(result.text, 'Updated the project.')
+        assert.ok(result.writes.includes('cello.json'))
+        assert.ok(result.writes.includes('analysis.R'))
+        assert.ok(result.writes.includes('.cello/ui.json'))
+      }
+      assert.equal(calls, 2)
+      const manifest = JSON.parse(await readFile(path.join(root, 'cello.json'), 'utf8')) as {
+        cells: { name: string; code: string }[]
+      }
+      assert.deepEqual(
+        manifest.cells.map((cell) => cell.name),
+        ['Libraries', 'Data', 'Test'],
+      )
+      assert.match(await readFile(path.join(root, 'analysis.R'), 'utf8'), /t\.test/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('retries apply_project_structure after a refused explanation-only create', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    const { emptyManifestText } = await import('./aiProjectStructure.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-explain-apply-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
+    await writeFile(path.join(root, 'analysis.R'), 'x <- 1\n', 'utf8')
+    await mkdir(path.join(root, '.cello'), { recursive: true })
+    await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: { role?: string; content?: string }[]
+      }
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_explain',
+                      type: 'function',
+                      function: {
+                        name: 'apply_project_structure',
+                        arguments: JSON.stringify({
+                          mode: 'replace',
+                          language: 'r',
+                          cells: [
+                            {
+                              name: 'T-test explanation',
+                              code: '# T-test Explanation\n\n## Purpose\nThis script explains the T-test.\n',
+                              explanation: '## Purpose\n\nExplain the T-test.\n',
+                            },
+                          ],
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      const toolText = (body.messages ?? [])
+        .filter((message) => message.role === 'tool')
+        .map((message) => message.content ?? '')
+        .join('\n')
+      assert.match(toolText, /task code/)
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_apply',
+                    type: 'function',
+                    function: {
+                      name: 'apply_project_structure',
+                      arguments: JSON.stringify({
+                        mode: 'replace',
+                        language: 'r',
+                        cells: [
+                          {
+                            name: 'Libraries',
+                            code: 'library(stats)',
+                            explanation: '## Purpose\n\nLoad stats.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                          {
+                            name: 'Test',
+                            code: 't.test(c(1, 2, 3), c(4, 5, 6))',
+                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    try {
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          { role: 'user', content: 'create a script that explains the T-test for me' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        fs: nodeFs(),
+      })
+      assert.equal(result.ok, true, result.ok ? '' : result.error)
+      assert.equal(calls, 2)
+      assert.match(await readFile(path.join(root, 'analysis.R'), 'utf8'), /t\.test/)
     } finally {
       globalThis.fetch = originalFetch
     }
