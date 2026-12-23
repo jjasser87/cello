@@ -1,13 +1,20 @@
-import { Fragment, useEffect, useRef, useState } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState } from 'react'
 import { FlowGraphView } from '../FlowGraph'
 import { PanelExpandButton, PanelExpandOverlay } from '../PanelExpandOverlay'
 import {
   buildCellAssistSystemPrompt,
-  completeAiChat,
+  agentWorkingLabel,
+  completeAiAgentTurn,
   listAiKeyStatus,
+  NO_EXPLAIN_COMMENTS_REPLY,
   NO_KEY_MESSAGE,
   resolveActiveAiProvider,
+  type AiAgentProgress,
 } from '../../lib/aiClient.ts'
+import {
+  buildAddressCommentsPrompt,
+  collectExplainComments,
+} from '../../lib/aiExplainComments.ts'
 import { aiProviderDef } from '../../lib/aiProviders.ts'
 import {
   detailFromPreview,
@@ -36,6 +43,30 @@ import { ExplainPanel } from './ExplainPanel'
 import { FilesPanel } from './FilesPanel'
 import { FindPanel, type CodeRevealRequest } from './FindPanel'
 import { PanelHistorySelect } from './PanelHistorySelect'
+import {
+  agentGreetingText,
+  agentHistoryPreview,
+  appendAgentHistoryEntry,
+  captureAgentProjectFiles,
+  keepAgentHistoryEntries,
+  keepAgentHistoryOnOpen,
+  laterAgentHistoryCount,
+  loadAgentHistory,
+  projectFilesAreBlankUntitled,
+  projectFilesHaveRunnableCode,
+  recallAgentChatSession,
+  recallAgentUiSession,
+  rememberAgentChatSession,
+  rememberAgentUiSession,
+  restoreAgentProjectFiles,
+  revertAgentHistory,
+  saveAgentHistory,
+  startNewAgentChat,
+  visibleAgentTurn,
+  type AgentHistoryEntry,
+  type AgentLastTurn,
+} from '../../lib/aiAgentChat.ts'
+import { defaultAiProjectFs } from '../../lib/aiProjectFiles.ts'
 
 /**
  * Ribbon order (2026-12-03):
@@ -66,6 +97,8 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
   const open = state.sidePanelOpen
   const bodyRef = useRef<HTMLDivElement>(null)
   const explainStale = isExplanationStale(activeCell)
+  const agent = useAgentHistory(api)
+  const [addressCommentsTick, setAddressCommentsTick] = useState(0)
 
   const isFlow = open && state.activePanel === 'structure'
   const { moreBelow } = useOverflowFade(bodyRef)
@@ -101,7 +134,15 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
                 className={`side-panel-body${isFlow ? ' is-flow' : ''}`}
               >
                 {state.activePanel === 'cells' && <CellsPanel api={api} />}
-                {state.activePanel === 'explain' && <ExplainPanel api={api} />}
+                {state.activePanel === 'explain' && (
+                  <ExplainPanel
+                    api={api}
+                    onAddressComments={() => {
+                      api.setPanel('ai')
+                      setAddressCommentsTick((tick) => tick + 1)
+                    }}
+                  />
+                )}
                 {state.activePanel === 'plot' && <PlotPanel api={api} />}
                 {state.activePanel === 'files' && <FilesPanel api={api} />}
                 {state.activePanel === 'env' && <EnvPanel api={api} />}
@@ -111,7 +152,9 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
                 {state.activePanel === 'find' && (
                   <FindPanel api={api} onRevealCode={onRevealCode} />
                 )}
-                {state.activePanel === 'ai' && <AiPanel api={api} />}
+                <div hidden={state.activePanel !== 'ai'}>
+                  <AiPanel api={api} agent={agent} addressCommentsTick={addressCommentsTick} />
+                </div>
               </div>
               <div className="side-panel-fade" aria-hidden="true" />
             </div>
@@ -119,6 +162,7 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
             {state.activePanel === 'plot' && <PlotHistoryBar api={api} />}
             {state.activePanel === 'data' && <DataHistoryBar api={api} />}
             {state.activePanel === 'console' && <ConsoleHistoryBar api={api} />}
+            {state.activePanel === 'ai' && <AgentHistoryBar agent={agent} />}
           </div>
         </div>
       </div>
@@ -181,7 +225,10 @@ function PanelHeader({
     structure: { title: 'Script flow', blurb: 'Mermaid graph of how cells connect — Edit to customize.' },
     console: { title: 'Console', blurb: 'Output for the selected cell — history at the bottom.' },
     find: { title: 'Find', blurb: 'Search names, code, and explanations across cells.' },
-    ai: { title: 'Agent', blurb: 'Suggests — never silent rewrites.' },
+    ai: {
+      title: 'Agent',
+      blurb: 'Reads and edits the open project folder. Needs a folder project.',
+    },
   }
   const copy = titles[panel]
   return (
@@ -842,21 +889,314 @@ function StructurePanel({ api }: SidePanelProps) {
   )
 }
 
-function AiPanel({ api }: SidePanelProps) {
-  const { state, activeCell } = api
+type AgentHistoryApi = {
+  lastTurn: AgentLastTurn | null
+  entries: AgentHistoryEntry[]
+  selectedId: string | null
+  busy: boolean
+  setBusy: (busy: boolean) => void
+  visibleTurn: AgentLastTurn | null
+  pendingPrompt: string | null
+  setPendingPrompt: (prompt: string | null) => void
+  recordTurn: (
+    turn: AgentLastTurn,
+    files: Record<string, string> | null,
+  ) => Promise<void>
+  startNewChat: () => Promise<void>
+  selectHistory: (id: string) => Promise<void>
+  revertHistory: () => Promise<void>
+  restoreLatestIfBrowsing: () => Promise<void>
+  working: AiAgentProgress | null
+  setWorking: (working: AiAgentProgress | null) => void
+}
+
+function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
+  const { state, refreshDiskFiles, reloadFolderProjectFromDisk } = api
+  const projectOpen = Boolean(state.projectRoot) && state.filesSource === 'disk'
+  const sessionRoot = projectOpen ? state.projectRoot : null
+  const recalled = recallAgentChatSession(sessionRoot)
+  const recalledUi = recallAgentUiSession(sessionRoot)
+  const [lastTurn, setLastTurn] = useState<AgentLastTurn | null>(recalled?.lastTurn ?? null)
+  const [entries, setEntries] = useState<AgentHistoryEntry[]>(recalled?.entries ?? [])
+  const [selectedId, setSelectedId] = useState<string | null>(
+    recalled?.entries[recalled.entries.length - 1]?.id ?? null,
+  )
+  const [busy, setBusyState] = useState(recalledUi?.busy ?? false)
+  const [pendingPrompt, setPendingPromptState] = useState<string | null>(
+    recalledUi?.pendingPrompt ?? null,
+  )
+  const [working, setWorkingState] = useState<AiAgentProgress | null>(
+    recalledUi?.working ?? null,
+  )
+  const [historyRoot, setHistoryRoot] = useState<string | null>(null)
+  const entriesRef = useRef(entries)
+  const selectedRef = useRef(selectedId)
+  const uiRef = useRef({ pendingPrompt, busy, working })
+  entriesRef.current = entries
+  selectedRef.current = selectedId
+  uiRef.current = { pendingPrompt, busy, working }
+
+  const persistUi = useCallback(
+    (next: { pendingPrompt: string | null; busy: boolean; working: AiAgentProgress | null }) => {
+      uiRef.current = next
+      rememberAgentUiSession(sessionRoot, next)
+    },
+    [sessionRoot],
+  )
+  const setBusy = useCallback(
+    (next: boolean) => {
+      setBusyState(next)
+      persistUi({ ...uiRef.current, busy: next })
+    },
+    [persistUi],
+  )
+  const setPendingPrompt = useCallback(
+    (next: string | null) => {
+      setPendingPromptState(next)
+      persistUi({ ...uiRef.current, pendingPrompt: next })
+    },
+    [persistUi],
+  )
+  const setWorking = useCallback(
+    (next: AiAgentProgress | null) => {
+      setWorkingState(next)
+      persistUi({ ...uiRef.current, working: next })
+    },
+    [persistUi],
+  )
+
+  const persist = useCallback(
+    async (nextLastTurn: AgentLastTurn | null, nextEntries: AgentHistoryEntry[]) => {
+      let entriesToSave = nextEntries
+      if (!entriesToSave.length && projectOpen && state.projectRoot) {
+        const loaded = await loadAgentHistory(state.projectRoot, defaultAiProjectFs())
+        entriesToSave = keepAgentHistoryEntries(entriesToSave, loaded.entries)
+      }
+      rememberAgentChatSession(sessionRoot, { lastTurn: nextLastTurn, entries: entriesToSave })
+      if (!projectOpen || !state.projectRoot || historyRoot !== state.projectRoot) return
+      await saveAgentHistory(
+        state.projectRoot,
+        { lastTurn: nextLastTurn, entries: entriesToSave },
+        defaultAiProjectFs(),
+      )
+      if (entriesToSave !== nextEntries) setEntries(entriesToSave)
+    },
+    [historyRoot, projectOpen, sessionRoot, state.projectRoot],
+  )
+
+  const applyProjectFiles = useCallback(
+    async (files: Record<string, string>) => {
+      if (!projectOpen || !state.projectRoot) return
+      const restored = await restoreAgentProjectFiles(
+        state.projectRoot,
+        files,
+        defaultAiProjectFs(),
+      )
+      if (!restored.ok) return
+      if (files['cello.json'] || files['.cello/ui.json']) {
+        await reloadFolderProjectFromDisk()
+      } else {
+        await refreshDiskFiles()
+      }
+    },
+    [projectOpen, refreshDiskFiles, reloadFolderProjectFromDisk, state.projectRoot],
+  )
+
+  useEffect(() => {
+    let cancelled = false
+    const root = projectOpen ? state.projectRoot : null
+    setHistoryRoot(null)
+    void (async () => {
+      if (!root) {
+        if (!cancelled) {
+          const session = recallAgentChatSession(null)
+          setLastTurn(session?.lastTurn ?? null)
+          setEntries(session?.entries ?? [])
+          setSelectedId(session?.entries[session.entries.length - 1]?.id ?? null)
+          setHistoryRoot(null)
+        }
+        return
+      }
+      const loaded = await loadAgentHistory(root, defaultAiProjectFs())
+      if (cancelled) return
+      const session = recallAgentChatSession(root)
+      const nextLastTurn = loaded.lastTurn ?? session?.lastTurn ?? null
+      const files = await captureAgentProjectFiles(root, defaultAiProjectFs())
+      if (cancelled) return
+      const nextEntries = keepAgentHistoryOnOpen(
+        loaded.entries,
+        session?.entries ?? [],
+        files,
+      )
+      if (nextEntries !== loaded.entries) {
+        await saveAgentHistory(
+          root,
+          { lastTurn: nextLastTurn, entries: nextEntries },
+          defaultAiProjectFs(),
+        )
+      }
+      setLastTurn(nextLastTurn)
+      setEntries(nextEntries)
+      setSelectedId(nextEntries[nextEntries.length - 1]?.id ?? null)
+      setHistoryRoot(root)
+    })()
+    return () => {
+      cancelled = true
+    }
+  }, [projectOpen, state.projectRoot])
+
+  const recordTurn = useCallback(
+    async (turn: AgentLastTurn, files: Record<string, string> | null) => {
+      const nextEntries = files
+        ? appendAgentHistoryEntry(entriesRef.current, {
+            timestamp: turn.timestamp,
+            prompt: turn.prompt,
+            reply: turn.reply,
+            files,
+          })
+        : entriesRef.current
+      const latestId = nextEntries[nextEntries.length - 1]?.id ?? null
+      setLastTurn(turn)
+      setEntries(nextEntries)
+      setSelectedId(latestId)
+      setPendingPrompt(null)
+      await persist(turn, nextEntries)
+    },
+    [persist, setPendingPrompt],
+  )
+
+  const startNewChat = useCallback(async () => {
+    const files =
+      projectOpen && state.projectRoot
+        ? await captureAgentProjectFiles(state.projectRoot, defaultAiProjectFs())
+        : {}
+    const next = startNewAgentChat(entriesRef.current, files)
+    const latestId = next.entries[next.entries.length - 1]?.id ?? null
+    setLastTurn(null)
+    setEntries(next.entries)
+    setSelectedId(latestId)
+    setPendingPrompt(null)
+    setWorking(null)
+    rememberAgentChatSession(sessionRoot, next)
+    await persist(null, next.entries)
+  }, [persist, projectOpen, sessionRoot, setPendingPrompt, setWorking, state.projectRoot])
+
+  const selectHistory = useCallback(
+    async (id: string) => {
+      const entry = entriesRef.current.find((item) => item.id === id)
+      if (!entry) return
+      setSelectedId(id)
+      await applyProjectFiles(entry.files)
+    },
+    [applyProjectFiles],
+  )
+
+  const revertHistory = useCallback(async () => {
+    const id = selectedRef.current
+    if (!id) return
+    const entry = entriesRef.current.find((item) => item.id === id)
+    if (!entry) return
+    const nextEntries = revertAgentHistory(entriesRef.current, id)
+    const turn = { prompt: entry.prompt, reply: entry.reply, timestamp: entry.timestamp }
+    setLastTurn(turn)
+    setEntries(nextEntries)
+    setSelectedId(id)
+    await applyProjectFiles(entry.files)
+    await persist(turn, nextEntries)
+  }, [applyProjectFiles, persist])
+
+  const restoreLatestIfBrowsing = useCallback(async () => {
+    const latest = entriesRef.current[entriesRef.current.length - 1]
+    if (!latest) return
+    if (selectedRef.current && selectedRef.current !== latest.id) {
+      setSelectedId(latest.id)
+      await applyProjectFiles(latest.files)
+    }
+  }, [applyProjectFiles])
+
+  return {
+    lastTurn,
+    entries,
+    selectedId,
+    busy,
+    setBusy,
+    visibleTurn: visibleAgentTurn(lastTurn, entries, selectedId),
+    pendingPrompt,
+    setPendingPrompt,
+    recordTurn,
+    startNewChat,
+    selectHistory,
+    revertHistory,
+    restoreLatestIfBrowsing,
+    working,
+    setWorking,
+  }
+}
+
+function AgentHistoryBar({ agent }: { agent: AgentHistoryApi }) {
+  const { entries, selectedId, busy, selectHistory, revertHistory } = agent
+  if (entries.length === 0) return null
+  const latest = entries[entries.length - 1]
+  const currentId = selectedId ?? latest?.id ?? ''
+  const current = entries.find((entry) => entry.id === currentId) ?? latest
+  if (!current) return null
+
+  const options = entries
+    .map((item, index) => ({
+      id: item.id,
+      label: historyOptionLabel(
+        index,
+        entries.length,
+        item.timestamp,
+        agentHistoryPreview(item),
+      ),
+    }))
+    .reverse()
+
+  const discardCount = laterAgentHistoryCount(entries, current.id)
+  const canRevert = !busy && discardCount > 0
+
+  return (
+    <PanelHistorySelect
+      ariaLabel="Agent history for this project"
+      options={options}
+      value={current.id}
+      onSelect={(id) => {
+        if (busy) return
+        void selectHistory(id)
+      }}
+      onRevert={() => {
+        void revertHistory()
+      }}
+      canRevert={canRevert}
+      discardCount={discardCount}
+      seriesKind="agent"
+      revertTitle={
+        canRevert
+          ? `Restore this AI-created project and delete ${discardCount} newer Agent history ${discardCount === 1 ? 'entry' : 'entries'}`
+          : 'Already at the latest Agent project state'
+      }
+    />
+  )
+}
+
+function AiPanel({
+  api,
+  agent,
+  addressCommentsTick = 0,
+}: SidePanelProps & { agent: AgentHistoryApi; addressCommentsTick?: number }) {
+  const { state, activeCell, refreshDiskFiles, reloadFolderProjectFromDisk } = api
   const [draft, setDraft] = useState('')
-  const [busy, setBusy] = useState(false)
   const [keyReady, setKeyReady] = useState(() => listAiKeyStatus().some((s) => s.configured))
   const [providerLabel, setProviderLabel] = useState<string | null>(() => {
     const id = resolveActiveAiProvider()
     return id ? aiProviderDef(id).label : null
   })
-  const [thread, setThread] = useState<{ role: 'user' | 'agent'; text: string }[]>([
-    {
-      role: 'agent',
-      text: 'Ask about the active cell, or use Explain cell. Suggestions only — nothing is applied silently.',
-    },
-  ])
+  const projectOpen = Boolean(state.projectRoot) && state.filesSource === 'disk'
+  const busy = agent.busy
+  const working = agent.working
+  const setWorking = agent.setWorking
+  const handledCommentsTick = useRef(0)
 
   useEffect(() => {
     const refresh = () => {
@@ -874,19 +1214,66 @@ function AiPanel({ api }: SidePanelProps) {
   const cellLanguage = languageLabel(
     resolveEnvDisplayLanguage(activeCell, state.cells, state.language),
   )
+  const shown = agent.visibleTurn
+  const pendingPrompt = agent.pendingPrompt
+
+  const refreshProjectAfterWrites = async (writes: string[]) => {
+    if (!writes.length) return
+    if (
+      writes.some(
+        (path) =>
+          path === 'cello.json' ||
+          path.endsWith('/cello.json') ||
+          path === '.cello/ui.json',
+      )
+    ) {
+      await reloadFolderProjectFromDisk()
+    } else {
+      await refreshDiskFiles()
+    }
+  }
+
+  const snapshotAfterWrites = async (writes: string[]) => {
+    if (!writes.length || !projectOpen || !state.projectRoot) return null
+    return captureAgentProjectFiles(state.projectRoot, defaultAiProjectFs())
+  }
 
   const runPrompt = async (question: string) => {
     const trimmed = question.trim()
     if (!trimmed || busy) return
 
-    setBusy(true)
-    setThread((prev) => [...prev, { role: 'user', text: trimmed }])
+    agent.setBusy(true)
+    setWorking({ phase: 'sent' })
+    agent.setPendingPrompt(trimmed)
     setDraft('')
 
+    const finish = async (reply: string, writes: string[] = []) => {
+      await refreshProjectAfterWrites(writes)
+      const files = await snapshotAfterWrites(writes)
+      await agent.recordTurn(
+        { prompt: trimmed, reply, timestamp: Date.now() },
+        files && Object.keys(files).length ? files : null,
+      )
+    }
+
     try {
+      await agent.restoreLatestIfBrowsing()
+      const beforeFiles =
+        projectOpen && state.projectRoot
+          ? await captureAgentProjectFiles(state.projectRoot, defaultAiProjectFs())
+          : null
+
+      const comments = collectExplainComments(state.cells)
+      if (trimmed === 'Address every comment left in the Explain helper.' || trimmed.startsWith('Address every comment left in the Explain helper.')) {
+        if (!comments.length) {
+          await finish(NO_EXPLAIN_COMMENTS_REPLY)
+          return
+        }
+      }
+
       if (!listAiKeyStatus().some((s) => s.configured)) {
         setKeyReady(false)
-        setThread((prev) => [...prev, { role: 'agent', text: NO_KEY_MESSAGE }])
+        await finish(NO_KEY_MESSAGE)
         return
       }
 
@@ -896,36 +1283,88 @@ function AiPanel({ api }: SidePanelProps) {
         code: activeCell.code,
         explanation: activeCell.explanation,
         envNames: state.env.map((item) => item.name),
+        projectRoot: projectOpen ? state.projectRoot : null,
+        filesSource: state.filesSource,
       })
 
-      const result = await completeAiChat({
+      const prior = agent.lastTurn
+      const result = await completeAiAgentTurn({
         messages: [
           { role: 'system', content: system },
-          { role: 'user', content: trimmed },
+          ...(prior
+            ? [
+                { role: 'user' as const, content: prior.prompt },
+                { role: 'assistant' as const, content: prior.reply },
+              ]
+            : []),
+          {
+            role: 'user',
+            content:
+              trimmed.startsWith('Address every comment left in the Explain helper.') &&
+              comments.length
+                ? buildAddressCommentsPrompt(comments)
+                : trimmed,
+          },
         ],
+        project: {
+          projectRoot: projectOpen ? state.projectRoot : null,
+          filesSource: state.filesSource,
+        },
+        priorPrompt: prior?.prompt ?? null,
+        onProgress: setWorking,
       })
 
       if (!result.ok) {
         if (result.code === 'no_key') setKeyReady(false)
-        setThread((prev) => [...prev, { role: 'agent', text: result.error }])
+        if (state.projectRoot) {
+          const afterFiles = await captureAgentProjectFiles(
+            state.projectRoot,
+            defaultAiProjectFs(),
+          )
+          const historyFiles = agent.entries[agent.entries.length - 1]?.files
+          const restoreFiles =
+            beforeFiles && projectFilesHaveRunnableCode(beforeFiles)
+              ? beforeFiles
+              : historyFiles && projectFilesHaveRunnableCode(historyFiles)
+                ? historyFiles
+                : null
+          if (
+            restoreFiles &&
+            (result.writes?.length || projectFilesAreBlankUntitled(afterFiles))
+          ) {
+            await restoreAgentProjectFiles(
+              state.projectRoot,
+              restoreFiles,
+              defaultAiProjectFs(),
+            )
+            await reloadFolderProjectFromDisk()
+          }
+        }
+        await finish(result.error, [])
         return
       }
 
       setKeyReady(true)
       setProviderLabel(aiProviderDef(result.provider).label)
-      setThread((prev) => [...prev, { role: 'agent', text: result.text }])
+      const writeNote = result.writes.length
+        ? `\n\nWrote: ${result.writes.join(', ')}`
+        : ''
+      await finish(`${result.text}${writeNote}`.trim(), result.writes)
     } catch (err) {
-      setThread((prev) => [
-        ...prev,
-        {
-          role: 'agent',
-          text: err instanceof Error ? err.message : String(err),
-        },
-      ])
+      await finish(err instanceof Error ? err.message : String(err), [])
     } finally {
-      setBusy(false)
+      agent.setBusy(false)
+      setWorking(null)
     }
   }
+
+  useEffect(() => {
+    if (!addressCommentsTick || addressCommentsTick === handledCommentsTick.current) return
+    handledCommentsTick.current = addressCommentsTick
+    void runPrompt('Address every comment left in the Explain helper.')
+    // The Explain button asks the Agent to address comments once per click.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [addressCommentsTick])
 
   return (
     <div className="ai-panel">
@@ -933,6 +1372,11 @@ function AiPanel({ api }: SidePanelProps) {
         {keyReady
           ? `Using ${providerLabel ?? 'configured provider'} · Settings → AI providers`
           : 'No API key · open Settings (⌘/Ctrl+Shift+P) → AI providers'}
+      </p>
+      <p className={`muted small ai-key-status${projectOpen ? '' : ' is-warn'}`}>
+        {projectOpen
+          ? `Project folder open · Agent can read and edit files`
+          : 'No folder open · Agent cannot read or edit files'}
       </p>
       <div className="ai-quick">
         <button
@@ -947,13 +1391,40 @@ function AiPanel({ api }: SidePanelProps) {
         >
           Explain cell
         </button>
+        <button
+          type="button"
+          className="ghost-block"
+          disabled={busy}
+          onClick={() => void agent.startNewChat()}
+        >
+          New Chat
+        </button>
+        <button
+          type="button"
+          className="ghost-block"
+          disabled={busy}
+          onClick={() => void runPrompt('Address every comment left in the Explain helper.')}
+        >
+          Address comments
+        </button>
       </div>
       <div className="ai-thread">
-        {thread.map((message, index) => (
-          <div key={index} className={`ai-bubble ai-${message.role}`}>
-            {message.text}
+        {pendingPrompt ? (
+          <div className="ai-bubble ai-user">{pendingPrompt}</div>
+        ) : shown ? (
+          <>
+            <div className="ai-bubble ai-user">{shown.prompt}</div>
+            <div className="ai-bubble ai-agent">{shown.reply}</div>
+          </>
+        ) : (
+          <div className="ai-bubble ai-agent">{agentGreetingText(projectOpen)}</div>
+        )}
+        {busy && working ? (
+          <div className="ai-working" role="status" aria-live="polite">
+            <span className="status-dot status-running" aria-hidden="true" />
+            <span>{agentWorkingLabel(working)}</span>
           </div>
-        ))}
+        ) : null}
       </div>
       <div className="ai-compose">
         <input

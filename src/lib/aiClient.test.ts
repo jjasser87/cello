@@ -61,6 +61,26 @@ describe('aiClient', () => {
     }
   })
 
+  it('detects create requests and leaves explain-this-cell as chat', async () => {
+    const { isAgentCreateRequest } = await import('./aiClient.ts')
+    assert.equal(isAgentCreateRequest('Create a T-test project'), true)
+    assert.equal(isAgentCreateRequest('create a script that explains the T-test for me'), true)
+    assert.equal(isAgentCreateRequest('create a script that explains the T-test for me.'), true)
+    assert.equal(isAgentCreateRequest('Explain a T-test'), true)
+    assert.equal(
+      isAgentCreateRequest(
+        'Explain what this cell does, note risks or missing steps, and suggest one focused improvement. Do not rewrite the whole cell unless asked.',
+      ),
+      false,
+    )
+    assert.equal(isAgentCreateRequest('Set analysis.R to x <- 42'), false)
+    assert.equal(isAgentCreateRequest('Keep listing files'), false)
+    assert.equal(isAgentCreateRequest('try again'), false)
+    const { isAgentRetryRequest } = await import('./aiClient.ts')
+    assert.equal(isAgentRetryRequest('try again'), true)
+    assert.equal(isAgentRetryRequest('Try again please'), true)
+  })
+
   it('buildCellAssistSystemPrompt includes cell context', async () => {
     const { buildCellAssistSystemPrompt } = await import('./aiClient.ts')
     const prompt = buildCellAssistSystemPrompt({
@@ -74,6 +94,21 @@ describe('aiClient', () => {
     assert.match(prompt, /read\.csv/)
     assert.match(prompt, /Load raw pay data/)
     assert.match(prompt, /\bdf\b/)
+    assert.match(prompt, /Cello environment instructions/)
+    assert.match(prompt, /cello\.json/)
+  })
+
+  it('truncates long cell context in the Agent system prompt', async () => {
+    const { buildCellAssistSystemPrompt } = await import('./aiClient.ts')
+    const prompt = buildCellAssistSystemPrompt({
+      cellName: 'Load',
+      language: 'R',
+      code: `x <- 1\n${'y <- 2\n'.repeat(400)}`,
+      explanation: `Purpose ${'detail '.repeat(200)}`,
+    })
+    assert.match(prompt, /…\(truncated\)/)
+    assert.equal(prompt.includes('y <- 2\n'.repeat(400)), false)
+    assert.ok(prompt.length < 9000)
   })
 
   it('completeAiChatWithKey calls OpenAI-shaped endpoint', async () => {

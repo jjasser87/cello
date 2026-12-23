@@ -31,7 +31,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   completeAiChatWithKey,
-  type AiChatMessage,
+  normalizeAiChatMessages,
+  normalizeAiToolDefinitions,
 } from '../src/lib/aiChatHttp.ts'
 import { isAiProviderId, type AiProviderId } from '../src/lib/aiProviders.ts'
 import { CELLO_CONTENT_SECURITY_POLICY } from '../src/lib/cspPolicy.ts'
@@ -531,7 +532,10 @@ function registerDesktopStoreIpc() {
     if (!isAiProviderId(provider)) {
       return { ok: false, error: 'Unknown AI provider', code: 'unknown' }
     }
-    const messages = Array.isArray(body.messages) ? (body.messages as AiChatMessage[]) : []
+    const messages = normalizeAiChatMessages(body.messages)
+    const tools = normalizeAiToolDefinitions(body.tools)
+    const toolChoice = typeof body.toolChoice === 'string' ? body.toolChoice : undefined
+    const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
     const apiKey = readDecryptedAiKey(provider)
     if (!apiKey) {
       return {
@@ -541,7 +545,7 @@ function registerDesktopStoreIpc() {
         code: 'no_key',
       }
     }
-    return completeAiChatWithKey(provider, apiKey, messages)
+    return completeAiChatWithKey(provider, apiKey, messages, { tools, toolChoice, timeoutMs })
   })
 }
 

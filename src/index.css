@@ -3734,6 +3734,34 @@ button.cell-stale-mark:hover {
   border: 1px solid rgba(224, 168, 74, 0.35);
 }
 
+.ai-working {
+  display: flex;
+  align-items: center;
+  gap: 0.45rem;
+  padding: 0.55rem 0.75rem;
+  border-radius: 10px;
+  border: 1px solid var(--line);
+  background: var(--wood-glow);
+  color: var(--wood-text-bright);
+  font-size: 0.86rem;
+  line-height: 1.4;
+}
+
+.ai-working .status-dot {
+  flex: 0 0 auto;
+  animation: ai-working-pulse 1s ease-in-out infinite;
+}
+
+@keyframes ai-working-pulse {
+  0%,
+  100% {
+    opacity: 0.35;
+  }
+  50% {
+    opacity: 1;
+  }
+}
+
 .ai-compose {
   margin-top: auto;
 }
