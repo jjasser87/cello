@@ -934,13 +934,13 @@ function registerProjectIpc() {
  * App / window icon candidates.
  *
  * - Dev (`npm run desktop`): prefer platform-native build icons (Notion mark).
- *   macOS uses the squircle `icon.icns` / `icon-mac.png`, not the square master.
+ *   macOS uses the opaque full-tile `icon.icns` / `icon-mac.png`.
  * - Packaged: `build/` is not shipped; Windows/Linux fall back to `dist/cello-logo.png`
  *   (Vite copies `public/`). Packaged Windows/mac also get the mark from electron-builder
  *   `win.icon` / `mac.icon` baked into the exe / `.app`.
  *
  * BrowserWindow `icon` is ignored on macOS; Dock needs `app.dock.setIcon`.
- * Packaged macOS skips setIcon so the bundle `.icns` (squircle) stays on the Dock.
+ * Packaged macOS skips setIcon so the bundle `.icns` stays on the Dock.
  * Load via buffer so asar-packaged `dist/` paths work with `nativeImage`.
  */
 async function resolveAppIconImage(): Promise<NativeImage | undefined> {
@@ -982,8 +982,8 @@ async function resolveAppIconImage(): Promise<NativeImage | undefined> {
 
 /**
  * macOS Dock: BrowserWindow `icon` does not apply; set explicitly when available.
- * Packaged apps already carry the squircle `.icns` in the bundle — do not replace
- * it with a runtime image (square `cello-logo.png` would show as a hard tile).
+ * Packaged apps already carry the full-tile `.icns` in the bundle — do not replace
+ * it with a runtime image.
  */
 function applyDockIcon(icon: NativeImage | undefined) {
   if (!icon || process.platform !== 'darwin' || !app.dock) return

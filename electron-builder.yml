@@ -34,13 +34,14 @@ nodeGypRebuild: false
 
 # Official Cello mark from the Notion project page (also public/cello-logo.png).
 # Source: Notion page icon / Cello-logo.png → build/icon.png (1024 square master).
-# macOS: scripts/make-mac-icon.py → build/icon-mac.png (squircle + alpha) + icon.icns.
+# macOS: scripts/make-mac-icon.py → build/icon-mac.png + icon.icns (opaque full tile).
 # Windows: build/icon.ico. Paths are project-root relative (not buildResources alone).
 icon: build/icon.png
 
 mac:
   category: public.app-category.developer-tools
-  # Full-tile .icns (curved corners, no inset margin) → Contents/Resources for Dock / Finder / .app.
+  # Opaque full-tile .icns (black square, no transparent corners) → Contents/Resources.
+  # macOS 26 rounds that tile itself. A pre-masked squircle is drawn on a gray plate.
   # Dev Dock (`npm run desktop`) uses app.dock.setIcon from electron/main.ts instead.
   icon: build/icon.icns
   # Targets enabled when packaging on macOS; icon assets are ready for either.
