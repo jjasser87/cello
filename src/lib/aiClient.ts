@@ -110,7 +110,11 @@ const CREATE_WRITE_NUDGE =
 const CREATE_TASK_CODE_NUDGE =
   'The last apply was refused: each cell body must contain runnable task code. Call apply_project_structure again. Put the T-test or other task code in code, for example t.test. Put Explain markdown in explanation, not in the cell body.'
 
+const CREATE_EXPLAIN_NUDGE =
+  'The last apply was refused: each cell needs cell-specific Explain markdown. Call apply_project_structure again. Write Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Expected output, Checks split into Enforced in code and For you to verify by eye, and Caveats for that cell. Do not use template defaults.'
+
 const MISSING_TASK_CODE_REFUSAL = /must contain the task code/i
+const GENERIC_EXPLAIN_REFUSAL = /cell-specific Explain markdown/i
 
 const CREATE_ONLY_APPLY_MESSAGE =
   'A create request updates the open project with apply_project_structure only. Do not list, read, or write extra files.'
@@ -215,7 +219,7 @@ export function buildCellAssistSystemPrompt(input: {
     '',
     'You are Cello’s Agent helper inside a cell-based notebook IDE.',
     celloProjectFilesOpen(project)
-      ? 'When the user asks for a change, write it to the real project files. A create request must update cello.json, the language source, Explain markdown, and Flow via apply_project_structure. The open file list is already in this prompt. Call apply_project_structure with runnable task code. Do not list or read. Do not invent extra files. If a write is refused, call apply_project_structure next with task code. A chat explanation does not update the project. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs Explain markdown, including Checks the user can run or inspect.'
+      ? 'When the user asks for a change, write it to the real project files. A create request must update cello.json, the language source, Explain markdown, and Flow via apply_project_structure. The open file list is already in this prompt. Call apply_project_structure with runnable task code. Do not list or read. Do not invent extra files. If a write is refused, call apply_project_structure next with task code. A chat explanation does not update the project. A multi-step request must become multiple cells via apply_project_structure, never one combined cell. Every generated cell needs cell-specific Explain markdown, including expected output that can be proved wrong and Checks the user can run or inspect. Do not use template defaults.'
       : 'No project folder is open — do not invent or edit files.',
     'Keep answers concise and practical. After a successful write, stop.',
     '',
@@ -530,7 +534,9 @@ export async function completeAiAgentTurn(input: {
     if (last?.role === 'tool') {
       const nudge = MISSING_TASK_CODE_REFUSAL.test(lastCreateFailure)
         ? CREATE_TASK_CODE_NUDGE
-        : CREATE_WRITE_NUDGE
+        : GENERIC_EXPLAIN_REFUSAL.test(lastCreateFailure)
+          ? CREATE_EXPLAIN_NUDGE
+          : CREATE_WRITE_NUDGE
       if (!last.content.includes(nudge)) last.content = `${last.content}\n${nudge}`
     }
 

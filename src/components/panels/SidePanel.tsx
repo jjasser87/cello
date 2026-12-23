@@ -56,6 +56,7 @@ import {
   restoreAgentProjectFiles,
   revertAgentHistory,
   saveAgentHistory,
+  startNewAgentChat,
   visibleAgentTurn,
   type AgentHistoryEntry,
   type AgentLastTurn,
@@ -887,6 +888,7 @@ type AgentHistoryApi = {
     turn: AgentLastTurn,
     files: Record<string, string> | null,
   ) => Promise<void>
+  startNewChat: () => Promise<void>
   selectHistory: (id: string) => Promise<void>
   revertHistory: () => Promise<void>
   restoreLatestIfBrowsing: () => Promise<void>
@@ -1052,6 +1054,22 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
     [persist, setPendingPrompt],
   )
 
+  const startNewChat = useCallback(async () => {
+    const files =
+      projectOpen && state.projectRoot
+        ? await captureAgentProjectFiles(state.projectRoot, defaultAiProjectFs())
+        : {}
+    const next = startNewAgentChat(entriesRef.current, files)
+    const latestId = next.entries[next.entries.length - 1]?.id ?? null
+    setLastTurn(null)
+    setEntries(next.entries)
+    setSelectedId(latestId)
+    setPendingPrompt(null)
+    setWorking(null)
+    rememberAgentChatSession(sessionRoot, next)
+    await persist(null, next.entries)
+  }, [persist, projectOpen, sessionRoot, setPendingPrompt, setWorking, state.projectRoot])
+
   const selectHistory = useCallback(
     async (id: string) => {
       const entry = entriesRef.current.find((item) => item.id === id)
@@ -1095,6 +1113,7 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
     pendingPrompt,
     setPendingPrompt,
     recordTurn,
+    startNewChat,
     selectHistory,
     revertHistory,
     restoreLatestIfBrowsing,
@@ -1332,6 +1351,14 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
           }
         >
           Explain cell
+        </button>
+        <button
+          type="button"
+          className="ghost-block"
+          disabled={busy}
+          onClick={() => void agent.startNewChat()}
+        >
+          New Chat
         </button>
       </div>
       <div className="ai-thread">

@@ -109,6 +109,11 @@ describe('apply_project_structure', () => {
       assert.match(cell.explanation ?? '', /## Checks/)
       assert.match(cell.explanation ?? '', /## Caveats/)
       assert.match(cell.explanation ?? '', /Run this cell|verify by eye/)
+      assert.equal(
+        (cell.explanation ?? '').includes('See earlier cells and the data this step reads.'),
+        false,
+      )
+      assert.match(cell.explanation ?? '', /Expected output/)
     }
 
     const script = await readFile(path.join(root, 'analysis.R'), 'utf8')
@@ -156,6 +161,68 @@ describe('apply_project_structure', () => {
     assert.equal(plot?.code, 'hist(control)')
     const script = await readFile(path.join(root, 'analysis.R'), 'utf8')
     assert.match(script, /hist\(control\)/)
+  })
+
+  it('refuses apply when Explain still uses template defaults', async () => {
+    const root = await makeProject()
+    const result = await applyProjectStructure(
+      { projectRoot: root, filesSource: 'disk' },
+      {
+        mode: 'replace',
+        language: 'r',
+        cells: [
+          {
+            name: 'Statistical test',
+            code: 't.test(control, treatment)',
+            explanation: [
+              '## Purpose',
+              '',
+              'Run the T-test.',
+              '',
+              '## Inputs',
+              '',
+              'See earlier cells and the data this step reads.',
+              '',
+              '## Outputs',
+              '',
+              'The objects, table, plot, or printed result this cell produces.',
+              '',
+              '## Dependencies',
+              '',
+              'Earlier cells, packages, and files this step needs.',
+              '',
+              '## Reasoning',
+              '',
+              'This step answers the current question.',
+              '',
+              '## Assumptions',
+              '',
+              'The inputs exist and have the shape this step expects.',
+              '',
+              '## Checks',
+              '',
+              'Run this cell and compare the output.',
+              '',
+              '### Enforced in code',
+              '- Run this cell and confirm it finishes without error.',
+              '',
+              '### For you to verify by eye',
+              '- Compare the printed result with Outputs.',
+              '',
+              '## Caveats',
+              '',
+              'Inspect the result; the explanation is not proof the code is correct.',
+              '',
+            ].join('\n'),
+          },
+        ],
+      },
+      nodeFs(),
+    )
+    assert.equal(result.ok, false)
+    if (!result.ok) {
+      assert.match(result.error ?? '', /cell-specific Explain markdown/)
+    }
   })
 
   it('structure tool is refused through executeAiFileTool with no folder', async () => {

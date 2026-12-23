@@ -21,6 +21,7 @@ import {
   rememberAgentUiSession,
   restoreAgentProjectFiles,
   revertAgentHistory,
+  startNewAgentChat,
   saveAgentHistory,
   stringifyAgentHistory,
   visibleAgentTurn,
@@ -347,6 +348,33 @@ describe('Agent project History', () => {
     const restored = await restoreAgentProjectFiles(root, snapshot, nodeFs())
     assert.equal(restored.ok, true)
     assert.match(await readFile(path.join(root, 'analysis.R'), 'utf8'), /t\.test/)
+  })
+
+  it('starts a new Agent chat with a History snapshot and keeps older entries', () => {
+    const files = { 'analysis.R': 't.test(x)\n', 'cello.json': '{"cells":["t"]}' }
+    const prior = [
+      {
+        id: 'h1',
+        timestamp: 1,
+        prompt: 'Open project',
+        reply: 'Project files on disk.',
+        files,
+      },
+    ]
+    const skipped = appendAgentHistoryEntry(prior, {
+      timestamp: 8,
+      prompt: 'same files',
+      reply: 'No change.',
+      files,
+    })
+    assert.equal(skipped.length, 1)
+    const next = startNewAgentChat(prior, files, 9)
+    assert.equal(next.lastTurn, null)
+    assert.equal(next.entries.length, 2)
+    assert.equal(next.entries[0]?.id, 'h1')
+    assert.equal(next.entries[1]?.prompt, 'New chat')
+    assert.equal(next.entries[1]?.files['analysis.R'], 't.test(x)\n')
+    assert.equal(visibleAgentTurn(next.lastTurn, next.entries, next.entries[1]?.id ?? null), null)
   })
 
   it('keeps the in-session History when the Agent panel remounts', () => {

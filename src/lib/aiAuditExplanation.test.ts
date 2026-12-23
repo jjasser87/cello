@@ -18,4 +18,18 @@ describe('Agent Explain markdown', () => {
     assert.match(md, /## Checks/)
     assert.equal(hasAuditChecks('## Purpose\n\nPlot the data.\n'), false)
   })
+
+  it('fills missing Explain sections with cell-specific text, not the old template defaults', async () => {
+    const { explanationUsesTemplateDefaults } = await import('./aiAuditExplanation.ts')
+    const md = completeAuditExplanation('Statistical test', '## Purpose\n\nRun the T-test.\n')
+    assert.match(md, /Statistical test/)
+    assert.match(md, /Expected output/)
+    assert.equal(explanationUsesTemplateDefaults(md), false)
+    assert.equal(
+      explanationUsesTemplateDefaults(
+        '## Inputs\n\nSee earlier cells and the data this step reads.\n',
+      ),
+      true,
+    )
+  })
 })

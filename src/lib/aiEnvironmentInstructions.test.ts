@@ -31,7 +31,7 @@ describe('Cello environment instructions', () => {
     assert.match(text, /focus auditing/)
     assert.match(text, /one AI-generated cell at a time/)
     assert.match(text, /One idea per cell/)
-    assert.match(text, /Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Checks, Caveats/)
+    assert.match(text, /Purpose, Inputs, Outputs, Dependencies, Reasoning, Assumptions, Expected output, Checks, Caveats/)
     assert.match(text, /what to test to audit/)
     assert.match(text, /Enforced in code/)
     assert.match(text, /verify by eye/)
@@ -44,6 +44,33 @@ describe('Cello environment instructions', () => {
     assert.match(text, /write_project_file and apply_project_structure/)
     assert.match(text, /Call apply_project_structure with runnable task code/)
     assert.match(text, /Do not list or read/)
+    assert.match(text, /audit the claims, not just the code/)
+    assert.match(text, /cell-specific explanation/)
+    assert.match(text, /Expected output/)
+    assert.match(text, /specific enough to be proved wrong/)
+    assert.match(text, /Enforced in code/)
+    assert.match(text, /For you to verify by eye/)
+    assert.match(text, /Never invent results/)
+    assert.match(text, /Never drop an assumption or caveat that affects the conclusion/)
+    assert.match(text, /writes the full project in one turn/)
+    assert.equal(text.includes('Wait for my go-ahead'), false)
+    assert.equal(text.includes('Give me one cell, or one short stage, at a time'), false)
+    assert.equal(text.includes('Start by asking me for the question'), false)
+    assert.match(text, /Do not wait for a go-ahead/)
+    assert.match(text, /Do not write one cell at a time/)
+  })
+
+  it('includes the audit rules and still says a create writes the full project', () => {
+    const text = buildCelloEnvironmentInstructions({
+      projectRoot: '/tmp/demo-project',
+      filesSource: 'disk',
+    })
+    assert.match(text, /A create writes the full project in one turn/)
+    assert.match(text, /Do not use template defaults/)
+    assert.match(text, /Expected output/)
+    assert.match(text, /Enforced in code/)
+    assert.match(text, /For you to verify by eye/)
+    assert.match(text, /Never invent results/)
   })
 
   it('forbids inventing files when no folder is open', () => {

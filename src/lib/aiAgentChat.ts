@@ -340,9 +340,12 @@ export function keepAgentHistoryOnOpen(
 export function appendAgentHistoryEntry(
   entries: AgentHistoryEntry[],
   next: Omit<AgentHistoryEntry, 'id'> & { id?: string },
+  options?: { allowUnchanged?: boolean },
 ): AgentHistoryEntry[] {
   const latest = entries[entries.length - 1]
-  if (latest && projectFilesEqual(latest.files, next.files)) return entries
+  if (!options?.allowUnchanged && latest && projectFilesEqual(latest.files, next.files)) {
+    return entries
+  }
   return [
     ...entries,
     {
@@ -353,6 +356,27 @@ export function appendAgentHistoryEntry(
       files: { ...next.files },
     },
   ]
+}
+
+/** Start a new Agent chat and keep every earlier History snapshot. */
+export function startNewAgentChat(
+  entries: AgentHistoryEntry[],
+  files: Record<string, string>,
+  timestamp = Date.now(),
+): AgentHistorySession {
+  const nextEntries = Object.keys(files).length
+    ? appendAgentHistoryEntry(
+        entries,
+        {
+          timestamp,
+          prompt: 'New chat',
+          reply: 'Started a new Agent chat.',
+          files,
+        },
+        { allowUnchanged: true },
+      )
+    : entries
+  return { lastTurn: null, entries: nextEntries }
 }
 
 async function readOptional(

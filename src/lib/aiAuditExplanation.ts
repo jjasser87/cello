@@ -48,15 +48,35 @@ function defaultSection(heading: string, name: string, existing: string): string
     return CHECKS_BODY
   }
   if (prior) return prior
-  if (heading === 'Purpose') return name
+  if (heading === 'Purpose') return `This cell is the ${name} step.`
 
-  if (heading === 'Inputs') return 'See earlier cells and the data this step reads.'
-  if (heading === 'Outputs') return 'The objects, table, plot, or printed result this cell produces.'
-  if (heading === 'Dependencies') return 'Earlier cells, packages, and files this step needs.'
-  if (heading === 'Reasoning') return `This cell carries out: ${name}.`
-  if (heading === 'Assumptions') return 'The inputs exist and have the shape this step expects.'
-  if (heading === 'Caveats') return 'Inspect the result; the explanation is not proof the code is correct.'
+  if (heading === 'Inputs') return `The ${name} cell reads the objects and files named in its code.`
+  if (heading === 'Outputs') {
+    return `Expected output: the ${name} cell produces the objects, table, plot, or printed result named in its code. That output should be specific enough to prove wrong.`
+  }
+  if (heading === 'Dependencies') return `Run the earlier cells that create the objects ${name} uses.`
+  if (heading === 'Reasoning') return `${name} uses the approach written in this cell rather than combining later steps here.`
+  if (heading === 'Assumptions') return `${name} assumes those inputs exist and have the shape this code expects.`
+  if (heading === 'Caveats') {
+    return `The weakest point in ${name} is that a finished run is not proof the result is correct. Check assumptions that affect the conclusion.`
+  }
   return name
+}
+
+const TEMPLATE_DEFAULT_EXPLAIN = [
+  'See earlier cells and the data this step reads.',
+  'The objects, table, plot, or printed result this cell produces.',
+  'Earlier cells, packages, and files this step needs.',
+  'The inputs exist and have the shape this step expects.',
+  'Inspect the result; the explanation is not proof the code is correct.',
+]
+
+/** True when Explain still uses the old generic template sentences. */
+export function explanationUsesTemplateDefaults(
+  explanation: string | undefined | null,
+): boolean {
+  const text = explanation ?? ''
+  return TEMPLATE_DEFAULT_EXPLAIN.some((phrase) => text.includes(phrase))
 }
 
 /**

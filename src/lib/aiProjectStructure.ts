@@ -36,7 +36,10 @@ import {
   expandOverloadedCells,
   repairGeneratedCellBody,
 } from './aiNormalizeProjectCells.ts'
-import { completeAuditExplanation } from './aiAuditExplanation.ts'
+import {
+  completeAuditExplanation,
+  explanationUsesTemplateDefaults,
+} from './aiAuditExplanation.ts'
 
 const LANGUAGES: readonly KernelLanguage[] = ['r', 'python', 'julia', 'javascript']
 
@@ -272,6 +275,16 @@ export async function applyProjectStructure(
       ok: false,
       error:
         'Each generated cell must contain the task code. Put Explain markdown in explanation, not in the cell body.',
+    }
+  }
+  const genericExplain = cells.filter(
+    (cell) => cell.kind !== 'group' && explanationUsesTemplateDefaults(cell.explanation),
+  )
+  if (genericExplain.length) {
+    return {
+      ok: false,
+      error:
+        'Each generated cell needs cell-specific Explain markdown, including expected output that can be proved wrong. Do not use template defaults.',
     }
   }
   const activeCellId =
