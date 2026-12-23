@@ -47,8 +47,12 @@ import {
   keepAgentHistoryEntries,
   laterAgentHistoryCount,
   loadAgentHistory,
+  projectFilesAreBlankUntitled,
+  projectFilesHaveRunnableCode,
   recallAgentChatSession,
+  recallAgentUiSession,
   rememberAgentChatSession,
+  rememberAgentUiSession,
   restoreAgentProjectFiles,
   revertAgentHistory,
   saveAgentHistory,
@@ -133,7 +137,9 @@ export function SidePanel({ api, onRevealCode }: SidePanelProps) {
                 {state.activePanel === 'find' && (
                   <FindPanel api={api} onRevealCode={onRevealCode} />
                 )}
-                {state.activePanel === 'ai' && <AiPanel api={api} agent={agent} />}
+                <div hidden={state.activePanel !== 'ai'}>
+                  <AiPanel api={api} agent={agent} />
+                </div>
               </div>
               <div className="side-panel-fade" aria-hidden="true" />
             </div>
@@ -884,6 +890,8 @@ type AgentHistoryApi = {
   selectHistory: (id: string) => Promise<void>
   revertHistory: () => Promise<void>
   restoreLatestIfBrowsing: () => Promise<void>
+  working: AiAgentProgress | null
+  setWorking: (working: AiAgentProgress | null) => void
 }
 
 function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
@@ -891,18 +899,55 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
   const projectOpen = Boolean(state.projectRoot) && state.filesSource === 'disk'
   const sessionRoot = projectOpen ? state.projectRoot : null
   const recalled = recallAgentChatSession(sessionRoot)
+  const recalledUi = recallAgentUiSession(sessionRoot)
   const [lastTurn, setLastTurn] = useState<AgentLastTurn | null>(recalled?.lastTurn ?? null)
   const [entries, setEntries] = useState<AgentHistoryEntry[]>(recalled?.entries ?? [])
   const [selectedId, setSelectedId] = useState<string | null>(
     recalled?.entries[recalled.entries.length - 1]?.id ?? null,
   )
-  const [busy, setBusy] = useState(false)
-  const [pendingPrompt, setPendingPrompt] = useState<string | null>(null)
+  const [busy, setBusyState] = useState(recalledUi?.busy ?? false)
+  const [pendingPrompt, setPendingPromptState] = useState<string | null>(
+    recalledUi?.pendingPrompt ?? null,
+  )
+  const [working, setWorkingState] = useState<AiAgentProgress | null>(
+    recalledUi?.working ?? null,
+  )
   const [historyRoot, setHistoryRoot] = useState<string | null>(null)
   const entriesRef = useRef(entries)
   const selectedRef = useRef(selectedId)
+  const uiRef = useRef({ pendingPrompt, busy, working })
   entriesRef.current = entries
   selectedRef.current = selectedId
+  uiRef.current = { pendingPrompt, busy, working }
+
+  const persistUi = useCallback(
+    (next: { pendingPrompt: string | null; busy: boolean; working: AiAgentProgress | null }) => {
+      uiRef.current = next
+      rememberAgentUiSession(sessionRoot, next)
+    },
+    [sessionRoot],
+  )
+  const setBusy = useCallback(
+    (next: boolean) => {
+      setBusyState(next)
+      persistUi({ ...uiRef.current, busy: next })
+    },
+    [persistUi],
+  )
+  const setPendingPrompt = useCallback(
+    (next: string | null) => {
+      setPendingPromptState(next)
+      persistUi({ ...uiRef.current, pendingPrompt: next })
+    },
+    [persistUi],
+  )
+  const setWorking = useCallback(
+    (next: AiAgentProgress | null) => {
+      setWorkingState(next)
+      persistUi({ ...uiRef.current, working: next })
+    },
+    [persistUi],
+  )
 
   const persist = useCallback(
     async (nextLastTurn: AgentLastTurn | null, nextEntries: AgentHistoryEntry[]) => {
@@ -1000,7 +1045,7 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
       setPendingPrompt(null)
       await persist(turn, nextEntries)
     },
-    [persist],
+    [persist, setPendingPrompt],
   )
 
   const selectHistory = useCallback(
@@ -1049,6 +1094,8 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
     selectHistory,
     revertHistory,
     restoreLatestIfBrowsing,
+    working,
+    setWorking,
   }
 }
 
@@ -1102,7 +1149,6 @@ function AgentHistoryBar({ agent }: { agent: AgentHistoryApi }) {
 function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
   const { state, activeCell, refreshDiskFiles, reloadFolderProjectFromDisk } = api
   const [draft, setDraft] = useState('')
-  const [working, setWorking] = useState<AiAgentProgress | null>(null)
   const [keyReady, setKeyReady] = useState(() => listAiKeyStatus().some((s) => s.configured))
   const [providerLabel, setProviderLabel] = useState<string | null>(() => {
     const id = resolveActiveAiProvider()
@@ -1110,6 +1156,8 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
   })
   const projectOpen = Boolean(state.projectRoot) && state.filesSource === 'disk'
   const busy = agent.busy
+  const working = agent.working
+  const setWorking = agent.setWorking
 
   useEffect(() => {
     const refresh = () => {
@@ -1192,23 +1240,51 @@ function AiPanel({ api, agent }: SidePanelProps & { agent: AgentHistoryApi }) {
         filesSource: state.filesSource,
       })
 
+      const prior = agent.lastTurn
       const result = await completeAiAgentTurn({
         messages: [
           { role: 'system', content: system },
+          ...(prior
+            ? [
+                { role: 'user' as const, content: prior.prompt },
+                { role: 'assistant' as const, content: prior.reply },
+              ]
+            : []),
           { role: 'user', content: trimmed },
         ],
         project: {
           projectRoot: projectOpen ? state.projectRoot : null,
           filesSource: state.filesSource,
         },
+        priorPrompt: prior?.prompt ?? null,
         onProgress: setWorking,
       })
 
       if (!result.ok) {
         if (result.code === 'no_key') setKeyReady(false)
-        if (beforeFiles && result.writes?.length && state.projectRoot) {
-          await restoreAgentProjectFiles(state.projectRoot, beforeFiles, defaultAiProjectFs())
-          await reloadFolderProjectFromDisk()
+        if (state.projectRoot) {
+          const afterFiles = await captureAgentProjectFiles(
+            state.projectRoot,
+            defaultAiProjectFs(),
+          )
+          const historyFiles = agent.entries[agent.entries.length - 1]?.files
+          const restoreFiles =
+            beforeFiles && projectFilesHaveRunnableCode(beforeFiles)
+              ? beforeFiles
+              : historyFiles && projectFilesHaveRunnableCode(historyFiles)
+                ? historyFiles
+                : null
+          if (
+            restoreFiles &&
+            (result.writes?.length || projectFilesAreBlankUntitled(afterFiles))
+          ) {
+            await restoreAgentProjectFiles(
+              state.projectRoot,
+              restoreFiles,
+              defaultAiProjectFs(),
+            )
+            await reloadFolderProjectFromDisk()
+          }
         }
         await finish(result.error, [])
         return

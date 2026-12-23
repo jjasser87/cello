@@ -977,6 +977,97 @@ describe('completeAiAgentTurn file tools', () => {
     }
   })
 
+  it('treats try again after a create as a create and does not list for 16 rounds', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    const { emptyManifestText } = await import('./aiProjectStructure.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-try-again-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
+    await writeFile(path.join(root, 'analysis.R'), 'x <- 1\n', 'utf8')
+    await mkdir(path.join(root, '.cello'), { recursive: true })
+    await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        tools?: { function?: { name?: string } }[]
+        tool_choice?: { function?: { name?: string } }
+      }
+      const toolNames = (body.tools ?? []).map((tool) => tool.function?.name)
+      assert.deepEqual(toolNames, ['apply_project_structure'])
+      assert.equal(body.tool_choice?.function?.name, 'apply_project_structure')
+      if (calls > 1) throw new Error('try again should apply once and stop')
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_apply',
+                    type: 'function',
+                    function: {
+                      name: 'apply_project_structure',
+                      arguments: JSON.stringify({
+                        mode: 'replace',
+                        language: 'r',
+                        cells: [
+                          {
+                            name: 'Data',
+                            code: 'class1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)',
+                            explanation: '## Purpose\n\nMake data.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                          {
+                            name: 'Statistical test',
+                            code: 't.test(class1_scores, class2_scores)',
+                            explanation: '## Purpose\n\nRun the test.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    try {
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          {
+            role: 'user',
+            content: 'create a script that explains the T-test for me',
+          },
+          {
+            role: 'assistant',
+            content: 'Agent stopped: the create did not update the project.',
+          },
+          { role: 'user', content: 'try again' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        priorPrompt: 'create a script that explains the T-test for me',
+        fs: nodeFs(),
+      })
+      assert.equal(result.ok, true, result.ok ? '' : result.error)
+      if (result.ok) assert.equal(result.text, 'Updated the project.')
+      assert.equal(calls, 1)
+      assert.match(await readFile(path.join(root, 'analysis.R'), 'utf8'), /t\.test/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
   it('retries apply_project_structure after a refused explanation-only create', async () => {
     const { setAiKey } = await import('./aiSecrets.ts')
     const { completeAiAgentTurn } = await import('./aiClient.ts')

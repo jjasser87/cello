@@ -74,6 +74,10 @@ describe('aiClient', () => {
     )
     assert.equal(isAgentCreateRequest('Set analysis.R to x <- 42'), false)
     assert.equal(isAgentCreateRequest('Keep listing files'), false)
+    assert.equal(isAgentCreateRequest('try again'), false)
+    const { isAgentRetryRequest } = await import('./aiClient.ts')
+    assert.equal(isAgentRetryRequest('try again'), true)
+    assert.equal(isAgentRetryRequest('Try again please'), true)
   })
 
   it('buildCellAssistSystemPrompt includes cell context', async () => {

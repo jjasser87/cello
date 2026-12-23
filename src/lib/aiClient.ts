@@ -141,6 +141,28 @@ export function isAgentCreateRequest(text: string): boolean {
   return false
 }
 
+const RETRY_FOLLOW_UP =
+  /^(please\s+)?(try again|try once more|again|retry|do it again|do that again)\b/i
+
+/** True when the user asked to repeat the previous Agent turn. */
+export function isAgentRetryRequest(text: string): boolean {
+  return RETRY_FOLLOW_UP.test(text.trim())
+}
+
+function previousUserContent(messages: AiChatMessage[]): string {
+  let seenLast = false
+  for (let i = messages.length - 1; i >= 0; i -= 1) {
+    const message = messages[i]
+    if (message?.role !== 'user') continue
+    if (!seenLast) {
+      seenLast = true
+      continue
+    }
+    return message.content
+  }
+  return ''
+}
+
 function lastUserContent(messages: AiChatMessage[]): string {
   for (let i = messages.length - 1; i >= 0; i -= 1) {
     const message = messages[i]
@@ -316,12 +338,18 @@ export async function completeAiAgentTurn(input: {
   provider?: AiProviderId | null
   timeoutMs?: number
   onProgress?: (progress: AiAgentProgress) => void
+  /** Previous Agent prompt, used so “try again” can retry a create. */
+  priorPrompt?: string | null
 }): Promise<AiAgentTurnResult> {
   const fs = input.fs ?? defaultAiProjectFs()
   const writes: string[] = []
   const messages: AiChatMessage[] = [...input.messages]
+  const currentPrompt = lastUserContent(messages)
+  const priorPrompt = input.priorPrompt?.trim() || previousUserContent(messages)
   const createTurn =
-    celloProjectFilesOpen(input.project) && isAgentCreateRequest(lastUserContent(messages))
+    celloProjectFilesOpen(input.project) &&
+    (isAgentCreateRequest(currentPrompt) ||
+      (isAgentRetryRequest(currentPrompt) && isAgentCreateRequest(priorPrompt)))
   const tools = createTurn ? CREATE_APPLY_TOOLS : AI_FILE_TOOLS
   if (celloProjectFilesOpen(input.project)) {
     const listed = await listAgentProjectFiles(input.project, fs)

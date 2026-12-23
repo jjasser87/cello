@@ -12,8 +12,12 @@ import {
   laterAgentHistoryCount,
   loadAgentHistory,
   parseAgentHistory,
+  projectFilesAreBlankUntitled,
+  projectFilesHaveRunnableCode,
   recallAgentChatSession,
+  recallAgentUiSession,
   rememberAgentChatSession,
+  rememberAgentUiSession,
   restoreAgentProjectFiles,
   revertAgentHistory,
   saveAgentHistory,
@@ -222,6 +226,75 @@ describe('Agent project History', () => {
     assert.deepEqual(visibleAgentTurn(lastTurn, entries, 'h2'), lastTurn)
     assert.equal(visibleAgentTurn(lastTurn, entries, 'h1')?.prompt, 'Create cells')
     assert.equal(visibleAgentTurn(lastTurn, entries, null)?.reply, 'The plot cell.')
+  })
+
+  it('keeps Agent working status and the latest turn across a helper switch', () => {
+    const session = {
+      lastTurn: {
+        prompt: 'try again',
+        reply: 'Agent stopped after 16 file-tool rounds.',
+        timestamp: 2,
+      },
+      entries: [
+        {
+          id: 'h1',
+          timestamp: 1,
+          prompt: 'Open project',
+          reply: 'Project files on disk.',
+          files: { 'analysis.R': 't.test(x)\n' },
+        },
+      ],
+    }
+    rememberAgentChatSession('/tmp/AITest', session)
+    rememberAgentUiSession('/tmp/AITest', {
+      pendingPrompt: 'try again',
+      busy: true,
+      working: { phase: 'thinking' },
+    })
+    assert.equal(recallAgentChatSession('/tmp/AITest')?.lastTurn?.prompt, 'try again')
+    assert.equal(recallAgentUiSession('/tmp/AITest')?.working?.phase, 'thinking')
+    assert.equal(recallAgentUiSession('/tmp/AITest')?.busy, true)
+    rememberAgentUiSession('/tmp/AITest', {
+      pendingPrompt: null,
+      busy: false,
+      working: null,
+    })
+    assert.equal(recallAgentChatSession('/tmp/AITest')?.lastTurn?.reply, 'Agent stopped after 16 file-tool rounds.')
+  })
+
+  it('treats the uploaded T-test History snapshot as restorable project code', async () => {
+    const snapshot = {
+      'cello.json': JSON.stringify({
+        format: 'cello-project',
+        version: 2,
+        language: 'r',
+        scriptPath: 'analysis.R',
+        cells: [
+          { name: 'Data', code: 'class1_scores <- c(85, 90, 78, 92, 88)' },
+          { name: 'Statistical test', code: 't.test(class1_scores, class2_scores)' },
+        ],
+      }),
+      'analysis.R':
+        '# %% Data\nclass1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)\n\n# %% Statistical test\nt.test(class1_scores, class2_scores)\n',
+    }
+    assert.equal(projectFilesHaveRunnableCode(snapshot), true)
+    assert.equal(
+      projectFilesAreBlankUntitled({
+        'cello.json': JSON.stringify({
+          format: 'cello-project',
+          version: 2,
+          language: 'r',
+          scriptPath: 'analysis.R',
+          cells: [{ name: 'Untitled', code: '' }],
+        }),
+        'analysis.R': '# %% Untitled\n',
+      }),
+      true,
+    )
+    const root = await makeProject()
+    const restored = await restoreAgentProjectFiles(root, snapshot, nodeFs())
+    assert.equal(restored.ok, true)
+    assert.match(await readFile(path.join(root, 'analysis.R'), 'utf8'), /t\.test/)
   })
 
   it('keeps the in-session History when the Agent panel remounts', () => {

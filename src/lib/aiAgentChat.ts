@@ -11,6 +11,7 @@ import { defaultScriptPath, MANIFEST_NAME, parseFolderManifest, SIDECAR_DIR } fr
 import { sidecarAbsolute, UI_FILE } from './folderSidecar.ts'
 import { AGENT_CHAT_FILE } from './aiProjectFiles.ts'
 import type { AiProjectFs } from './aiProjectFiles.ts'
+import { cellHasRunnableCode } from './aiNormalizeProjectCells.ts'
 
 export type AgentLastTurn = {
   prompt: string
@@ -37,7 +38,14 @@ export type AgentHistorySession = {
   entries: AgentHistoryEntry[]
 }
 
+export type AgentUiSession = {
+  pendingPrompt: string | null
+  busy: boolean
+  working: { phase: 'sent' | 'thinking' | 'tools'; toolNames?: string[] } | null
+}
+
 const sessionByRoot = new Map<string, AgentHistorySession>()
+const uiSessionByRoot = new Map<string, AgentUiSession>()
 
 const CANONICAL_SNAPSHOT_FILES = [
   MANIFEST_NAME,
@@ -76,6 +84,39 @@ export function recallAgentChatSession(
       ...entry,
       files: { ...entry.files },
     })),
+  }
+}
+
+export function rememberAgentUiSession(
+  root: string | null | undefined,
+  session: AgentUiSession,
+): void {
+  uiSessionByRoot.set(agentChatSessionKey(root), {
+    pendingPrompt: session.pendingPrompt,
+    busy: session.busy,
+    working: session.working
+      ? {
+          phase: session.working.phase,
+          ...(session.working.toolNames ? { toolNames: [...session.working.toolNames] } : {}),
+        }
+      : null,
+  })
+}
+
+export function recallAgentUiSession(
+  root: string | null | undefined,
+): AgentUiSession | null {
+  const found = uiSessionByRoot.get(agentChatSessionKey(root))
+  if (!found) return null
+  return {
+    pendingPrompt: found.pendingPrompt,
+    busy: found.busy,
+    working: found.working
+      ? {
+          phase: found.working.phase,
+          ...(found.working.toolNames ? { toolNames: [...found.working.toolNames] } : {}),
+        }
+      : null,
   }
 }
 
@@ -217,6 +258,27 @@ export function revertAgentHistory(
   const index = entries.findIndex((entry) => entry.id === entryId)
   if (index < 0) return entries
   return entries.slice(0, index + 1)
+}
+
+/** True when the snapshot still has task code History can restore. */
+export function projectFilesHaveRunnableCode(files: Record<string, string>): boolean {
+  const manifest = files[MANIFEST_NAME]
+  if (manifest) {
+    const parsed = parseFolderManifest(manifest)
+    if (parsed.ok) {
+      return parsed.project.cells.some(
+        (cell) => cell.kind !== 'group' && cellHasRunnableCode(cell.code),
+      )
+    }
+  }
+  return Object.entries(files).some(
+    ([path, contents]) => path !== MANIFEST_NAME && cellHasRunnableCode(contents),
+  )
+}
+
+/** True when a failed turn left only a blank Untitled cell. */
+export function projectFilesAreBlankUntitled(files: Record<string, string>): boolean {
+  return !projectFilesHaveRunnableCode(files)
 }
 
 export function projectFilesEqual(
