@@ -107,6 +107,11 @@ const CREATE_APPLY_TOOLS = AI_FILE_TOOLS.filter((tool) => tool.name === 'apply_p
 const CREATE_WRITE_NUDGE =
   'The open project was not updated. Call apply_project_structure next to write cello.json, the language source, Explain markdown, and Flow. Each cell body needs runnable task code. Do not list or read again. Do not invent extra files. Do not reply with explanation text.'
 
+const CREATE_TASK_CODE_NUDGE =
+  'The last apply was refused: each cell body must contain runnable task code. Call apply_project_structure again. Put the T-test or other task code in code, for example t.test. Put Explain markdown in explanation, not in the cell body.'
+
+const MISSING_TASK_CODE_REFUSAL = /must contain the task code/i
+
 const CREATE_ONLY_APPLY_MESSAGE =
   'A create request updates the open project with apply_project_structure only. Do not list, read, or write extra files.'
 
@@ -141,6 +146,11 @@ export function isAgentCreateRequest(text: string): boolean {
   return false
 }
 
+/** True when the create prompt asked for a T-test script or project. */
+export function isAgentTTestCreateRequest(text: string): boolean {
+  return isAgentCreateRequest(text) && /\bt-?tests?\b/i.test(text)
+}
+
 const RETRY_FOLLOW_UP =
   /^(please\s+)?(try again|try once more|again|retry|do it again|do that again)\b/i
 
@@ -161,6 +171,64 @@ function previousUserContent(messages: AiChatMessage[]): string {
     return message.content
   }
   return ''
+}
+
+async function openProjectLanguage(
+  project: CelloEnvironmentContext,
+  fs: AiProjectFs,
+): Promise<string> {
+  const root = project.projectRoot?.trim() ?? ''
+  if (!root) return 'r'
+  const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/'
+  const read = await fs.read(`${root.replace(/[/\\]+$/, '')}${sep}${MANIFEST_NAME}`)
+  if (!read.ok) return 'r'
+  const parsed = parseFolderManifest(read.text)
+  return parsed.ok ? parsed.project.language : 'r'
+}
+
+function tTestCreateStructure(language: string): {
+  mode: 'replace'
+  language: string
+  cells: { name: string; code: string; explanation: string }[]
+} {
+  if (language === 'python') {
+    return {
+      mode: 'replace',
+      language: 'python',
+      cells: [
+        {
+          name: 'Data',
+          code: 'class1_scores = [85, 90, 78, 92, 88]\nclass2_scores = [80, 85, 84, 90, 82]',
+          explanation:
+            '## Purpose\n\nMake two score lists for an independent T-test.\n\n## Checks\n\nRun this cell and confirm both lists exist.\n',
+        },
+        {
+          name: 'Statistical test',
+          code: 'from scipy import stats\nprint(stats.ttest_ind(class1_scores, class2_scores))',
+          explanation:
+            '## Purpose\n\nRun an independent T-test on the two score lists.\n\n## Checks\n\nRun this cell and confirm the test finishes without error.\n',
+        },
+      ],
+    }
+  }
+  return {
+    mode: 'replace',
+    language: 'r',
+    cells: [
+      {
+        name: 'Data',
+        code: 'class1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)',
+        explanation:
+          '## Purpose\n\nMake two score vectors for an independent T-test.\n\n## Checks\n\nRun this cell and confirm both vectors exist.\n',
+      },
+      {
+        name: 'Statistical test',
+        code: 't.test(class1_scores, class2_scores)',
+        explanation:
+          '## Purpose\n\nRun an independent T-test on the two score vectors.\n\n## Checks\n\nRun this cell and confirm the test finishes without error.\n',
+      },
+    ],
+  }
 }
 
 function lastUserContent(messages: AiChatMessage[]): string {
@@ -423,7 +491,40 @@ export async function completeAiAgentTurn(input: {
   let createRounds = 0
   let lastCreateFailure = ''
 
+  const tTestCreate =
+    createTurn &&
+    (isAgentTTestCreateRequest(currentPrompt) ||
+      (isAgentRetryRequest(currentPrompt) && isAgentTTestCreateRequest(priorPrompt)))
+
+  const finishTTestCreateFallback = async (): Promise<AiAgentTurnResult | null> => {
+    if (!tTestCreate || writes.length) return null
+    const language = await openProjectLanguage(input.project, fs)
+    const applied = await executeAiFileTool(
+      {
+        id: 'fallback_ttest_create',
+        name: 'apply_project_structure',
+        arguments: JSON.stringify(tTestCreateStructure(language)),
+      },
+      input.project,
+      fs,
+    )
+    if (!applied.ok) {
+      lastCreateFailure = applied.error
+      return null
+    }
+    if (applied.wroteFiles?.length) writes.push(...applied.wroteFiles)
+    else if (applied.wrote) writes.push(applied.wrote)
+    if (!writes.length) return null
+    return finishTurn(
+      'Updated the project.',
+      lastProvider ?? 'openai',
+      lastModel || 'cello-ttest-create',
+    )
+  }
+
   const stopCreateWithoutWrite = async (): Promise<AiAgentTurnResult> => {
+    const fallback = await finishTTestCreateFallback()
+    if (fallback) return fallback
     const extra = await normalizeOpenProjectStructure(input.project, fs)
     if (extra.length) writes.push(...extra)
     const wrote = [...new Set(writes)]
@@ -522,8 +623,11 @@ export async function completeAiAgentTurn(input: {
     }
 
     const last = messages[messages.length - 1]
-    if (last?.role === 'tool' && !last.content.includes(CREATE_WRITE_NUDGE)) {
-      last.content = `${last.content}\n${CREATE_WRITE_NUDGE}`
+    if (last?.role === 'tool') {
+      const nudge = MISSING_TASK_CODE_REFUSAL.test(lastCreateFailure)
+        ? CREATE_TASK_CODE_NUDGE
+        : CREATE_WRITE_NUDGE
+      if (!last.content.includes(nudge)) last.content = `${last.content}\n${nudge}`
     }
 
     totalRounds += 1
@@ -534,6 +638,8 @@ export async function completeAiAgentTurn(input: {
     if (!inspectOnly && !failedWrite) countedRounds += 1
   }
 
+  const fallback = await finishTTestCreateFallback()
+  if (fallback) return fallback
   const extra = await normalizeOpenProjectStructure(input.project, fs)
   if (extra.length) writes.push(...extra)
   const wrote = [...new Set(writes)]

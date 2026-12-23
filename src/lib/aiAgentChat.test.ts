@@ -9,6 +9,7 @@ import {
   captureAgentProjectFiles,
   ensureAgentHistoryBaseline,
   keepAgentHistoryEntries,
+  keepAgentHistoryOnOpen,
   laterAgentHistoryCount,
   loadAgentHistory,
   parseAgentHistory,
@@ -260,6 +261,57 @@ describe('Agent project History', () => {
       working: null,
     })
     assert.equal(recallAgentChatSession('/tmp/AITest')?.lastTurn?.reply, 'Agent stopped after 16 file-tool rounds.')
+  })
+
+  it('does not replace a T-test History snapshot with a blank Untitled snapshot when the folder opens', () => {
+    const tTestFiles = {
+      'cello.json': JSON.stringify({
+        format: 'cello-project',
+        version: 2,
+        language: 'r',
+        scriptPath: 'analysis.R',
+        cells: [
+          { name: 'Data', code: 'class1_scores <- c(85, 90, 78, 92, 88)' },
+          { name: 'Statistical test', code: 't.test(class1_scores, class2_scores)' },
+        ],
+      }),
+      'analysis.R':
+        '# %% Data\nclass1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)\n\n# %% Statistical test\nt.test(class1_scores, class2_scores)\n',
+    }
+    const untitledFiles = {
+      'cello.json': JSON.stringify({
+        format: 'cello-project',
+        version: 2,
+        language: 'r',
+        scriptPath: 'analysis.R',
+        cells: [{ name: 'Untitled', code: '' }],
+      }),
+      'analysis.R': '# %% Untitled\n\n',
+    }
+    const tTestHistory = [
+      {
+        id: 'h-ttest',
+        timestamp: 1,
+        prompt: 'Open project',
+        reply: 'Project files on disk.',
+        files: tTestFiles,
+      },
+    ]
+    const untitledHistory = [
+      {
+        id: 'h-untitled',
+        timestamp: 2,
+        prompt: 'Open project',
+        reply: 'Project files on disk.',
+        files: untitledFiles,
+      },
+    ]
+    const keptDisk = keepAgentHistoryOnOpen(tTestHistory, untitledHistory, untitledFiles, 3)
+    assert.equal(keptDisk[0]?.files['analysis.R']?.includes('t.test'), true)
+    const keptSession = keepAgentHistoryOnOpen(untitledHistory, tTestHistory, untitledFiles, 4)
+    assert.equal(keptSession[0]?.files['analysis.R']?.includes('t.test'), true)
+    const keptSessionOnly = keepAgentHistoryOnOpen([], tTestHistory, untitledFiles, 5)
+    assert.equal(keptSessionOnly[0]?.id, 'h-ttest')
   })
 
   it('treats the uploaded T-test History snapshot as restorable project code', async () => {

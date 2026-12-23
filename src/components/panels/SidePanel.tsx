@@ -43,8 +43,8 @@ import {
   agentHistoryPreview,
   appendAgentHistoryEntry,
   captureAgentProjectFiles,
-  ensureAgentHistoryBaseline,
   keepAgentHistoryEntries,
+  keepAgentHistoryOnOpen,
   laterAgentHistoryCount,
   loadAgentHistory,
   projectFilesAreBlankUntitled,
@@ -1005,18 +1005,22 @@ function useAgentHistory(api: WorkspaceApi): AgentHistoryApi {
       if (cancelled) return
       const session = recallAgentChatSession(root)
       const nextLastTurn = loaded.lastTurn ?? session?.lastTurn ?? null
-      let nextEntries = loaded.entries.length ? loaded.entries : (session?.entries ?? [])
-      if (!nextEntries.length) {
-        const files = await captureAgentProjectFiles(root, defaultAiProjectFs())
-        if (cancelled) return
-        nextEntries = ensureAgentHistoryBaseline(nextEntries, files)
-        if (nextEntries.length) {
-          await saveAgentHistory(
-            root,
-            { lastTurn: nextLastTurn, entries: nextEntries },
-            defaultAiProjectFs(),
-          )
-        }
+      const files = await captureAgentProjectFiles(root, defaultAiProjectFs())
+      if (cancelled) return
+      const nextEntries = keepAgentHistoryOnOpen(
+        loaded.entries,
+        session?.entries ?? [],
+        files,
+      )
+      if (
+        nextEntries.length &&
+        (nextEntries !== loaded.entries || !loaded.entries.length)
+      ) {
+        await saveAgentHistory(
+          root,
+          { lastTurn: nextLastTurn, entries: nextEntries },
+          defaultAiProjectFs(),
+        )
       }
       setLastTurn(nextLastTurn)
       setEntries(nextEntries)

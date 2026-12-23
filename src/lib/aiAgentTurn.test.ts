@@ -1182,4 +1182,211 @@ describe('completeAiAgentTurn file tools', () => {
       globalThis.fetch = originalFetch
     }
   })
+
+  it('retries the Mac T-test create after markdown-only cells and writes task code', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    const { emptyManifestText } = await import('./aiProjectStructure.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-ttest-markdown-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
+    await writeFile(path.join(root, 'analysis.R'), '# %% Untitled\n\n', 'utf8')
+    await mkdir(path.join(root, '.cello'), { recursive: true })
+    await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls += 1
+      const body = JSON.parse(String(init?.body ?? '{}')) as {
+        messages?: { role?: string; content?: string }[]
+        tools?: { function?: { name?: string } }[]
+        tool_choice?: { function?: { name?: string } }
+      }
+      assert.deepEqual(
+        (body.tools ?? []).map((tool) => tool.function?.name),
+        ['apply_project_structure'],
+      )
+      assert.equal(body.tool_choice?.function?.name, 'apply_project_structure')
+      if (calls === 1) {
+        return new Response(
+          JSON.stringify({
+            choices: [
+              {
+                message: {
+                  content: null,
+                  tool_calls: [
+                    {
+                      id: 'call_markdown',
+                      type: 'function',
+                      function: {
+                        name: 'apply_project_structure',
+                        arguments: JSON.stringify({
+                          mode: 'replace',
+                          language: 'r',
+                          cells: [
+                            {
+                              name: 'T-test explanation',
+                              code: '## Purpose\n\nThis script explains the T-test.\n\n## Checks\n\nRead the explanation.\n',
+                              explanation: '## Purpose\n\nExplain the T-test.\n',
+                            },
+                          ],
+                        }),
+                      },
+                    },
+                  ],
+                },
+              },
+            ],
+          }),
+          { status: 200, headers: { 'Content-Type': 'application/json' } },
+        )
+      }
+      const toolText = (body.messages ?? [])
+        .filter((message) => message.role === 'tool')
+        .map((message) => message.content ?? '')
+        .join('\n')
+      assert.match(toolText, /Each generated cell must contain the task code/)
+      assert.match(toolText, /Put Explain markdown in explanation, not in the cell body/)
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: 'call_apply',
+                    type: 'function',
+                    function: {
+                      name: 'apply_project_structure',
+                      arguments: JSON.stringify({
+                        mode: 'replace',
+                        language: 'r',
+                        cells: [
+                          {
+                            name: 'Data',
+                            code: 'class1_scores <- c(85, 90, 78, 92, 88)\nclass2_scores <- c(80, 85, 84, 90, 82)',
+                            explanation:
+                              '## Purpose\n\nMake two score vectors.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                          {
+                            name: 'Statistical test',
+                            code: 't.test(class1_scores, class2_scores)',
+                            explanation:
+                              '## Purpose\n\nRun the T-test.\n\n## Checks\n\nRun this cell.\n',
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    try {
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          { role: 'user', content: 'create a script that explains the T-test for me.' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        fs: nodeFs(),
+      })
+      assert.equal(result.ok, true, result.ok ? '' : result.error)
+      if (result.ok) assert.equal(result.text, 'Updated the project.')
+      assert.equal(calls, 2)
+      const manifest = JSON.parse(await readFile(path.join(root, 'cello.json'), 'utf8')) as {
+        cells: { name: string; code: string; explanation?: string }[]
+      }
+      assert.equal(manifest.cells.length, 2)
+      assert.match(manifest.cells[0]?.code ?? '', /class1_scores/)
+      assert.match(manifest.cells[1]?.code ?? '', /t\.test/)
+      assert.match(manifest.cells[1]?.explanation ?? '', /Purpose/)
+      assert.equal((manifest.cells[1]?.code ?? '').includes('## Purpose'), false)
+      assert.match(await readFile(path.join(root, 'analysis.R'), 'utf8'), /t\.test/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
+
+  it('writes T-test task code when markdown-only apply keeps being refused', async () => {
+    const { setAiKey } = await import('./aiSecrets.ts')
+    const { completeAiAgentTurn } = await import('./aiClient.ts')
+    const { emptyManifestText } = await import('./aiProjectStructure.ts')
+    setAiKey('openai', 'sk-web')
+
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-ttest-fallback-'))
+    dirs.push(root)
+    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
+    await writeFile(path.join(root, 'analysis.R'), '# %% Untitled\n\n', 'utf8')
+    await mkdir(path.join(root, '.cello'), { recursive: true })
+    await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+
+    const originalFetch = globalThis.fetch
+    let calls = 0
+    globalThis.fetch = (async () => {
+      calls += 1
+      return new Response(
+        JSON.stringify({
+          choices: [
+            {
+              message: {
+                content: null,
+                tool_calls: [
+                  {
+                    id: `call_markdown_${calls}`,
+                    type: 'function',
+                    function: {
+                      name: 'apply_project_structure',
+                      arguments: JSON.stringify({
+                        mode: 'replace',
+                        language: 'r',
+                        cells: [
+                          {
+                            name: 'T-test explanation',
+                            code: '## Purpose\n\nThis script explains the T-test.\n',
+                            explanation: 'Markdown only.',
+                          },
+                        ],
+                      }),
+                    },
+                  },
+                ],
+              },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'Content-Type': 'application/json' } },
+      )
+    }) as typeof fetch
+
+    try {
+      const result = await completeAiAgentTurn({
+        messages: [
+          { role: 'system', content: 'Cello environment instructions' },
+          { role: 'user', content: 'create a script that explains the T-test for me.' },
+        ],
+        project: { projectRoot: root, filesSource: 'disk' },
+        fs: nodeFs(),
+      })
+      assert.equal(result.ok, true, result.ok ? '' : result.error)
+      assert.ok(calls >= 2)
+      const manifest = JSON.parse(await readFile(path.join(root, 'cello.json'), 'utf8')) as {
+        cells: { name: string; code: string; explanation?: string }[]
+      }
+      assert.ok(manifest.cells.some((cell) => /t\.test/.test(cell.code)))
+      assert.ok(manifest.cells.every((cell) => (cell.explanation ?? '').includes('Purpose')))
+      assert.match(await readFile(path.join(root, 'analysis.R'), 'utf8'), /t\.test/)
+    } finally {
+      globalThis.fetch = originalFetch
+    }
+  })
 })

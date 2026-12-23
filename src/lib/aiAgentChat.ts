@@ -316,6 +316,27 @@ export function keepAgentHistoryEntries(
   return savedEntries
 }
 
+export function historyHasRunnableSnapshot(entries: AgentHistoryEntry[]): boolean {
+  return entries.some((entry) => projectFilesHaveRunnableCode(entry.files))
+}
+
+/**
+ * Opening a folder must keep a History snapshot that still has task code.
+ * A blank Untitled project on disk must not replace that snapshot.
+ */
+export function keepAgentHistoryOnOpen(
+  diskEntries: AgentHistoryEntry[],
+  sessionEntries: AgentHistoryEntry[],
+  diskFiles: Record<string, string>,
+  timestamp = Date.now(),
+): AgentHistoryEntry[] {
+  if (historyHasRunnableSnapshot(diskEntries)) return diskEntries
+  if (historyHasRunnableSnapshot(sessionEntries)) return sessionEntries
+  if (diskEntries.length) return diskEntries
+  if (sessionEntries.length) return sessionEntries
+  return ensureAgentHistoryBaseline([], diskFiles, timestamp)
+}
+
 export function appendAgentHistoryEntry(
   entries: AgentHistoryEntry[],
   next: Omit<AgentHistoryEntry, 'id'> & { id?: string },

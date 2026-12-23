@@ -65,6 +65,7 @@ describe('aiClient', () => {
     const { isAgentCreateRequest } = await import('./aiClient.ts')
     assert.equal(isAgentCreateRequest('Create a T-test project'), true)
     assert.equal(isAgentCreateRequest('create a script that explains the T-test for me'), true)
+    assert.equal(isAgentCreateRequest('create a script that explains the T-test for me.'), true)
     assert.equal(isAgentCreateRequest('Explain a T-test'), true)
     assert.equal(
       isAgentCreateRequest(
