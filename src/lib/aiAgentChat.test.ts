@@ -5,17 +5,18 @@ import path from 'node:path'
 import { afterEach, describe, it } from 'node:test'
 import type { AiProjectFs, DiskEntry } from './aiProjectFiles.ts'
 import {
-  agentChatTurns,
-  agentGreetingMessage,
-  createAgentChatMessage,
-  laterAgentChatTurnCount,
-  loadAgentChatThread,
-  parseAgentChatThread,
+  appendAgentHistoryEntry,
+  captureAgentProjectFiles,
+  laterAgentHistoryCount,
+  loadAgentHistory,
+  parseAgentHistory,
   recallAgentChatSession,
   rememberAgentChatSession,
-  returnAgentChatToTurn,
-  saveAgentChatThread,
-  stringifyAgentChat,
+  restoreAgentProjectFiles,
+  revertAgentHistory,
+  saveAgentHistory,
+  stringifyAgentHistory,
+  visibleAgentTurn,
 } from './aiAgentChat.ts'
 
 const dirs: string[] = []
@@ -51,60 +52,168 @@ function nodeFs(): AiProjectFs {
   }
 }
 
-describe('Agent chat history', () => {
-  it('lists prior turns and returns to an earlier turn', () => {
-    const greeting = agentGreetingMessage(true, 1)
-    const firstUser = { ...createAgentChatMessage('user', 'Create a T-test project', 2), id: 'u1' }
-    const firstAgent = { ...createAgentChatMessage('agent', 'Updated the project.', 3), id: 'a1' }
-    const secondUser = { ...createAgentChatMessage('user', 'How do you get instructions?', 4), id: 'u2' }
-    const secondAgent = { ...createAgentChatMessage('agent', 'From the system prompt.', 5), id: 'a2' }
-    const thread = [greeting, firstUser, firstAgent, secondUser, secondAgent]
+async function makeProject(): Promise<string> {
+  const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-history-'))
+  dirs.push(root)
+  await mkdir(path.join(root, '.cello'), { recursive: true })
+  await writeFile(
+    path.join(root, 'cello.json'),
+    `${JSON.stringify({ format: 'cello-project', version: 2, language: 'r', scriptPath: 'analysis.R', cells: [] }, null, 2)}\n`,
+    'utf8',
+  )
+  await writeFile(path.join(root, 'analysis.R'), 'x <- 1\n', 'utf8')
+  await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
+  return root
+}
 
-    const turns = agentChatTurns(thread)
-    assert.equal(turns.length, 2)
-    assert.equal(turns[0]?.id, 'u1')
-    assert.equal(turns[1]?.preview.includes('instructions'), true)
-    assert.equal(laterAgentChatTurnCount(thread, 'u1'), 1)
+describe('Agent project History', () => {
+  it('keeps prior AI-created files so Revert can restore them', () => {
+    const first = {
+      id: 'h1',
+      timestamp: 2,
+      prompt: 'Create a T-test project',
+      reply: 'Updated the project.',
+      files: { 'cello.json': '{"cells":["t"]}', 'analysis.R': 't.test(x)\n' },
+    }
+    const second = {
+      id: 'h2',
+      timestamp: 4,
+      prompt: 'Add a plot cell',
+      reply: 'Updated the project.',
+      files: { 'cello.json': '{"cells":["t","plot"]}', 'analysis.R': 't.test(x)\nplot(x)\n' },
+    }
+    const entries = appendAgentHistoryEntry(appendAgentHistoryEntry([], first), second)
+    assert.equal(entries.length, 2)
+    assert.equal(laterAgentHistoryCount(entries, 'h1'), 1)
 
-    const returned = returnAgentChatToTurn(thread, 'u1')
+    const reverted = revertAgentHistory(entries, 'h1')
     assert.deepEqual(
-      returned.map((message) => message.id),
-      ['chat_greeting', 'u1', 'a1'],
+      reverted.map((entry) => entry.id),
+      ['h1'],
     )
-    assert.equal(laterAgentChatTurnCount(returned, 'u1'), 0)
+    assert.equal(reverted[0]?.files['analysis.R'], 't.test(x)\n')
+    assert.equal(laterAgentHistoryCount(reverted, 'h1'), 0)
   })
 
-  it('persists the thread with the open project folder', async () => {
-    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-chat-'))
-    dirs.push(root)
-    await mkdir(path.join(root, '.cello'), { recursive: true })
-    const thread = [
-      agentGreetingMessage(true, 1),
-      { ...createAgentChatMessage('user', 'Create cells', 2), id: 'u1' },
-      { ...createAgentChatMessage('agent', 'Updated the project.', 3), id: 'a1' },
-    ]
-    const saved = await saveAgentChatThread(root, thread, nodeFs())
+  it('does not append History when the AI-created files are unchanged', () => {
+    const files = { 'cello.json': '{}', 'analysis.R': 'x <- 1\n' }
+    const first = appendAgentHistoryEntry([], {
+      timestamp: 1,
+      prompt: 'Create cells',
+      reply: 'Updated the project.',
+      files,
+    })
+    const again = appendAgentHistoryEntry(first, {
+      timestamp: 2,
+      prompt: 'Explain the project',
+      reply: 'It has one cell.',
+      files,
+    })
+    assert.equal(again.length, 1)
+  })
+
+  it('persists project snapshots, not a chat transcript', async () => {
+    const root = await makeProject()
+    const files = await captureAgentProjectFiles(root, nodeFs())
+    const session = {
+      lastTurn: {
+        prompt: 'Create cells',
+        reply: 'Updated the project.',
+        timestamp: 2,
+      },
+      entries: appendAgentHistoryEntry([], {
+        timestamp: 2,
+        prompt: 'Create cells',
+        reply: 'Updated the project.',
+        files,
+      }),
+    }
+    const saved = await saveAgentHistory(root, session, nodeFs())
     assert.equal(saved.ok, true)
     const onDisk = await readFile(path.join(root, '.cello', 'agent.json'), 'utf8')
+    assert.match(onDisk, /"version": 2/)
     assert.match(onDisk, /Create cells/)
-    const loaded = await loadAgentChatThread(root, nodeFs())
-    assert.deepEqual(
-      loaded.map((message) => message.text),
-      thread.map((message) => message.text),
-    )
-    assert.deepEqual(parseAgentChatThread(JSON.parse(stringifyAgentChat(thread))), thread)
+    assert.match(onDisk, /analysis\.R/)
+    assert.equal(onDisk.includes('"thread"'), false)
+    const loaded = await loadAgentHistory(root, nodeFs())
+    assert.equal(loaded.lastTurn?.prompt, 'Create cells')
+    assert.equal(loaded.entries.length, 1)
+    assert.equal(loaded.entries[0]?.files['analysis.R'], 'x <- 1\n')
+    assert.deepEqual(parseAgentHistory(JSON.parse(stringifyAgentHistory(session))).lastTurn, session.lastTurn)
   })
 
-  it('keeps the in-session thread when the Agent panel remounts', () => {
-    const thread = [
-      agentGreetingMessage(false, 1),
-      { ...createAgentChatMessage('user', 'How do you get instructions?', 2), id: 'u1' },
-      { ...createAgentChatMessage('agent', 'From the system prompt.', 3), id: 'a1' },
-    ]
-    rememberAgentChatSession(null, thread)
-    assert.deepEqual(
-      recallAgentChatSession(null)?.map((message) => message.text),
-      thread.map((message) => message.text),
+  it('restores an earlier AI-created project state', async () => {
+    const root = await makeProject()
+    const firstFiles = await captureAgentProjectFiles(root, nodeFs())
+    await writeFile(path.join(root, 'analysis.R'), 'x <- 99\n', 'utf8')
+    await writeFile(
+      path.join(root, 'cello.json'),
+      `${JSON.stringify({ format: 'cello-project', version: 2, language: 'r', scriptPath: 'analysis.R', cells: [{ name: 'Later' }] }, null, 2)}\n`,
+      'utf8',
     )
+    const restored = await restoreAgentProjectFiles(root, firstFiles, nodeFs())
+    assert.equal(restored.ok, true)
+    assert.equal(await readFile(path.join(root, 'analysis.R'), 'utf8'), 'x <- 1\n')
+    const manifest = JSON.parse(await readFile(path.join(root, 'cello.json'), 'utf8')) as {
+      cells: unknown[]
+    }
+    assert.deepEqual(manifest.cells, [])
+  })
+
+  it('migrates a legacy chat transcript to the last turn only', () => {
+    const parsed = parseAgentHistory({
+      version: 1,
+      thread: [
+        { id: 'g', role: 'agent', text: 'Ask about this project.', timestamp: 1 },
+        { id: 'u1', role: 'user', text: 'Create a T-test project', timestamp: 2 },
+        { id: 'a1', role: 'agent', text: 'Updated the project.', timestamp: 3 },
+        { id: 'u2', role: 'user', text: 'How do you get instructions?', timestamp: 4 },
+        { id: 'a2', role: 'agent', text: 'From the system prompt.', timestamp: 5 },
+      ],
+    })
+    assert.equal(parsed.lastTurn?.prompt, 'How do you get instructions?')
+    assert.equal(parsed.lastTurn?.reply, 'From the system prompt.')
+    assert.equal(parsed.entries.length, 0)
+  })
+
+  it('shows the browsed History turn, otherwise the last prompt and reply', () => {
+    const entries = [
+      {
+        id: 'h1',
+        timestamp: 2,
+        prompt: 'Create cells',
+        reply: 'Updated the project.',
+        files: { 'analysis.R': 'x <- 1\n' },
+      },
+      {
+        id: 'h2',
+        timestamp: 4,
+        prompt: 'Add a plot',
+        reply: 'Updated the project.',
+        files: { 'analysis.R': 'plot(x)\n' },
+      },
+    ]
+    const lastTurn = { prompt: 'What did you change?', reply: 'The plot cell.', timestamp: 6 }
+    assert.deepEqual(visibleAgentTurn(lastTurn, entries, 'h2'), lastTurn)
+    assert.equal(visibleAgentTurn(lastTurn, entries, 'h1')?.prompt, 'Create cells')
+    assert.equal(visibleAgentTurn(lastTurn, entries, null)?.reply, 'The plot cell.')
+  })
+
+  it('keeps the in-session History when the Agent panel remounts', () => {
+    const session = {
+      lastTurn: { prompt: 'Create cells', reply: 'Updated the project.', timestamp: 2 },
+      entries: [
+        {
+          id: 'h1',
+          timestamp: 2,
+          prompt: 'Create cells',
+          reply: 'Updated the project.',
+          files: { 'analysis.R': 'x <- 1\n' },
+        },
+      ],
+    }
+    rememberAgentChatSession(null, session)
+    assert.equal(recallAgentChatSession(null)?.lastTurn?.prompt, 'Create cells')
+    assert.equal(recallAgentChatSession(null)?.entries[0]?.files['analysis.R'], 'x <- 1\n')
   })
 })

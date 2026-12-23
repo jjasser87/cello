@@ -231,7 +231,7 @@ export async function writeAgentProjectFile(
   if (isAgentChatPath(rel)) {
     return {
       ok: false,
-      error: 'Agent chat history is saved by Cello. Do not write .cello/agent.json.',
+      error: 'Agent History is saved by Cello. Do not write .cello/agent.json.',
     }
   }
   const exists = await projectFileExists(fs, root, rel)

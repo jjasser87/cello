@@ -1,37 +1,52 @@
 /**
- * Agent chat history for the open project.
+ * Agent History for the open project.
  *
- * Prior turns stay visible. Returning to an earlier turn keeps that point
- * and drops later messages. When a folder is open, the thread is stored in
- * `.cello/agent.json` with the project.
+ * The panel shows only the latest prompt and reply. Earlier AI-created
+ * project files are stored so History can restore them, the same way the
+ * other helper History controls restore a prior point. When a folder is
+ * open, that record lives in `.cello/agent.json`.
  */
 
-import { SIDECAR_DIR } from './folderProject.ts'
-import { sidecarAbsolute } from './folderSidecar.ts'
+import { defaultScriptPath, MANIFEST_NAME, parseFolderManifest, SIDECAR_DIR } from './folderProject.ts'
+import { sidecarAbsolute, UI_FILE } from './folderSidecar.ts'
 import { AGENT_CHAT_FILE } from './aiProjectFiles.ts'
 import type { AiProjectFs } from './aiProjectFiles.ts'
 
-export type AgentChatRole = 'user' | 'agent'
-
-export type AgentChatMessage = {
-  id: string
-  role: AgentChatRole
-  text: string
+export type AgentLastTurn = {
+  prompt: string
+  reply: string
   timestamp: number
 }
 
-export type AgentChatTurn = {
+export type AgentHistoryEntry = {
   id: string
-  preview: string
   timestamp: number
+  prompt: string
+  reply: string
+  files: Record<string, string>
 }
 
-export type AgentChatDoc = {
-  version: 1
-  thread: AgentChatMessage[]
+export type AgentHistoryDoc = {
+  version: 2
+  lastTurn: AgentLastTurn | null
+  entries: AgentHistoryEntry[]
 }
 
-const sessionThreads = new Map<string, AgentChatMessage[]>()
+export type AgentHistorySession = {
+  lastTurn: AgentLastTurn | null
+  entries: AgentHistoryEntry[]
+}
+
+const sessionByRoot = new Map<string, AgentHistorySession>()
+
+const CANONICAL_SNAPSHOT_FILES = [
+  MANIFEST_NAME,
+  defaultScriptPath('r'),
+  defaultScriptPath('python'),
+  defaultScriptPath('julia'),
+  defaultScriptPath('javascript'),
+  `${SIDECAR_DIR}/${UI_FILE}`,
+]
 
 export function agentChatSessionKey(root: string | null | undefined): string {
   return root?.trim() || ''
@@ -39,16 +54,29 @@ export function agentChatSessionKey(root: string | null | undefined): string {
 
 export function rememberAgentChatSession(
   root: string | null | undefined,
-  thread: AgentChatMessage[],
+  session: AgentHistorySession,
 ): void {
-  sessionThreads.set(agentChatSessionKey(root), thread.map((message) => ({ ...message })))
+  sessionByRoot.set(agentChatSessionKey(root), {
+    lastTurn: session.lastTurn ? { ...session.lastTurn } : null,
+    entries: session.entries.map((entry) => ({
+      ...entry,
+      files: { ...entry.files },
+    })),
+  })
 }
 
 export function recallAgentChatSession(
   root: string | null | undefined,
-): AgentChatMessage[] | null {
-  const found = sessionThreads.get(agentChatSessionKey(root))
-  return found ? found.map((message) => ({ ...message })) : null
+): AgentHistorySession | null {
+  const found = sessionByRoot.get(agentChatSessionKey(root))
+  if (!found) return null
+  return {
+    lastTurn: found.lastTurn ? { ...found.lastTurn } : null,
+    entries: found.entries.map((entry) => ({
+      ...entry,
+      files: { ...entry.files },
+    })),
+  }
 }
 
 export function agentChatRelativePath(): string {
@@ -59,104 +87,247 @@ export function agentChatAbsolutePath(root: string): string {
   return sidecarAbsolute(root, AGENT_CHAT_FILE)
 }
 
-function createChatId(): string {
-  return `chat_${Math.random().toString(36).slice(2, 10)}`
+function joinProjectPath(root: string, relative: string): string {
+  const sep = root.includes('\\') && !root.includes('/') ? '\\' : '/'
+  const base = root.replace(/[/\\]+$/, '')
+  const rel = relative.replace(/^[/\\]+/, '').replace(/\\/g, sep)
+  return rel ? `${base}${sep}${rel}` : base
 }
 
-export function agentGreetingMessage(projectOpen: boolean, timestamp = Date.now()): AgentChatMessage {
-  return {
-    id: 'chat_greeting',
-    role: 'agent',
-    timestamp,
-    text: projectOpen
-      ? 'Ask about this project. I can read its files and write edits to the real folder.'
-      : 'Open a folder project so I can read and edit real files. Without a folder I will not invent or edit files.',
-  }
+function createHistoryId(): string {
+  return `agent_${Math.random().toString(36).slice(2, 10)}`
 }
 
-export function createAgentChatMessage(
-  role: AgentChatRole,
-  text: string,
-  timestamp = Date.now(),
-): AgentChatMessage {
-  return { id: createChatId(), role, text, timestamp }
+export function agentGreetingText(projectOpen: boolean): string {
+  return projectOpen
+    ? 'Ask about this project. I can read its files and write edits to the real folder.'
+    : 'Open a folder project so I can read and edit real files. Without a folder I will not invent or edit files.'
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value)
 }
 
-export function parseAgentChatThread(raw: unknown): AgentChatMessage[] {
-  if (!isRecord(raw) || !Array.isArray(raw.thread)) return []
-  const out: AgentChatMessage[] = []
-  for (const item of raw.thread) {
+function parseFiles(raw: unknown): Record<string, string> {
+  if (!isRecord(raw)) return {}
+  const files: Record<string, string> = {}
+  for (const [path, contents] of Object.entries(raw)) {
+    if (typeof contents !== 'string') continue
+    const relative = path.replace(/\\/g, '/').trim()
+    if (!relative || relative.includes('..')) continue
+    if (relative.toLowerCase() === agentChatRelativePath()) continue
+    files[relative] = contents
+  }
+  return files
+}
+
+function parseLastTurn(raw: unknown): AgentLastTurn | null {
+  if (!isRecord(raw)) return null
+  if (typeof raw.prompt !== 'string' || !raw.prompt.trim()) return null
+  if (typeof raw.reply !== 'string') return null
+  return {
+    prompt: raw.prompt,
+    reply: raw.reply,
+    timestamp: typeof raw.timestamp === 'number' ? raw.timestamp : Date.now(),
+  }
+}
+
+function parseEntries(raw: unknown): AgentHistoryEntry[] {
+  if (!Array.isArray(raw)) return []
+  const out: AgentHistoryEntry[] = []
+  for (const item of raw) {
     if (!isRecord(item)) continue
-    if (item.role !== 'user' && item.role !== 'agent') continue
-    if (typeof item.text !== 'string' || !item.text.trim()) continue
+    if (typeof item.prompt !== 'string' || !item.prompt.trim()) continue
+    if (typeof item.reply !== 'string') continue
+    const files = parseFiles(item.files)
+    if (!Object.keys(files).length) continue
     out.push({
-      id: typeof item.id === 'string' && item.id.trim() ? item.id : createChatId(),
-      role: item.role,
-      text: item.text,
+      id: typeof item.id === 'string' && item.id.trim() ? item.id : createHistoryId(),
       timestamp: typeof item.timestamp === 'number' ? item.timestamp : Date.now(),
+      prompt: item.prompt,
+      reply: item.reply,
+      files,
     })
   }
   return out
 }
 
-export function stringifyAgentChat(thread: AgentChatMessage[]): string {
-  const doc: AgentChatDoc = { version: 1, thread }
-  return `${JSON.stringify(doc, null, 2)}\n`
-}
-
-/** User turns after the greeting. Each turn includes the following Agent reply when present. */
-export function agentChatTurns(thread: AgentChatMessage[]): AgentChatTurn[] {
-  const turns: AgentChatTurn[] = []
-  for (const message of thread) {
-    if (message.role !== 'user') continue
-    const preview = message.text.trim().split('\n')[0]?.slice(0, 42) || '(empty)'
-    turns.push({ id: message.id, preview, timestamp: message.timestamp })
+/** Last user prompt and Agent reply from a legacy chat transcript. */
+function lastTurnFromThread(raw: unknown): AgentLastTurn | null {
+  if (!isRecord(raw) || !Array.isArray(raw.thread)) return null
+  let prompt = ''
+  let reply = ''
+  let timestamp = Date.now()
+  for (const item of raw.thread) {
+    if (!isRecord(item) || typeof item.text !== 'string' || !item.text.trim()) continue
+    if (item.role === 'user') {
+      prompt = item.text
+      reply = ''
+      timestamp = typeof item.timestamp === 'number' ? item.timestamp : timestamp
+    } else if (item.role === 'agent' && prompt) {
+      reply = item.text
+      timestamp = typeof item.timestamp === 'number' ? item.timestamp : timestamp
+    }
   }
-  return turns
+  if (!prompt) return null
+  return { prompt, reply, timestamp }
 }
 
-/**
- * Keep the greeting and every message through the selected user turn
- * and its Agent reply. Later turns are removed so the next send continues
- * from that point.
- */
-export function returnAgentChatToTurn(
-  thread: AgentChatMessage[],
-  turnId: string,
-): AgentChatMessage[] {
-  const start = thread.findIndex((message) => message.id === turnId && message.role === 'user')
-  if (start < 0) return thread
-  let end = start
-  if (thread[start + 1]?.role === 'agent') end = start + 1
-  return thread.slice(0, end + 1)
+export function parseAgentHistory(raw: unknown): AgentHistoryDoc {
+  if (!isRecord(raw)) {
+    return { version: 2, lastTurn: null, entries: [] }
+  }
+  if (raw.version === 2 || Array.isArray(raw.entries) || raw.lastTurn) {
+    return {
+      version: 2,
+      lastTurn: parseLastTurn(raw.lastTurn),
+      entries: parseEntries(raw.entries),
+    }
+  }
+  return {
+    version: 2,
+    lastTurn: lastTurnFromThread(raw),
+    entries: [],
+  }
 }
 
-export function laterAgentChatTurnCount(thread: AgentChatMessage[], turnId: string): number {
-  const kept = returnAgentChatToTurn(thread, turnId)
-  return Math.max(0, agentChatTurns(thread).length - agentChatTurns(kept).length)
+export function stringifyAgentHistory(doc: AgentHistorySession): string {
+  const payload: AgentHistoryDoc = {
+    version: 2,
+    lastTurn: doc.lastTurn,
+    entries: doc.entries,
+  }
+  return `${JSON.stringify(payload, null, 2)}\n`
 }
 
-export async function loadAgentChatThread(
+export function agentHistoryPreview(entry: AgentHistoryEntry): string {
+  return entry.prompt.trim().split('\n')[0]?.slice(0, 36) || '(empty)'
+}
+
+export function laterAgentHistoryCount(entries: AgentHistoryEntry[], entryId: string): number {
+  const index = entries.findIndex((entry) => entry.id === entryId)
+  if (index < 0) return 0
+  return Math.max(0, entries.length - index - 1)
+}
+
+export function revertAgentHistory(
+  entries: AgentHistoryEntry[],
+  entryId: string,
+): AgentHistoryEntry[] {
+  const index = entries.findIndex((entry) => entry.id === entryId)
+  if (index < 0) return entries
+  return entries.slice(0, index + 1)
+}
+
+export function projectFilesEqual(
+  left: Record<string, string>,
+  right: Record<string, string>,
+): boolean {
+  const keys = new Set([...Object.keys(left), ...Object.keys(right)])
+  for (const key of keys) {
+    if (left[key] !== right[key]) return false
+  }
+  return true
+}
+
+export function appendAgentHistoryEntry(
+  entries: AgentHistoryEntry[],
+  next: Omit<AgentHistoryEntry, 'id'> & { id?: string },
+): AgentHistoryEntry[] {
+  const latest = entries[entries.length - 1]
+  if (latest && projectFilesEqual(latest.files, next.files)) return entries
+  return [
+    ...entries,
+    {
+      id: next.id?.trim() || createHistoryId(),
+      timestamp: next.timestamp,
+      prompt: next.prompt,
+      reply: next.reply,
+      files: { ...next.files },
+    },
+  ]
+}
+
+async function readOptional(
+  fs: AiProjectFs,
+  absolutePath: string,
+): Promise<string | null> {
+  const read = await fs.read(absolutePath)
+  return read.ok ? read.text : null
+}
+
+export async function captureAgentProjectFiles(
   root: string,
   fs: AiProjectFs,
-): Promise<AgentChatMessage[]> {
-  const read = await fs.read(agentChatAbsolutePath(root))
-  if (!read.ok) return []
-  try {
-    return parseAgentChatThread(JSON.parse(read.text) as unknown)
-  } catch {
-    return []
+): Promise<Record<string, string>> {
+  const files: Record<string, string> = {}
+  const wanted = new Set(CANONICAL_SNAPSHOT_FILES)
+  const manifest = await readOptional(fs, joinProjectPath(root, MANIFEST_NAME))
+  if (manifest) {
+    files[MANIFEST_NAME] = manifest
+    const parsed = parseFolderManifest(manifest)
+    if (parsed.ok) {
+      const scriptPath = parsed.project.scriptPath.replace(/\\/g, '/')
+      if (scriptPath && !scriptPath.includes('..')) wanted.add(scriptPath)
+    }
   }
+  for (const relative of wanted) {
+    if (relative === MANIFEST_NAME) continue
+    const text = await readOptional(fs, joinProjectPath(root, relative))
+    if (text != null) files[relative] = text
+  }
+  return files
 }
 
-export async function saveAgentChatThread(
+export async function restoreAgentProjectFiles(
   root: string,
-  thread: AgentChatMessage[],
+  files: Record<string, string>,
   fs: AiProjectFs,
 ): Promise<{ ok: true } | { ok: false; error: string }> {
-  return fs.write(agentChatAbsolutePath(root), stringifyAgentChat(thread))
+  for (const [relative, contents] of Object.entries(files)) {
+    if (relative.toLowerCase() === agentChatRelativePath()) continue
+    const written = await fs.write(joinProjectPath(root, relative), contents)
+    if (!written.ok) return written
+  }
+  return { ok: true }
+}
+
+export async function loadAgentHistory(
+  root: string,
+  fs: AiProjectFs,
+): Promise<AgentHistoryDoc> {
+  const read = await fs.read(agentChatAbsolutePath(root))
+  if (!read.ok) return { version: 2, lastTurn: null, entries: [] }
+  try {
+    return parseAgentHistory(JSON.parse(read.text) as unknown)
+  } catch {
+    return { version: 2, lastTurn: null, entries: [] }
+  }
+}
+
+export async function saveAgentHistory(
+  root: string,
+  session: AgentHistorySession,
+  fs: AiProjectFs,
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  return fs.write(agentChatAbsolutePath(root), stringifyAgentHistory(session))
+}
+
+export function visibleAgentTurn(
+  lastTurn: AgentLastTurn | null,
+  entries: AgentHistoryEntry[],
+  selectedId: string | null,
+): AgentLastTurn | null {
+  if (selectedId) {
+    const selected = entries.find((entry) => entry.id === selectedId)
+    const latestId = entries[entries.length - 1]?.id
+    if (selected && selected.id !== latestId) {
+      return {
+        prompt: selected.prompt,
+        reply: selected.reply,
+        timestamp: selected.timestamp,
+      }
+    }
+  }
+  return lastTurn
 }
