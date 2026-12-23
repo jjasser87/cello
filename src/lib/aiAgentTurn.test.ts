@@ -1317,16 +1317,18 @@ describe('completeAiAgentTurn file tools', () => {
     }
   })
 
-  it('writes T-test task code when markdown-only apply keeps being refused', async () => {
+  it('does not write a canned T-test when markdown-only apply keeps being refused', async () => {
     const { setAiKey } = await import('./aiSecrets.ts')
     const { completeAiAgentTurn } = await import('./aiClient.ts')
     const { emptyManifestText } = await import('./aiProjectStructure.ts')
     setAiKey('openai', 'sk-web')
 
-    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-ttest-fallback-'))
+    const root = await mkdtemp(path.join(tmpdir(), 'cello-ai-ttest-no-canned-'))
     dirs.push(root)
-    await writeFile(path.join(root, 'cello.json'), emptyManifestText('r'), 'utf8')
-    await writeFile(path.join(root, 'analysis.R'), '# %% Untitled\n\n', 'utf8')
+    const beforeManifest = emptyManifestText('r')
+    const beforeScript = '# %% Untitled\n\n'
+    await writeFile(path.join(root, 'cello.json'), beforeManifest, 'utf8')
+    await writeFile(path.join(root, 'analysis.R'), beforeScript, 'utf8')
     await mkdir(path.join(root, '.cello'), { recursive: true })
     await writeFile(path.join(root, '.cello', 'ui.json'), '{ "version": 1 }\n', 'utf8')
 
@@ -1377,14 +1379,16 @@ describe('completeAiAgentTurn file tools', () => {
         project: { projectRoot: root, filesSource: 'disk' },
         fs: nodeFs(),
       })
-      assert.equal(result.ok, true, result.ok ? '' : result.error)
-      assert.ok(calls >= 2)
-      const manifest = JSON.parse(await readFile(path.join(root, 'cello.json'), 'utf8')) as {
-        cells: { name: string; code: string; explanation?: string }[]
+      assert.equal(result.ok, false)
+      if (!result.ok) {
+        assert.match(result.error, /the create did not update the project/)
+        assert.match(result.error, /Each generated cell must contain the task code/)
+        assert.match(result.error, /Put Explain markdown in explanation, not in the cell body/)
       }
-      assert.ok(manifest.cells.some((cell) => /t\.test/.test(cell.code)))
-      assert.ok(manifest.cells.every((cell) => (cell.explanation ?? '').includes('Purpose')))
-      assert.match(await readFile(path.join(root, 'analysis.R'), 'utf8'), /t\.test/)
+      assert.ok(calls >= 2)
+      assert.equal(await readFile(path.join(root, 'cello.json'), 'utf8'), beforeManifest)
+      assert.equal(await readFile(path.join(root, 'analysis.R'), 'utf8'), beforeScript)
+      assert.equal((await readFile(path.join(root, 'analysis.R'), 'utf8')).includes('t.test'), false)
     } finally {
       globalThis.fetch = originalFetch
     }
