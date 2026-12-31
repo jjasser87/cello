@@ -332,6 +332,7 @@ describe('truncateCellSeries / revert', () => {
     assert.match(many.body, /3 newer plots/)
     assert.match(historyRevertConfirmCopy('data', 2).body, /2 newer tables/)
     assert.match(historyRevertConfirmCopy('console', 1).body, /1 newer console run/)
+    assert.match(historyRevertConfirmCopy('agent', 2).body, /2 newer Agent history entries/)
   })
 
   it('applyTypedHistoryRevert truncates plot series and restores stamped code', () => {

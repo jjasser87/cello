@@ -102,6 +102,7 @@ describe('desktop module contract', () => {
     assert.match(main, /safeStorage/)
     assert.match(main, /ai-secrets\.json/)
     assert.match(main, /cello:ai-chat/)
+    assert.match(main, /normalizeAiToolDefinitions/)
     assert.doesNotMatch(main, /setContentSize/)
   })
 

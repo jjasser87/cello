@@ -80,7 +80,7 @@ export function countDiscardedByTruncate<T extends TimedSeriesItem>(
   return Math.max(0, cellItems.length - kept.length)
 }
 
-export type HistorySeriesKind = 'code' | 'plot' | 'data' | 'console'
+export type HistorySeriesKind = 'code' | 'plot' | 'data' | 'console' | 'agent'
 
 const HISTORY_DISCARD_NOUN: Record<
   HistorySeriesKind,
@@ -90,6 +90,7 @@ const HISTORY_DISCARD_NOUN: Record<
   plot: { singular: 'plot', plural: 'plots' },
   data: { singular: 'table', plural: 'tables' },
   console: { singular: 'console run', plural: 'console runs' },
+  agent: { singular: 'Agent history entry', plural: 'Agent history entries' },
 }
 
 /** Copy for the Revert confirmation when newer history would be deleted. */
