@@ -8,6 +8,7 @@ import { fileURLToPath } from 'node:url'
 import type { IncomingMessage, ServerResponse } from 'node:http'
 import type { Plugin } from 'vite'
 import { findRscript } from './findRscript.ts'
+import { resolveSpawnCwd } from './spawnCwd.ts'
 import {
   isLoopbackRemoteAddress,
   MAX_KERNEL_BODY_BYTES,
@@ -121,6 +122,21 @@ function defaultRoot(): string {
   return path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 }
 
+export { resolveSpawnCwd } from './spawnCwd.ts'
+
+function describeSpawnFailure(rscript: string, cwd: string, err: unknown): string {
+  const code =
+    err && typeof err === 'object' && 'code' in err ? String((err as { code?: unknown }).code) : ''
+  const message = err instanceof Error ? err.message : String(err)
+  if (code === 'ENOENT' || code === 'ENOTDIR') {
+    return (
+      `Could not start R (${rscript}): ${message}. ` +
+      `If R is installed, set Settings → R path to Rscript. Spawn cwd was ${cwd}.`
+    )
+  }
+  return message || `Could not start R (${rscript}).`
+}
+
 export function resolveKernelPaths(options: CreateKernelSessionOptions = {}): KernelPaths {
   const root = options.root ? path.resolve(options.root) : defaultRoot()
   const worker = options.workerPath
@@ -143,7 +159,7 @@ function createId(): string {
 
 async function resolveRscript(override: string | null): Promise<string | null> {
   // Node PATH walk — no bash/cmd/sh. Soft-null when R is absent (Windows-safe).
-  // Explicit override / CELLO_RSCRIPT skip PATH fallback on miss.
+  // A missing Settings / CELLO_RSCRIPT path is ignored so install locations still match.
   return findRscript({ override })
 }
 
@@ -289,8 +305,8 @@ class RKernelProcess {
     this.resolvedRscript = rscript
     if (!rscript) {
       this.unavailableReason = this.rscriptOverride
-        ? `R path not found: ${this.rscriptOverride}. Check Settings → R path.`
-        : 'R is not installed. Install R (r-base) and restart the app, or set Settings → R path.'
+        ? `R was not found. Settings → R path is missing (${this.rscriptOverride}), and auto-discovery did not find Rscript. Install R or set Settings → R path.`
+        : 'R is not installed. Install R and restart the app, or set Settings → R path to Rscript.'
       throw new Error(this.unavailableReason)
     }
 
@@ -305,19 +321,28 @@ class RKernelProcess {
     }
 
     this.ready = new Promise<void>((resolve, reject) => {
-      // Always spawn from the stable app/repo root — never the opened project
-      // folder. A brand-new or synced folder as process cwd has hung Rscript on
-      // Windows (exit 3489660927 / STATUS_APPLICATION_HANG). Project paths are
-      // applied with setwd via applyProjectCwd after ready.
-      const child = spawn(rscript, ['--vanilla', this.paths.worker], {
-        cwd: this.paths.root,
-        env: buildRWorkerEnv(process.env, {
-          libDir: this.paths.libDir,
-          bridgeFallbackDir: this.paths.bridgeFallbackDir,
-        }),
-        stdio: ['pipe', 'pipe', 'pipe'],
-        windowsHide: true,
-      })
+      // Always spawn from a real directory — never the opened project folder,
+      // and never a packaged asar file. A brand-new or synced folder as process
+      // cwd has hung Rscript on Windows (exit 3489660927 / STATUS_APPLICATION_HANG).
+      // Project paths are applied with setwd via applyProjectCwd after ready.
+      const cwd = resolveSpawnCwd(this.paths.root)
+      let child: ChildProcessWithoutNullStreams
+      try {
+        child = spawn(rscript, ['--vanilla', this.paths.worker], {
+          cwd,
+          env: buildRWorkerEnv(process.env, {
+            libDir: this.paths.libDir,
+            bridgeFallbackDir: this.paths.bridgeFallbackDir,
+          }),
+          stdio: ['pipe', 'pipe', 'pipe'],
+          windowsHide: true,
+        })
+      } catch (err) {
+        this.unavailableReason = describeSpawnFailure(rscript, cwd, err)
+        this.lastError = this.unavailableReason
+        reject(new Error(this.unavailableReason))
+        return
+      }
       this.child = child
 
       const rl = createInterface({ input: child.stdout })

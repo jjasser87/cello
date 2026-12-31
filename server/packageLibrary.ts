@@ -16,6 +16,7 @@ import path from 'node:path'
 import { findJulia } from './findJulia.ts'
 import { findPython } from './findPython.ts'
 import { findRscript } from './findRscript.ts'
+import { resolveSpawnCwd } from './spawnCwd.ts'
 import { buildJuliaWorkerEnv } from './juliaKernelProcess.ts'
 import {
   isProcessKernelLanguage,
@@ -117,7 +118,7 @@ export async function runCommand(
   const timeoutMs = options.timeoutMs ?? LIST_TIMEOUT_MS
   return new Promise((resolve, reject) => {
     const child = spawn(command, args, {
-      cwd: options.cwd,
+      cwd: options.cwd ? resolveSpawnCwd(options.cwd) : options.cwd,
       env: options.env ?? process.env,
       stdio: ['ignore', 'pipe', 'pipe'],
       windowsHide: true,

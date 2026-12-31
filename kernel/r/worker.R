@@ -893,6 +893,59 @@ normalize_source <- function(code) {
 
 # Soft-open a PNG device for base plot() / ggplot print / lattice / etc.
 # Returns the temp file path on success, or NULL when graphics are unavailable.
+#
+# capabilities("cairo") is a build flag. On macOS without XQuartz, cairo PNG
+# warns "failed to load cairo DLL" and returns without throwing, leaving the
+# null device current. Treat that as a failed open so we fall back to the
+# platform PNG device (quartz on Mac). Otherwise base plot() draws to the
+# default pdf device (Rplots.pdf) and the Plot helper stays empty.
+native_plot_device_open <- function() {
+  cur <- tryCatch(as.integer(grDevices::dev.cur()), error = function(e) 1L)
+  isTRUE(!is.na(cur) && cur > 1L)
+}
+
+try_open_png_device <- function(plot_file, cairo = FALSE) {
+  err_msg <- NULL
+  opened <- FALSE
+  tryCatch(
+    {
+      if (isTRUE(cairo)) {
+        grDevices::png(
+          filename = plot_file,
+          width = 720,
+          height = 480,
+          res = 96,
+          type = "cairo",
+          bg = "white"
+        )
+      } else {
+        grDevices::png(
+          filename = plot_file,
+          width = 720,
+          height = 480,
+          res = 96,
+          bg = "white"
+        )
+      }
+      opened <- TRUE
+    },
+    error = function(e) {
+      err_msg <<- conditionMessage(e)
+    }
+  )
+  if (isTRUE(opened) && !native_plot_device_open()) {
+    opened <- FALSE
+    if (is.null(err_msg)) {
+      err_msg <- if (isTRUE(cairo)) {
+        "cairo PNG device did not open"
+      } else {
+        "PNG device did not open"
+      }
+    }
+  }
+  list(opened = opened, error = err_msg)
+}
+
 open_native_plot_device <- function() {
   if (!isTRUE(capabilities("png"))) {
     append_log("Native plot capture unavailable: R was built without PNG support.")
@@ -904,40 +957,17 @@ open_native_plot_device <- function() {
   err_msg <- NULL
 
   if (isTRUE(capabilities("cairo"))) {
-    tryCatch(
-      {
-        grDevices::png(
-          filename = plot_file,
-          width = 720,
-          height = 480,
-          res = 96,
-          type = "cairo",
-          bg = "white"
-        )
-        opened <- TRUE
-      },
-      error = function(e) {
-        err_msg <<- conditionMessage(e)
-      }
-    )
+    cairo_try <- try_open_png_device(plot_file, cairo = TRUE)
+    opened <- isTRUE(cairo_try$opened)
+    err_msg <- cairo_try$error
   }
 
   if (!opened) {
-    tryCatch(
-      {
-        grDevices::png(
-          filename = plot_file,
-          width = 720,
-          height = 480,
-          res = 96,
-          bg = "white"
-        )
-        opened <- TRUE
-      },
-      error = function(e) {
-        err_msg <<- conditionMessage(e)
-      }
-    )
+    fallback_try <- try_open_png_device(plot_file, cairo = FALSE)
+    opened <- isTRUE(fallback_try$opened)
+    if (!opened && !is.null(fallback_try$error)) {
+      err_msg <- fallback_try$error
+    }
   }
 
   if (!opened) {

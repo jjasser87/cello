@@ -4,6 +4,7 @@ import { access } from 'node:fs/promises'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { findJulia } from './findJulia.ts'
+import { resolveSpawnCwd } from './spawnCwd.ts'
 import type { ProcessKernel, ProcessKernelStatus } from './kernelContract.ts'
 import {
   EvalTracker,
@@ -350,7 +351,7 @@ export class JuliaKernelProcess implements ProcessKernel {
         julia,
         juliaWorkerArgs(this.paths.worker),
         {
-          cwd: this.paths.root,
+          cwd: resolveSpawnCwd(this.paths.root),
           env: buildJuliaWorkerEnv(process.env, {
             bridgeFallbackDir: this.paths.bridgeFallbackDir,
           }),

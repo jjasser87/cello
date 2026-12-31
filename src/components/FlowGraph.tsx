@@ -27,6 +27,8 @@ interface FlowGraphProps {
   onSelect: (cellId: string) => void
   /** Re-render Mermaid when the app theme flips dark ↔ bright. */
   theme?: AppTheme
+  /** Flow is empty until a project folder is open. */
+  folderOpen?: boolean
 }
 
 type PreviewState =
@@ -53,6 +55,7 @@ export function FlowGraphView({
   onFlowMermaidChange,
   onSelect,
   theme = 'dark',
+  folderOpen = false,
 }: FlowGraphProps) {
   const [mode, setMode] = useState<FlowMode>(DEFAULT_FLOW_MODE)
   const [preview, setPreview] = useState<PreviewState>({ status: 'idle' })
@@ -71,7 +74,7 @@ export function FlowGraphView({
   const source = resolveFlowMermaid(autoMermaid, flowMermaid)
 
   useEffect(() => {
-    if (mode !== 'preview' || cells.length === 0) return
+    if (!folderOpen || mode !== 'preview' || cells.length === 0) return
 
     let cancelled = false
     const run = async () => {
@@ -119,7 +122,7 @@ export function FlowGraphView({
     return () => {
       cancelled = true
     }
-  }, [mode, source, autoMermaid, custom, cells.length, renderId, theme])
+  }, [folderOpen, mode, source, autoMermaid, custom, cells.length, renderId, theme])
 
   const onSelectRef = useRef(onSelect)
 
@@ -157,6 +160,10 @@ export function FlowGraphView({
       for (const cleanup of cleanups) cleanup()
     }
   }, [preview, activeCellId, expanded])
+
+  if (!folderOpen) {
+    return <div className="empty-state">Open a project folder to see Flow.</div>
+  }
 
   if (cells.length === 0) {
     return <div className="empty-state">No cells yet. Add one to see Flow.</div>

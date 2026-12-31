@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { describe, it } from 'node:test'
 import {
+  bootFlowMermaid,
   normalizeLastProjectFolder,
   resolveStartupMode,
 } from './startup.ts'
@@ -51,5 +52,31 @@ describe('startup policy', () => {
       empty[0]?.children?.some((child) => child.name === 'analysis.R'),
       'empty tree keeps the primary script',
     )
+  })
+
+  it('keeps Flow empty on first start and when the last folder is missing', () => {
+    const leftoverPolyglot =
+      'flowchart TD\n  subgraph g_grp_cohort["1. R: build the cohort"]\n  end'
+    assert.equal(
+      bootFlowMermaid({
+        folderRestored: false,
+        folderFlowMermaid: leftoverPolyglot,
+      }),
+      null,
+    )
+    assert.equal(bootFlowMermaid({ folderRestored: false }), null)
+  })
+
+  it('uses only the open folder sidecar for Flow', () => {
+    const folderDiagram = 'flowchart TD\n  n_cell_a["cell"]'
+    assert.equal(
+      bootFlowMermaid({ folderRestored: true, folderFlowMermaid: folderDiagram }),
+      folderDiagram,
+    )
+    assert.equal(
+      bootFlowMermaid({ folderRestored: true, folderFlowMermaid: null }),
+      null,
+    )
+    assert.equal(bootFlowMermaid({ folderRestored: true }), null)
   })
 })

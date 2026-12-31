@@ -31,7 +31,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import {
   completeAiChatWithKey,
-  type AiChatMessage,
+  normalizeAiChatMessages,
+  normalizeAiToolDefinitions,
 } from '../src/lib/aiChatHttp.ts'
 import { isAiProviderId, type AiProviderId } from '../src/lib/aiProviders.ts'
 import { CELLO_CONTENT_SECURITY_POLICY } from '../src/lib/cspPolicy.ts'
@@ -95,11 +96,19 @@ function preloadScript(): string {
  * Packaged installs keep process workers in `resources/kernel/{r,python,julia}`
  * (outside asar so interpreters can read them) and install R packages under
  * userData (Program Files is not writable).
+ *
+ * Spawn cwd must be a real directory. `app.getAppPath()` is the asar *file*
+ * when packaged; using it as cwd makes `spawn(Rscript)` fail with ENOTDIR
+ * (macOS) or ENOENT naming Rscript.exe (Windows) even when R is installed.
  */
+function kernelSpawnRoot(): string {
+  return app.isPackaged ? process.resourcesPath : MODULE_ROOT
+}
+
 function kernelSessionOptions() {
   if (!app.isPackaged) return {}
   return {
-    root: appRoot(),
+    root: kernelSpawnRoot(),
     workerPath: path.join(process.resourcesPath, 'kernel', 'r', 'worker.R'),
     libDir: path.join(app.getPath('userData'), 'r-lib'),
     pythonWorkerPath: path.join(process.resourcesPath, 'kernel', 'python', 'worker.py'),
@@ -531,7 +540,10 @@ function registerDesktopStoreIpc() {
     if (!isAiProviderId(provider)) {
       return { ok: false, error: 'Unknown AI provider', code: 'unknown' }
     }
-    const messages = Array.isArray(body.messages) ? (body.messages as AiChatMessage[]) : []
+    const messages = normalizeAiChatMessages(body.messages)
+    const tools = normalizeAiToolDefinitions(body.tools)
+    const toolChoice = typeof body.toolChoice === 'string' ? body.toolChoice : undefined
+    const timeoutMs = typeof body.timeoutMs === 'number' ? body.timeoutMs : undefined
     const apiKey = readDecryptedAiKey(provider)
     if (!apiKey) {
       return {
@@ -541,7 +553,7 @@ function registerDesktopStoreIpc() {
         code: 'no_key',
       }
     }
-    return completeAiChatWithKey(provider, apiKey, messages)
+    return completeAiChatWithKey(provider, apiKey, messages, { tools, toolChoice, timeoutMs })
   })
 }
 
@@ -934,12 +946,13 @@ function registerProjectIpc() {
  * App / window icon candidates.
  *
  * - Dev (`npm run desktop`): prefer platform-native build icons (Notion mark).
- * - Packaged: `build/` is not shipped; fall back to `dist/cello-logo.png` (Vite copies
- *   `public/`). Packaged Windows/mac also get the mark from electron-builder
- *   `win.icon` / `mac.icon` baked into the exe / `.app` — runtime setIcon still helps
- *   unpackaged runs and window chrome.
+ *   macOS uses the opaque full-tile `icon.icns` / `icon-mac.png`.
+ * - Packaged: `build/` is not shipped; Windows/Linux fall back to `dist/cello-logo.png`
+ *   (Vite copies `public/`). Packaged Windows/mac also get the mark from electron-builder
+ *   `win.icon` / `mac.icon` baked into the exe / `.app`.
  *
  * BrowserWindow `icon` is ignored on macOS; Dock needs `app.dock.setIcon`.
+ * Packaged macOS skips setIcon so the bundle `.icns` stays on the Dock.
  * Load via buffer so asar-packaged `dist/` paths work with `nativeImage`.
  */
 async function resolveAppIconImage(): Promise<NativeImage | undefined> {
@@ -947,9 +960,7 @@ async function resolveAppIconImage(): Promise<NativeImage | undefined> {
     process.platform === 'darwin'
       ? [
           path.join(appRoot(), 'build', 'icon.icns'),
-          path.join(appRoot(), 'build', 'icon.png'),
-          path.join(distDir(), 'cello-logo.png'),
-          path.join(appRoot(), 'public', 'cello-logo.png'),
+          path.join(appRoot(), 'build', 'icon-mac.png'),
         ]
       : process.platform === 'win32'
         ? [
@@ -981,9 +992,14 @@ async function resolveAppIconImage(): Promise<NativeImage | undefined> {
   return undefined
 }
 
-/** macOS Dock: BrowserWindow `icon` does not apply; set explicitly when available. */
+/**
+ * macOS Dock: BrowserWindow `icon` does not apply; set explicitly when available.
+ * Packaged apps already carry the full-tile `.icns` in the bundle — do not replace
+ * it with a runtime image.
+ */
 function applyDockIcon(icon: NativeImage | undefined) {
   if (!icon || process.platform !== 'darwin' || !app.dock) return
+  if (app.isPackaged) return
   app.dock.setIcon(icon)
 }
 

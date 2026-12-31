@@ -19,7 +19,7 @@ Cello is a minimalist, cell-based development environment. The main window stays
 - Native R graphics capture: base `plot()` / printed `ggplot()` appear in Plot (PNG via the R worker); Python captures matplotlib figures when matplotlib is installed; Julia ships structured `cello.plot` (Plots.jl PNG deferred)
 - Native table capture: R `data.frame` / tibble / `matrix`, Python list-of-dicts (and pandas DataFrame when installed), Julia `Vector{Dict}` / `NamedTuple` rows, plus `cello.table`
 - Plot + data panels auto-expand when a cell produces them
-- **History** stays in panel drop-downs only (no separate History helper): **Cells** browses prior cell source; **Plot / Console / Data** keep their own prior outputs. Browse restores the producing code and highlights added/removed/changed lines in the editor vs the prior editor content; **Revert** also deletes newer entries after a confirmation that names how many will be removed
+- **History** stays in panel drop-downs only (no separate History helper): **Cells** browses prior cell source; **Plot / Console / Data** keep their own prior outputs; **Agent** shows only the current prompt and reply, and History restores an earlier AI-created project state. Browse restores the producing code and highlights added/removed/changed lines in the editor vs the prior editor content; **Revert** also deletes newer entries after a confirmation that names how many will be removed
 - Cancel a running cell: Stop button in the cell toolbar, **⌘/Ctrl+.**, or palette **Stop running cell**. R / Python / Julia are interrupted with SIGINT (3 s grace); if the worker ignores it — or on Windows — the kernel process is killed and respawned, Env is cleared and the Console says so. JS cells run synchronously and can't be interrupted.
 - Command palette / settings entry via ⌘/Ctrl+Shift+P (panels, Explain cell, run, language, prefs stub)
 - Compact cell nav under the editor: prev/next + Alt+↑/↓ (palette Navigate commands too)
@@ -174,7 +174,7 @@ npm run desktop
 
 That builds the Vite UI into `dist/`, then launches Electron. `npm run desktop` (and `desktop:app`) first run `desktop:install`, which downloads Electron’s binary if `path.txt` / `dist/` are missing.
 
-**macOS Dock icon (dev):** `BrowserWindow({ icon })` is ignored on macOS. The main process calls `app.dock.setIcon` with `build/icon.icns` (Notion Cello mark) so `npm run desktop` / `desktop:app` show the logo in the Dock without packaging. Quit and relaunch after pulling this change — no icon-cache clear needed for the running Dock tile.
+**macOS Dock icon (dev):** `BrowserWindow({ icon })` is ignored on macOS. The main process calls `app.dock.setIcon` with `build/icon.icns` (opaque full-tile Cello mark) so `npm run desktop` / `desktop:app` show the logo in the Dock without packaging. macOS draws the curved tile. Quit and relaunch after pulling this change — no icon-cache clear needed for the running Dock tile.
 
 The Electron main process starts a **loopback-only** HTTP host that:
 
@@ -270,7 +270,7 @@ npx electron-builder --win zip --x64        # release/Cello-*.zip (unpacked dir)
 
 **Windows packaged app / installer icon:** `build/icon.ico` (multi-size 16–256, from the same Notion Cello mark as `build/icon.png`) is wired via `electron-builder.yml` → `win.icon` plus NSIS `installerIcon` / `uninstallerIcon` / `installerHeaderIcon`. Resource editing stays on (`signExecutable: false` only skips code signing) so the Cello logo lands on `Cello.exe`, Setup.exe, Start Menu / desktop shortcuts, and the taskbar. Unpackaged `npm run desktop` uses `BrowserWindow({ icon })` from `build/icon.ico`. Rebuild the Windows installer on a Windows machine (JJ-Acer / CI) after pulling — do not expect a Linux cloud VM to prove the `.exe` icon.
 
-**macOS packaged app / Finder icon:** `build/icon.icns` (and `build/icon.png`) are the official Cello mark from the Notion project page. `electron-builder.yml` → `mac.icon` embeds the `.icns` into the `.app` bundle. Package on a Mac with:
+**macOS packaged app / Finder icon:** `build/icon.icns` is the official Cello mark on an opaque black square that fills the Dock tile. macOS 26 rounds that tile and does not add a gray plate. A pre-masked squircle with transparent corners is treated as a legacy icon and inset onto a gray plate. `build/icon.png` stays the square master used for Windows/Linux. `electron-builder.yml` → `mac.icon` embeds the `.icns` into the `.app` bundle. Packaged launches keep that bundle icon (runtime `dock.setIcon` is unpackaged-only). Rebuild `icon-mac.png` / `icon.icns` from the square master with `python3 scripts/make-mac-icon.py` (Pillow). Package on a Mac with:
 
 ```bash
 npm ci
@@ -324,7 +324,7 @@ Open **Explain** from the ribbon (`Ex`), the ¶ toolbar icon, or the command pal
 - Browser / Electron UI talks to `/api/kernel/*` when language is R.
 - `server/rKernelHost.ts` owns one `Rscript` child running `kernel/r/worker.R` — Vite plugin in `npm run dev`, Electron main in `npm run desktop`.
 - The worker keeps a shared `.GlobalEnv`, streams printed output into Console, and returns Env / Plot / Data payloads as JSON.
-- During each eval the worker opens a temporary PNG device (cairo when available) and, if `plot.new` / `grid.newpage` fire, returns `kind: "image"` with a `data:image/png;base64,…` payload for the Plot panel.
+- During each eval the worker opens a temporary PNG device (cairo when it actually opens; otherwise the platform PNG device, such as quartz on macOS) and, if `plot.new` / `grid.newpage` fire, returns `kind: "image"` with a `data:image/png;base64,…` payload for the Plot panel.
 - After each eval, if `cello.table` was not called, the worker auto-captures a visible or newly assigned `data.frame` / tibble / `matrix` into the Data payload for that cell.
 
 See the project note at `docs/r-kernel-v1.md` in the Cello agent store for the v1 plan and deferred items.

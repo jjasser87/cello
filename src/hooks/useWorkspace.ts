@@ -81,7 +81,7 @@ import {
   scriptToCells,
   starterScript,
 } from '../lib/script'
-import { resolveStartupMode } from '../lib/startup'
+import { bootFlowMermaid, resolveStartupMode } from '../lib/startup'
 import {
   emptyEnvByLanguage,
   envForLanguage,
@@ -117,7 +117,7 @@ import {
   sourceCodeForTable,
 } from '../lib/panelRestore'
 import { historyCodeDiffFromRestore } from '../lib/historyDiff'
-import { loadWorkspaceUi, saveWorkspace } from '../lib/storage'
+import { saveWorkspace } from '../lib/storage'
 import type {
   Cell,
   HistoryEntry,
@@ -272,8 +272,11 @@ function buildSample(language: KernelLanguage = 'r', name = defaultProjectName()
 
 function buildInitial(): WorkspaceState {
   // Never auto-load the sample/mockup. Last folder is restored after mount.
-  const ui = loadWorkspaceUi()
-  return { ...buildEmpty('r'), flowMermaid: ui.flowMermaid }
+  // Flow stays empty until that folder restore supplies this folder's sidecar.
+  return {
+    ...buildEmpty('r'),
+    flowMermaid: bootFlowMermaid({ folderRestored: false }),
+  }
 }
 
 function rememberLastProjectFolder(root: string | null): void {
@@ -1237,8 +1240,10 @@ export function useWorkspace() {
         saveOutputs: sidecar.ui.saveOutputs ?? false,
         hideSidecar,
         helperDock: sidecar.ui.helperDock ?? next.helperDock,
-        flowMermaid:
-          typeof sidecar.ui.flowMermaid === 'string' ? sidecar.ui.flowMermaid : null,
+        flowMermaid: bootFlowMermaid({
+          folderRestored: true,
+          folderFlowMermaid: sidecar.ui.flowMermaid,
+        }),
         activeCellId: activeFromUi,
         activePanel: sidecar.ui.activePanel ?? 'files',
         sidePanelOpen: true,
@@ -1307,11 +1312,15 @@ export function useWorkspace() {
       if (!picked.ok) {
         rememberLastProjectFolder(null)
         setState((prev) => ({
-          ...prev,
+          ...buildEmpty(prev.language),
+          kernelStatus: prev.kernelStatus,
+          helperDock: prev.helperDock,
+          rLintEnabled: prev.rLintEnabled,
+          theme: prev.theme,
+          flowMermaid: bootFlowMermaid({ folderRestored: false }),
           consoleLines: [
-            ...prev.consoleLines,
             `Could not reopen last folder (${folder}): ${picked.error}. Starting empty.`,
-          ].slice(-200),
+          ],
         }))
         return
       }
@@ -1320,11 +1329,15 @@ export function useWorkspace() {
       if (!result.ok) {
         rememberLastProjectFolder(null)
         setState((prev) => ({
-          ...prev,
+          ...buildEmpty(prev.language),
+          kernelStatus: prev.kernelStatus,
+          helperDock: prev.helperDock,
+          rLintEnabled: prev.rLintEnabled,
+          theme: prev.theme,
+          flowMermaid: bootFlowMermaid({ folderRestored: false }),
           consoleLines: [
-            ...prev.consoleLines,
             `Could not restore last folder: ${result.error}. Starting empty.`,
-          ].slice(-200),
+          ],
         }))
       }
     })
@@ -1400,6 +1413,66 @@ export function useWorkspace() {
         ...prev.consoleLines,
         `Saved ${MANIFEST_NAME} (${snapshot.cells.length} cells) + ${sideBits.join(', ')}.`,
       ].slice(-200),
+    }))
+    await refreshDiskFiles()
+    return { ok: true }
+  }, [refreshDiskFiles])
+
+  /**
+   * Re-read cello.json (and listing) after an Agent file edit so the editor
+   * matches disk. Keeps the current project root and kernel cwd.
+   */
+  const reloadFolderProjectFromDisk = useCallback(async (): Promise<
+    { ok: true } | { ok: false; error: string }
+  > => {
+    const snapshot = stateRef.current
+    const root = snapshot.projectRoot
+    if (!root || snapshot.filesSource !== 'disk') {
+      return { ok: false, error: 'No folder project is open' }
+    }
+    const manifest = await readProjectText(joinProjectPath(root, MANIFEST_NAME))
+    if (!manifest.ok) {
+      return { ok: false, error: manifest.error }
+    }
+    const parsed = parseFolderManifest(manifest.text)
+    if (!parsed.ok) return parsed
+
+    const normalizedScriptPath = normalizeFolderScriptPath(
+      parsed.project.scriptPath,
+      parsed.project.language,
+    )
+    const asV1 = folderManifestAsV1({
+      ...parsed.project,
+      scriptPath: normalizedScriptPath,
+    })
+    const nextCells = buildFromProject(asV1, {
+      kernelStatus: snapshot.kernelStatus,
+      consoleLines: snapshot.consoleLines,
+      sidePanelOpen: snapshot.sidePanelOpen,
+    })
+    const activeCellId = nextCells.cells.some((cell) => cell.id === snapshot.activeCellId)
+      ? snapshot.activeCellId
+      : nextCells.activeCellId
+
+    const uiFile = await readProjectText(sidecarAbsolute(root, UI_FILE))
+    const sidecarUi = mergeParsedSidecar({
+      historyText: null,
+      uiText: uiFile.ok ? uiFile.text : null,
+      artifactsText: null,
+    }).ui
+
+    setState((prev) => ({
+      ...prev,
+      cells: expandAncestors(nextCells.cells, activeCellId),
+      activeCellId,
+      language: parsed.project.language,
+      scriptPath: normalizedScriptPath,
+      meta: {
+        ...parsed.project.meta,
+        name: parsed.project.meta.name || prev.meta.name,
+      },
+      flowMermaid:
+        typeof sidecarUi.flowMermaid === 'string' ? sidecarUi.flowMermaid : prev.flowMermaid,
     }))
     await refreshDiskFiles()
     return { ok: true }
@@ -2656,6 +2729,7 @@ export function useWorkspace() {
     createFolderProject,
     saveFolderProject,
     refreshDiskFiles,
+    reloadFolderProjectFromDisk,
     setFlowMermaid,
     setHideSidecar,
     setSaveOutputs,
