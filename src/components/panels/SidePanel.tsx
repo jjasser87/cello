@@ -837,6 +837,7 @@ function StructurePanel({ api }: SidePanelProps) {
         onFlowMermaidChange={setFlowMermaid}
         onSelect={(cellId) => selectCell(cellId, 'structure')}
         theme={state.theme}
+        folderOpen={state.filesSource === 'disk' && Boolean(state.projectRoot)}
       />
     </div>
   )

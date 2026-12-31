@@ -13,7 +13,11 @@ export { hydratePersistedCell }
 
 const KEY_V1 = 'cello.workspace.v1'
 const KEY_V0 = 'cello.workspace.v0'
-/** Memory-mode UI prefs (Flow custom Mermaid, etc.) — mirrors `.cello/ui.json`. */
+/**
+ * Memory-mode UI prefs (Flow custom Mermaid, etc.) — mirrors `.cello/ui.json`.
+ * Boot never restores this bag when starting empty or when last folder is missing;
+ * an open folder uses that folder's sidecar only.
+ */
 const KEY_UI = 'cello.ui.v1'
 
 export type WorkspaceUiPrefs = {
@@ -26,7 +30,9 @@ export type WorkspaceUiPrefs = {
  *
  * Runtime artifacts (plots, tables, env, history, console) are not stored.
  * Plain script export (`⇩` / `cellsToScript`) stays code-only with cell markers.
- * Flow custom Mermaid is stored separately under `cello.ui.v1` (UI state).
+ * Flow custom Mermaid is stored separately under `cello.ui.v1` (UI state)
+ * and, for folder projects, in `.cello/ui.json`. Startup does not apply
+ * `cello.ui.v1` to an empty workspace.
  */
 function readDesktopStorage(key: string): string | null {
   if (typeof window === 'undefined') return null
